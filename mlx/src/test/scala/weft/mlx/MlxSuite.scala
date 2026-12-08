@@ -1,0 +1,156 @@
+package weft.mlx
+
+import _root_.mlx.{Arr, Dtype, Mlx, Scope}
+import okay.scala3.*
+import okay.scala3.std.*
+import weft.*
+import weft.Tensor.*
+
+import scala.util.Random
+
+/** the kernel check of SPEC §9: every operation on MLX against the reference meaning, on the same inputs */
+class MlxSuite extends munit.FunSuite:
+  type App[X] = (Tensor + Throws % ShapeError)[X]
+  given scope: Scope = new Scope
+  override def afterAll(): Unit = scope.close()
+
+  private def rnd(n: Int, seed: Int): Array[Float] =
+    val r = new Random(seed)
+    Array.fill(n)((r.nextFloat() - 0.5f) * 2f)
+
+  /** the same program on both backends; the answers must agree */
+  def agree(name: String, mlxWeights: Map[String, Arr] = Map.empty, refWeights: WeightSource = WeightSource.none,
+      tol: Double = 2e-3)(p: => Vector[Float] ! App): Unit =
+    test(name):
+      def under(b: Backend) = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](b)(p))) match
+        case Right(v) => v
+        case Left(e) => fail(e.message)
+      val ref = under(ReferenceBackend(Map.empty, refWeights))
+      val mlx = under(MlxBackend(mlxWeights))
+      assertEquals(mlx.length, ref.length)
+      val worst = ref.zip(mlx).map((a, b) => math.abs(a - b) / (1.0 + math.abs(a))).maxOption.getOrElse(0.0)
+      assert(worst <= tol, s"$name: MLX and the reference differ by $worst (tolerance $tol)")
+
+  private def data(n: Int, seed: Int) = rnd(n, seed).toSeq
+  private def ty(dt: DType, ds: Int*) = Ty(dt, Shape(ds.map(Dim.lit(_)): _*))
+
+  agree("elementwise: add, mul, silu"):
+    for
+      a <- const[App](Shape(3, 4), data(12, 1)*)
+      b <- const[App](Shape(3, 4), data(12, 2)*)
+      s <- add[App](a, b)
+      m <- mul[App](s, b)
+      u <- silu[App](m)
+      r <- read[App](u)
+    yield r
+
+  agree("softmax and rmsnorm over the last axis"):
+    for
+      x <- const[App](Shape(2, 3, 8), data(48, 3)*)
+      w <- const[App](Shape(8), data(8, 4).map(_ + 1.5f)*)
+      s <- softmax[App](x)
+      n <- rmsNorm[App](x, w, 1e-6f)
+      a <- read[App](s)
+      b <- read[App](n)
+    yield a ++ b
+
+  agree("a batched matmul"):
+    for
+      a <- const[App](Shape(2, 3, 5), data(30, 5)*)
+      b <- const[App](Shape(2, 5, 4), data(40, 6)*)
+      c <- matmul[App](a, b)
+      r <- read[App](c)
+    yield r
+
+  agree("transpose, slice, slice-update"):
+    for
+      x <- const[App](Shape(2, 3, 4), data(24, 7)*)
+      t <- transpose[App](x, 2, 0, 1)
+      s <- slice[App](t, List(1, 0, 1), List(3, 2, 3))
+      z <- zeros[App](ty(DType.F32, 4, 4, 4))
+      u <- sliceUpdate[App](z, s, List(1, 2, 0))
+      a <- read[App](s)
+      b <- read[App](u)
+    yield a ++ b
+
+  agree("rope at an offset"):
+    for
+      x <- const[App](Shape(1, 2, 3, 8), data(48, 8)*)
+      r <- rope[App](x, 5, 1000000f)
+      d <- read[App](r)
+    yield d
+
+  agree("attention: grouped queries, keys longer than queries (a cache), causal"):
+    for
+      q <- const[App](Shape(1, 4, 2, 8), data(64, 9)*)
+      k <- const[App](Shape(1, 2, 5, 8), data(80, 10)*)
+      v <- const[App](Shape(1, 2, 5, 8), data(80, 11)*)
+      o <- attention[App](q, k, v, (1.0 / math.sqrt(8)).toFloat, causal = true)
+      d <- read[App](o)
+    yield d
+
+  agree("attention of one query"):
+    for
+      q <- const[App](Shape(1, 2, 1, 8), data(16, 12)*)
+      k <- const[App](Shape(1, 2, 6, 8), data(96, 13)*)
+      v <- const[App](Shape(1, 2, 6, 8), data(96, 14)*)
+      o <- attention[App](q, k, v, 0.35f, causal = true)
+      d <- read[App](o)
+    yield d
+
+  // quantized weights made by MLX itself: 4 bits, group 64, then read back for the reference
+  private val (qw, qs, qb) = Mlx.quantize(Mlx.floats(rnd(6 * 128, 20), 6, 128), 64, 4)
+  Mlx.evalAll(Seq(qw, qs, qb))
+  private def asDoubles(a: Arr): Vector[Double] =
+    if a.dtype == Dtype.UInt32 then Mlx.astype(a, Dtype.Int32).toInts.toVector.map(i => (i.toLong & 0xFFFFFFFFL).toDouble)
+    else Mlx.astype(a, Dtype.Float32).toFloats.toVector.map(_.toDouble)
+  private val mlxW = Map("w" -> qw, "s" -> qs, "b" -> qb)
+  private val refW = WeightSource.of(mlxW.map((k, v) => k -> asDoubles(v)))
+  private val qshape = (ty(DType.U32, 6, 16), ty(DType.F32, 6, 2), ty(DType.F32, 6, 2))
+
+  agree("a quantized product (4 bits, group 64)", mlxW, refW):
+    for
+      x <- const[App](Shape(3, 128), data(384, 21)*)
+      w <- weight[App]("w", qshape._1)
+      s <- weight[App]("s", qshape._2)
+      b <- weight[App]("b", qshape._3)
+      y <- qmatmul[App](x, w, s, b, 64, 4)
+      d <- read[App](y)
+    yield d
+
+  agree("embedding rows of a quantized table", mlxW, refW):
+    for
+      i <- ids[App](Shape(2, 2), 5, 0, 3, 3)
+      w <- weight[App]("w", qshape._1)
+      s <- weight[App]("s", qshape._2)
+      b <- weight[App]("b", qshape._3)
+      e <- embed[App](i, w, s, b, 64, 4)
+      d <- read[App](e)
+    yield d
+
+  agree("a sweep keeps what the program asks for and the answer is the same"):
+    for
+      a <- const[App](Shape(2, 2), 1, 2, 3, 4)
+      b <- add[App](a, a)
+      c <- mul[App](b, b)
+      _ <- sweep[App](c)
+      d <- add[App](c, c)
+      r <- read[App](d)
+    yield r
+
+  test("a weight declared with another shape is refused naming both"):
+    val e = intercept[IllegalArgumentException]:
+      run(Throws.run(Tensor.handler[App, Throws % ShapeError, T](MlxBackend(mlxW))(
+        weight[App]("w", ty(DType.U32, 6, 15))))).toString
+    assert(e.getMessage.contains("weight w") && e.getMessage.contains("6x16"), e.getMessage)
+
+  test("a swept node is dead: asking for it is a mistake of the program"):
+    val e = intercept[IllegalStateException]:
+      run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](MlxBackend(Map.empty))(
+        for
+          a <- const[App](Shape(1), 1f)
+          b <- const[App](Shape(1), 2f)
+          _ <- sweep[App](b)
+          r <- read[App](a)
+        yield r))).toString
+    assert(e.getMessage.contains("swept"), e.getMessage)

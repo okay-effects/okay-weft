@@ -14,4 +14,17 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlx).settings(publish / skip := true)
+
+/** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
+ * not depend on it, and it does not depend on okay-mlx */
+val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-scala/native-lib/out/lib")).getAbsoluteFile
+lazy val mlx = project.in(file("mlx")).dependsOn(core)
+  .settings(name := "okay-weft-mlx",
+    resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
+    libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala" % "0.1.0",
+      "org.scalameta" %% "munit" % "1.2.3" % Test),
+    Test / fork := true,
+    run / fork := true,
+    javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
+    Test / parallelExecution := false)

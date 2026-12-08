@@ -69,7 +69,8 @@ object Expr:
       if da.length < 2 || da.length != db.length || a.dtype != b.dtype || !isFloat(a.dtype) then
         err(s"matmul needs matrices of one float dtype and one rank, not ${a.ty} . ${b.ty}")
       else if da.dropRight(2) != db.dropRight(2) then err(s"matmul: batch dims of ${a.shape} and ${b.shape} differ")
-      else if da.last != db(db.length - 2) then err(s"matmul: ${a.shape} . ${b.shape}: ${da.last} is not ${db(db.length - 2)}")
+      else if da.last != db(db.length - 2) then
+        err(s"matmul: ${a.shape} . ${b.shape}: ${da.last} is not ${db(db.length - 2)}")
       else Right(Ty(a.dtype, Shape(da.dropRight(1) :+ db.last)))
     case QMatMul(x, w, s, b, group, bits) =>
       qCheck("qmatmul", w, s, b, group, bits).flatMap { (n, k) =>
