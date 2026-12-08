@@ -196,6 +196,41 @@ class MlxSuite extends munit.FunSuite:
       d <- read[App](e)
     yield d
 
+  // three experts' quantized weights [3, 6, 128], made by MLX
+  private val (ew, es, eb) = Mlx.quantize(Mlx.floats(rnd(3 * 6 * 128, 40), 3, 6, 128), 64, 4)
+  Mlx.evalAll(Seq(ew, es, eb))
+  private val mlxE = Map("w" -> ew, "s" -> es, "b" -> eb)
+  private val refE = WeightSource.of(mlxE.map((k, v) => k -> asDoubles(v)))
+  private val eshape = (ty(DType.U32, 3, 6, 16), ty(DType.F32, 3, 6, 2), ty(DType.F32, 3, 6, 2))
+
+  for n <- Seq(2, 40) do
+    agree(s"experts' matmul over $n tokens, 2 picks each (${if n * 2 < 64 then "as is" else "sorted by expert"})", mlxE, refE):
+      val picks = Vector.tabulate(n * 2)(i => (i * 7 + i / 2) % 3)
+      for
+        x <- const[App](Shape(1, n, 1, 1, 128), data(n * 128, 41)*)
+        i <- ids[App](Shape(1, n, 2), picks*)
+        w <- weight[App]("w", eshape._1)
+        s <- weight[App]("s", eshape._2)
+        b <- weight[App]("b", eshape._3)
+        y <- gatherQMatMul[App](x, w, s, b, i, 64, 4)
+        d <- read[App](y)
+      yield d
+
+  agree("routing: top-k by score, take along, normalize by the sum, broadcast multiply, sum"):
+    for
+      s <- const[App](Shape(1, 3, 6), data(18, 42).map(math.abs)*)
+      top <- topK[App](s, 2)
+      picked <- takeAlong[App](s, top)
+      total <- sum[App](picked, 2, keep = true)
+      w <- div[App](picked, total)
+      y <- const[App](Shape(1, 3, 2, 4), data(24, 43)*)
+      wb <- reshape[App](w, Shape(1, 3, 2, 1))
+      m <- mul[App](y, wb)
+      mix <- sum[App](m, 2)
+      o1 <- read[App](mix)
+      o2 <- readInts[App](top)
+    yield o1 ++ o2.map(_.toFloat)
+
   agree("a sweep keeps what the program asks for and the answer is the same"):
     for
       a <- const[App](Shape(2, 2), 1, 2, 3, 4)

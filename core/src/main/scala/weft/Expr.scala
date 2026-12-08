@@ -53,6 +53,16 @@ enum Expr:
    * `DeltaRule` is y [1,n,Hv,Dv] (q's type); `DeltaState` the state after the last position (F32). One kernel gives both */
   case DeltaRule(q: T, k: T, v: T, g: T, beta: T, state: T)
   case DeltaState(q: T, k: T, v: T, g: T, beta: T, state: T)
+  /** x / y, broadcast as `Mul` */
+  case Div(a: T, b: T)
+  case Sum(x: T, axis: Int, keep: Boolean)
+  /** the `k` largest of the last axis: their indices, descending, a tie to the lower index first (I32) */
+  case TopK(x: T, k: Int)
+  /** x [.., E] read at idx [.., k] along the last axis: [.., k] */
+  case TakeAlong(x: T, idx: T)
+  /** A MIXTURE OF EXPERTS' LAYER: for each token and each of its k experts, x · w[e]ᵀ over quantized expert weights
+   * w [E, N, K*bits/32], scales and biases [E, N, K/group]. x [1, n, 1, 1, K], idx [1, n, k] (I32) -> [1, n, k, 1, N] */
+  case GatherQMatMul(x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)
   /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
   case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
@@ -85,7 +95,27 @@ object Expr:
       if b.shape.rank == 1 && a.shape.rank >= 1 && a.shape.dims.last == b.shape.dims.head && a.dtype == b.dtype &&
           isFloat(a.dtype) then Right(a.ty)
       else same("add", a, b)
-    case Mul(a, b) => same("mul", a, b)
+    case Mul(a, b) => broadcast("mul", a, b)
+    case Div(a, b) => broadcast("div", a, b)
+    case Sum(x, axis, keep) =>
+      if axis >= 0 && axis < x.shape.rank && isFloat(x.dtype) then
+        Right(Ty(x.dtype, Shape(if keep then x.shape.dims.updated(axis, Dim.lit(1)) else x.shape.dims.patch(axis, Nil, 1))))
+      else err(s"sum of ${x.ty} over axis $axis")
+    case TopK(x, k) =>
+      x.shape.dims.lastOption.flatMap(_.value) match
+        case Some(e) if k >= 1 && k <= e && isFloat(x.dtype) => Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1) :+ Dim.lit(k))))
+        case _ => err(s"top $k of ${x.ty}")
+    case TakeAlong(x, idx) =>
+      if idx.dtype == DType.I32 && x.shape.rank == idx.shape.rank && x.shape.dims.dropRight(1) == idx.shape.dims.dropRight(1)
+      then Right(Ty(x.dtype, idx.shape)) else err(s"take along: ${x.ty}, ${idx.ty}")
+    case GatherQMatMul(x, w, s, b, idx, group, bits) =>
+      (ints(x.shape), ints(w.shape), ints(s.shape), ints(b.shape), ints(idx.shape)) match
+        case (Some(List(1, n, 1, 1, k)), Some(List(e, nn, kp)), Some(List(e2, nn2, g)), Some(List(e3, nn3, g2)),
+            Some(List(1, n2, topk)))
+            if w.dtype == DType.U32 && n == n2 && e == e2 && e == e3 && nn == nn2 && nn == nn3 && g == g2 &&
+              kp * 32 / bits == k && g * group == k && idx.dtype == DType.I32 && isFloat(x.dtype) =>
+          Right(Ty(x.dtype, Shape(1, n, topk, 1, nn)))
+        case _ => err(s"gather qmatmul: x ${x.shape}, w ${w.shape}, scales ${s.shape}, idx ${idx.shape}")
     case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
     case Relu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"relu needs a float tensor, not ${x.dtype}")
     case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")
@@ -181,6 +211,14 @@ object Expr:
             isFloat(q.dtype) =>
         Right((Ty(q.dtype, v.shape), s.ty))
       case _ => err(s"$op: q ${q.shape}, k ${k.shape}, v ${v.shape}, g ${g.shape}, beta ${b.shape}, state ${s.ty}")
+
+  /** an elementwise op with broadcasting: equal ranks, each dimension equal or 1 on either side; one float dtype */
+  private def broadcast(op: String, a: T, b: T): Either[ShapeError, Ty] =
+    val (da, db) = (a.shape.dims, b.shape.dims)
+    def one(d: Dim) = d.value.contains(1L)
+    if a.dtype != b.dtype || !isFloat(a.dtype) || da.length != db.length then err(s"$op: ${a.ty} and ${b.ty}")
+    else if !da.zip(db).forall((x, y) => x == y || one(x) || one(y)) then err(s"$op: ${a.shape} and ${b.shape} do not broadcast")
+    else Right(Ty(a.dtype, Shape(da.zip(db).map((x, y) => if one(x) then y else x))))
 
   private def same(op: String, a: T, b: T): Either[ShapeError, Ty] =
     if a.ty == b.ty then Right(a.ty) else err(s"$op: ${a.ty} and ${b.ty} differ")

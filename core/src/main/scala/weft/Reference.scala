@@ -27,7 +27,30 @@ object Reference:
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
       case (Expr.Add(_, _), List(a, b)) =>
         if b.length == a.length then a.zip(b).map(_ + _) else a.indices.map(i => a(i) + b(i % b.length)).toVector
-      case (Expr.Mul(_, _), List(a, b)) => a.zip(b).map(_ * _)
+      case (Expr.Mul(ta, tb), List(a, b)) => bcast(sizes(ta, env), sizes(tb, env), a, b)(_ * _)
+      case (Expr.Div(ta, tb), List(a, b)) => bcast(sizes(ta, env), sizes(tb, env), a, b)(_ / _)
+      case (Expr.Sum(tx, axis, _), List(x)) =>
+        val ds = sizes(tx, env)
+        val (outer, n, inner) = (ds.take(axis).product, ds(axis), ds.drop(axis + 1).product)
+        Vector.tabulate(outer * inner)(i => (0 until n).map(j => x((i / inner) * n * inner + j * inner + i % inner)).sum)
+      case (Expr.TopK(tx, k), List(x)) =>
+        val e = sizes(tx, env).last
+        rows(x, e).flatMap(r => r.indices.sortBy(i => (-r(i), i)).take(k).map(_.toDouble))
+      case (Expr.TakeAlong(tx, ti), List(x, idx)) =>
+        val e = sizes(tx, env).last
+        val k = sizes(ti, env).last
+        Vector.tabulate(idx.length)(i => x((i / k) * e + idx(i).toInt))
+      case (Expr.GatherQMatMul(tx, tw, _, _, ti, group, bits), List(x, w, s, b, idx)) =>
+        val List(_, n, _, _, kk) = sizes(tx, env): @unchecked
+        val List(e, nn, kp) = sizes(tw, env): @unchecked
+        val topk = sizes(ti, env).last
+        val gpr = kk / group
+        Vector.tabulate(n * topk * nn) { o =>
+          val (tok, j, r) = (o / (topk * nn), (o / nn) % topk, o % nn)
+          val ex = idx(tok * topk + j).toInt
+          val deq = dequant(w.slice(ex * nn * kp, (ex + 1) * nn * kp), s.slice(ex * nn * gpr, (ex + 1) * nn * gpr),
+            b.slice(ex * nn * gpr, (ex + 1) * nn * gpr), nn, kk, group, bits)
+          (0 until kk).map(c => deq(r * kk + c) * x(tok * kk + c)).sum }
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
       case (Expr.Relu(_), List(x)) => x.map(v => math.max(v, 0.0))
       case (Expr.Softmax(t), List(x)) =>
@@ -187,6 +210,19 @@ object Reference:
           out += state(sOff + i * dk + j) * q(kOff + j)
         y((t * hv + h) * dv + i) = out
     (y.toVector, state.toVector)
+
+  /** an elementwise op over two arrays of equal rank, a dimension of 1 repeated */
+  private def bcast(da: List[Int], db: List[Int], a: Vector[Double], b: Vector[Double])(f: (Double, Double) => Double)
+      : Vector[Double] =
+    if da == db then a.zip(b).map(f.tupled)
+    else
+      val out = da.zip(db).map((x, y) => math.max(x, y))
+      val (so, sa, sb) = (strides(out), strides(da), strides(db))
+      Vector.tabulate(out.product) { i =>
+        val idx = so.zip(out).map((s, d) => (i / s) % d)
+        val ia = idx.indices.map(p => if da(p) == 1 then 0 else idx(p) * sa(p)).sum
+        val ib = idx.indices.map(p => if db(p) == 1 then 0 else idx(p) * sb(p)).sum
+        f(a(ia), b(ib)) }
 
   private def rows(x: Vector[Double], d: Int): Vector[Vector[Double]] =
     Vector.tabulate(x.length / d)(r => x.slice(r * d, (r + 1) * d))

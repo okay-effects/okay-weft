@@ -64,6 +64,14 @@ object Tensor:
     node[R](Expr.Rope(x, offset, base, dims))
   def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))
   def scale[R[_]](x: T, by: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Scale(x, by))
+  def div[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Div(a, b))
+  def sum[R[_]](x: T, axis: Int, keep: Boolean = false)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Sum(x, axis, keep))
+  def topK[R[_]](x: T, k: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.TopK(x, k))
+  def takeAlong[R[_]](x: T, idx: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.TakeAlong(x, idx))
+  def gatherQMatMul[R[_]](x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.GatherQMatMul(x, w, scales, biases, idx, group, bits))
   def cast[R[_]](x: T, to: DType)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Cast(x, to))
   def conv1d[R[_]](x: T, w: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Conv1d(x, w))
   def decayGate[R[_]](aLog: T, a: T, dtBias: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
