@@ -19,6 +19,7 @@ The core defines:
 3. **Lazy tensors**: how programs describe computation without doing it (§4).
 4. **`extern`** and the C ABI: the only way to reach code outside Weft (§5, §6).
 5. **Declarations and packages** (§7), **bundles and versions** (§8), **conformance** (§9).
+6. **Resources**: tiers, weights, caches, budgets, placement policy (§10).
 
 The core contains **no tensor operation, no dtype other than the scalar ones, no backend, no model**. Those
 are libraries written in Weft (`weft-std` and the packages above it). A change to the core is a change to
@@ -155,6 +156,7 @@ typedef struct weft_tensor {
   const int64_t* shape;     /* rank entries, in elements                                  */
   const int64_t* strides;   /* rank entries, in elements; for packed dtypes, in blocks    */
   uint64_t       layout;    /* 0 = strided; library layouts declare their own ids         */
+  uint32_t       tier;      /* where data lives: ids from the backend manifest (§10.1)    */
 } weft_tensor;
 
 typedef struct weft_attr { const char* name; int64_t i; double f; const char* s; } weft_attr;
@@ -173,7 +175,7 @@ uint32_t weft_abi_version(void);     /* a library exports this; the runner check
 - **Scalar dtype ids** are fixed in this file (`i8`=1 ... `bool`=16); ids from 1024 are assigned by
   `DTypeDecl`s and written into the library's manifest, so a native library and a Weft declaration agree
   by name and are checked at load time.
-- A kernel never allocates behind the runtime's back: outputs are given. Scratch memory is asked from
+- A kernel never allocates behind the runtime's back: outputs are given. Scratch memory is asked, per tier, from
   `ctx`.
 - A library is loaded by the runner, its `weft_abi_version` checked, its symbols resolved against the
   `extern` declarations that name it. A library with an unresolved or mismatched symbol is rejected, not
@@ -227,7 +229,96 @@ token.
   kit and must produce the same digest. A second implementation (for example a Rust runtime) is a
   conformant Weft if and only if its digest matches.
 
-## 10. Open questions
+## 10. Resources
+
+Where weights and caches live, how much memory and time a run may use, and what moves between tiers are
+**effects with handlers**, like everything else. A model script never names a device, a path or a size;
+it asks for tensors, and the stack of the one who runs it decides placement.
+
+### 10.1 Tiers and devices
+
+A **tier** is a place data can live, declared by a backend package, not by the core: `device` (GPU or
+accelerator memory), `unified` (shared CPU/GPU memory, as on Apple silicon), `host` (RAM), `disk`
+(memory-mapped file), `remote` (another machine or a repository). A tier has a capacity, a bandwidth and
+a latency; a **device** is a place computation runs and the tiers it reaches directly.
+
+```
+effect Resources
+  tiers(): List[Tier]                          -- what exists here, with capacity and free space
+  devices(): List[Device]
+```
+
+### 10.2 Effects
+
+```
+effect Store                                   -- WEIGHTS: immutable, content-addressed
+  locate(w: WeightRef): Location               -- where a tensor of the bundle is now
+  fetch(w: WeightRef, to: Tier): Tensor        -- bring it (from disk, remote), idempotent
+  pin(w: WeightRef) / unpin(w: WeightRef)      -- keep it where it is / allow eviction
+  evict(w: WeightRef, from: Tier): Unit
+
+effect Cache                                   -- KV and other per-session state: mutable, forkable
+  open(shape: Shape, dtype: DType): CacheId
+  fork(c: CacheId): CacheId                    -- copy-on-write; this is what multi-shot `k` uses
+  append / read / truncate(c: CacheId, ..)
+  offload(c: CacheId, to: Tier) / restore(c: CacheId)
+  release(c: CacheId): Unit
+
+effect Budget                                  -- limits, and what a run is charged
+  limit(kind: Memory(Tier) | Time | Tokens | Bandwidth): Amount
+  charge(kind, amount): Unit                   -- over the limit: Throws(OverBudget), never a crash
+  usage(): Usage
+```
+
+- **Weights** are named by hash (§8), so the same bytes are shared by every version that uses them and
+  by every session. `Store` handlers implement sources: a local directory, a memory-mapped file, a remote
+  repository, a peer. Loading is **per tensor, on first use**, so a model larger than memory streams
+  layer by layer; prefetch is a handler that watches the graph (§4) and fetches ahead.
+- **Caches** are paged and shared: a prefix common to several sessions or beams is one set of pages;
+  `fork` copies pages only when one side writes. The cache's dtype can differ from the weights' (a
+  quantized cache is a declaration, not a change to the model).
+- **Budget** is checked, not trusted: see §10.4.
+
+### 10.3 Policy is data
+
+A runner states placement as a **policy**, a value in the canonical form (§8), not code:
+
+```
+policy laptop
+  budget   memory(unified) = 24 GiB, memory(disk) = 200 GiB, time(token) = 200 ms
+  weights  prefer unified; spill to disk (mmap); pin layers 0..3
+  cache    paged(16 tokens); share prefixes; offload idle sessions to disk after 60 s
+  models   keep at most 2 resident; evict least recently used
+```
+
+A **planner** is a handler that takes a policy and the actual `tiers()` of this machine and answers
+`Store`, `Cache` and `Budget` operations accordingly. The same policy file on a bigger machine places
+more on `device`; the model script does not change. Policies compose (a server default, a per-model
+override, a per-draft sandbox limit), the nearest wins.
+
+### 10.4 Estimate before running
+
+Shapes are symbolic (§2), so a graph's memory is a function of its dimensions. Before a run, the
+runtime computes the **peak** memory per tier for the given dimensions (batch, sequence length, weights
+to be resident, cache growth) and compares it with the budget:
+
+- a model that does not fit is **refused at load** with the number that failed, not killed halfway;
+- a promote (README) checks that old and new versions can be resident together, or states that the
+  swap needs the old one released first;
+- a draft in the Workshop sandbox runs under its own, smaller budget; exceeding it throws `OverBudget`
+  inside the draft and leaves the live model untouched.
+
+Estimates are conservative bounds; actual usage is measured by an interceptor on `Budget` and the
+difference is kept in the trace.
+
+### 10.5 What the core fixes
+
+Only this, in the ABI (§6) and the declarations (§7): a tensor descriptor carries its **tier id**; a
+kernel receives an **allocator** in `ctx` for scratch memory in a named tier; a native library's
+manifest lists the tiers and devices it provides. Everything above (placement, eviction, paging,
+offload, quotas) is library code written against `Resources`, `Store`, `Cache` and `Budget`.
+
+## 11. Open questions
 
 1. **Surface syntax.** A standalone textual language, or the Scala 3 embedding as the only front for now
    (with the abstract syntax as the exchange format)? The spec works for both; the order of work is the
@@ -236,10 +327,12 @@ token.
 2. **Shape solver.** How much arithmetic is decided exactly, and what is deferred to a run-time check
    (`S + 1` against `S`, divisibility). Default: linear arithmetic with literals decided exactly,
    everything else a run-time check.
-3. **Mutation.** In-place update of a buffer (the KV cache) behind a pure `Tensor` effect: a `Cache`
-   effect with linear access, or a `Device` operation that is visibly stateful. Default: `Device`
-   operations are stateful and `Tensor` operations are pure; the KV cache is a `Device` object.
+3. **Mutation.** The KV cache is the `Cache` effect (§10.2), forkable, with stateful operations beside
+   the pure `Tensor` effect. Open: other in-place updates (optimizer state when training, scratch
+   buffers) and whether they need linear access in the type. Default: `Cache`/`Device` operations are
+   visibly stateful, `Tensor` operations are pure.
 4. **Streams and async.** Token streaming and overlapped device work as an effect (`Emit`, `Async` of
    the family) versus built into `Device`. Default: effects of the family, no new machinery.
 5. **Where `k` lives for device work.** Copying `k` is cheap; copying device buffers is not. The rule
-   for copy-on-write buffers under multi-shot needs its own section once `Device` is specified.
+   for copy-on-write buffers under multi-shot is `Cache.fork` (§10.2); its cost model on each tier
+   needs a section once `Device` is specified.
