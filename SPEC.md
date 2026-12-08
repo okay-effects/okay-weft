@@ -19,7 +19,7 @@ The core defines:
 3. **Lazy tensors**: how programs describe computation without doing it (§4).
 4. **`extern`** and the C ABI: the only way to reach code outside Weft (§5, §6).
 5. **Declarations and packages** (§7), **bundles and versions** (§8), **conformance** (§9).
-6. **Resources**: tiers, weights, caches, budgets, placement policy (§10).
+6. **Resources**: tiers, weights, persistent caches, context policies, retrieval, budgets, placement (§10).
 7. **The symbolic part** as effects beside the neural part: `Logic`, `Solve`, `Constrain` (§11).
 
 The core contains **no tensor operation, no dtype other than the scalar ones, no backend, no model**. Those
@@ -304,7 +304,8 @@ A runner states placement as a **policy**, a value in the canonical form (§8), 
 policy laptop
   budget   memory(unified) = 24 GiB, memory(disk) = 200 GiB, time(token) = 200 ms
   weights  prefer unified; spill to disk (mmap); pin layers 0..3
-  cache    paged(16 tokens); share prefixes; offload idle sessions to disk after 60 s
+  cache    paged(16 tokens); share prefixes; persist on disk, ttl 30 d, namespace per user
+  context  pin system prompt; keep last 20 turns; summarize older; retrieve from index docs-v3
   models   keep at most 2 resident; evict least recently used
 ```
 
@@ -328,7 +329,87 @@ to be resident, cache growth) and compares it with the budget:
 Estimates are conservative bounds; actual usage is measured by an interceptor on `Budget` and the
 difference is kept in the trace.
 
-### 10.5 What the core fixes
+### 10.5 Caches are persistent by default
+
+A cache outlives the process unless the policy says otherwise.
+
+- **What is stored.** KV pages are content-addressed by *(bundle hash, cache dtype, position scheme,
+  token-prefix hash)*, on the `disk` tier (§10.1) behind the same `Cache` effect. A restart finds its
+  pages again; two sessions with one prefix share one set of pages; a new model version has a new bundle
+  hash, so it never reads another version's pages, and `promote` invalidates nothing by hand.
+- **The log is the truth, the cache is an optimization.** A session is data: its message log (and its
+  retrievals, §10.7) is stored in the `Store`, versioned like any bundle part. A cache can always be
+  rebuilt from the log and the bundle; losing or disabling it costs time, never state.
+- **Persistence is a policy value**, not a different code path: `persist = on | off | ttl(30 d)`,
+  per model, per namespace, per session. `off` keeps pages in memory tiers only (a sandbox draft, a
+  private session). Forks made by multi-shot `k` (§3.2, §11.5) are ephemeral until a handler commits one.
+- **Privacy.** Cached state is derived from user text. A policy sets a **namespace** (per user, per
+  tenant); pages are shared only inside one, so sharing cannot leak timing or content across them; pages
+  can be encrypted at rest with a key the runner provides (an effect, not a script's concern);
+  `Cache.forget(session)` removes a session's pages and log; retention is `ttl`.
+
+```
+effect Cache   -- additions to §10.2
+  persist(c: CacheId, p: Persistence): Unit    -- on / off / ttl
+  forget(scope: Session | Namespace): Unit
+  lookup(prefix: Tokens): Hit(CacheId, length) | Miss   -- the longest stored prefix
+```
+
+### 10.6 Context policies
+
+What goes into the context window is a **policy**, written in Weft, not a fixed behaviour of the
+server.
+
+```
+effect Context
+  append(s: Session, m: Message): Unit
+  build(s: Session, limit: Tokens): Prompt     -- what the model will actually see
+  compact(s: Session): Unit                    -- apply the policy's reduction now
+```
+
+A **context handler** answers `build` and `compact`. Any policy fits: keep a sliding window, pin the
+system prompt, drop old tool output, summarize old turns (the handler asks the `Model` effect to
+summarize: a handler may use effects of the stack below it), rank by relevance, merge retrieved
+chunks (§10.7), mark parts "never drop", keep several named contexts per session (a scratch one, a
+plan). Policies are data or handlers in a package; they compose (nearest wins) and are versioned and
+changed through the Workshop like model code.
+
+**Policies know about the cache.** `build` returns the prompt together with the *edit* against the
+previous prompt: where it diverges. The runtime truncates the cache there (`Cache.truncate`) and keeps
+every page before the divergence, so a policy that leaves a stable prefix (system prompt, early turns)
+keeps the cache hits, and a policy that rewrites the middle pays for it knowingly. The runtime reports
+the saved and the recomputed tokens to `Budget`, so a policy can be judged by cost.
+
+### 10.7 Retrieval (RAG)
+
+```
+effect Retrieve
+  search(ix: Index, q: Query, k: Int): List[Chunk]      -- Chunk has text, source, score, provenance
+  add(ix: Index, d: Document) / remove(ix: Index, id: DocId)
+  embed(texts: List[Text]): Tensor[f32, N x D]          -- the neural part: a model, via Model
+  rerank(q: Query, cs: List[Chunk]): List[Chunk]        -- optional second stage
+```
+
+- An **index** is data in the `Store`: content-addressed, versioned, with its embedding model and
+  chunking recorded in it, so a stale index (built by another embedder) is refused, not misused.
+- **Handlers**: a reference one in pure Weft (brute-force cosine, BM25); fast ones through `extern`
+  (an approximate-nearest-neighbour library); remote ones (a vector database); **symbolic ones**
+  (`Logic.query` over a fact base answers `search` too, §11), so structured and unstructured retrieval
+  share one door. Hybrid retrieval, query rewriting, multi-hop, reranking, "ask the model whether this
+  chunk answers the question" are handlers stacked over `search`; none needs the core to change.
+- **Provenance.** Every chunk keeps its source and index version; the context policy (§10.6) decides
+  how it enters the prompt, and the answer can cite it.
+- **Chunks can have caches too.** A chunk's KV pages may be stored under its own hash and reused when
+  the model and position scheme allow it; whether a given architecture allows this is a property of its
+  declared position scheme, not an assumption of the core.
+- **Index changes are changes of version.** Adding documents makes a new index version; the Workshop
+  compares retrieval quality on a suite of known questions before an alias moves (§11.6 for rules,
+  the same for indexes).
+- **Trust and budget.** An index or a retrieval library is data or an `extern` under the usual rules
+  (§5); `search` and `embed` are charged to `Budget`; remote retrieval is an effect the runner may
+  forbid.
+
+### 10.8 What the core fixes
 
 Only this, in the ABI (§6) and the declarations (§7): a tensor descriptor carries its **tier id**; a
 kernel receives an **allocator** in `ctx` for scratch memory in a named tier; a native library's

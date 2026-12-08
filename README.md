@@ -201,6 +201,17 @@ agent), plus the MCP door:
 - An agent that supports neither can still use the OpenAI-compatible door as a plain model.
 - The `weft` command works without any agent at all; the skill is only instructions, not code.
 
+## Persistent caches, context policies, RAG
+
+Caches persist by default: KV pages are stored on disk, content-addressed by model version and token
+prefix, shared between sessions of one namespace, and rebuilt from the session log if lost. Persistence
+is a policy value (`on`, `off`, `ttl`), not another code path; a private or sandbox session turns it
+off. What enters the context window is a policy too: sliding window, pinned parts, summarization,
+named contexts, merging retrieved chunks, any of them written in Weft and aware of the cache (a policy
+that keeps a stable prefix keeps the hits). Retrieval (RAG) is the `Retrieve` effect: indexes are
+versioned data, handlers cover brute force, native approximate search, remote stores and symbolic
+fact bases, and any hybrid, rerank or multi-hop strategy is a stack of handlers. See SPEC.md §10.5–10.7.
+
 ## Neural and symbolic, the same way
 
 The symbolic half of a neuro-symbolic system (Datalog, SAT/SMT, provers, planners, grammars, fact
