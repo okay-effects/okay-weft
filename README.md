@@ -81,6 +81,7 @@ scalar.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
 7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases, `weft serve` (OpenAI API + MCP).
 8. **`weft` shell**: the minimal reference agent, an interactive shell whose commands are effects.
+9. **Resources and symbolic part**: `Store`, `Cache`, `Budget`, placement policy; `Logic`, `Solve`, `Constrain`.
 
 ## Agents are part of the language
 
@@ -199,6 +200,16 @@ agent), plus the MCP door:
 - An agent that supports MCP but not skills gets the same tools by pointing at `weft serve`.
 - An agent that supports neither can still use the OpenAI-compatible door as a plain model.
 - The `weft` command works without any agent at all; the skill is only instructions, not code.
+
+## Neural and symbolic, the same way
+
+The symbolic half of a neuro-symbolic system (Datalog, SAT/SMT, provers, planners, grammars, fact
+bases) is a set of effects (`Logic`, `Solve`, `Constrain`) with handlers, under the same rules as the
+tensor half: reference handlers in pure Weft, fast ones over native solvers via `extern`, selection by
+guard, interception and audit, budgets, versioned rules. The model reads words into terms and is held
+to a grammar or a rule set while it generates; the engine answers exactly, with a proof; search,
+beam and backtracking are one `Choose` with copy-on-write caches and fact bases. Relations may also be
+tensors over a semiring, so exact and soft logic run on the same backends. See SPEC.md §11.
 
 ## Trust
 

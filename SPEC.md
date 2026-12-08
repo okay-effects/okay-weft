@@ -20,6 +20,7 @@ The core defines:
 4. **`extern`** and the C ABI: the only way to reach code outside Weft (§5, §6).
 5. **Declarations and packages** (§7), **bundles and versions** (§8), **conformance** (§9).
 6. **Resources**: tiers, weights, caches, budgets, placement policy (§10).
+7. **The symbolic part** as effects beside the neural part: `Logic`, `Solve`, `Constrain` (§11).
 
 The core contains **no tensor operation, no dtype other than the scalar ones, no backend, no model**. Those
 are libraries written in Weft (`weft-std` and the packages above it). A change to the core is a change to
@@ -52,6 +53,22 @@ Term     = literal | var | Fn | Apply | Let | If | Match | Ask(op) | Handle(hand
   that a dtype has a name, a size in bits per element (or per block) and a storage layout.
 - **Layout** is part of a tensor type (`row-major`, `strided`, or a library-declared layout such as a
   quantization block layout). Strides are explicit in the ABI.
+
+### Fronts
+
+The abstract syntax is the language; a **front** is anything that produces it. Decision (2026-12-08):
+the first and only front is the **Scala 3 embedding**; there is no separate textual syntax yet, but the
+design is for one to come, so:
+
+- a construct is added to the embedding only if it maps to a node of the abstract syntax; nothing of
+  Scala (implicits, inheritance, macros, by-name tricks) is part of the meaning of a program;
+- every node has a stable name and a fixed shape, so a **printer** (abstract syntax to text) and a
+  **parser** (text to abstract syntax) can be written later with no change to the core and no change to
+  any existing program, library or bundle;
+- a bundle is stored in the canonical form (§8), never as Scala source, so moving to a textual front
+  changes how programs are written, not what is stored, hashed or run;
+- the printer is written together with the first parser, and the test is the round trip
+  (print then parse gives the same canonical bytes).
 
 ## 3. Effects, handlers, programs
 
@@ -318,12 +335,102 @@ kernel receives an **allocator** in `ctx` for scratch memory in a named tier; a 
 manifest lists the tiers and devices it provides. Everything above (placement, eviction, paging,
 offload, quotas) is library code written against `Resources`, `Store`, `Cache` and `Budget`.
 
-## 11. Open questions
+## 11. The symbolic part
 
-1. **Surface syntax.** A standalone textual language, or the Scala 3 embedding as the only front for now
-   (with the abstract syntax as the exchange format)? The spec works for both; the order of work is the
-   question. Default: the abstract syntax and a Scala 3 embedding first, the textual syntax after the
-   core is tested.
+A neuro-symbolic system is a neural part and a symbolic part that ask each other questions. In Weft both
+are **effects with handlers**, under the same invariants (§3): an operation is data, a handler answers,
+real resources only in handlers, the stack is chosen by the runner, a native engine enters only through
+`extern`. The core gets **nothing new** for this: symbolic values are `Data` (§2), already part of the
+abstract syntax, and everything below is library.
+
+### 11.1 Effects
+
+```
+effect Logic                                   -- exact reasoning over facts and rules
+  assert(f: Fact) / retract(f: Fact)
+  query(q: Query): Answers                     -- Datalog-style: all answers, exactly
+  prove(goal: Term): Proof | NoProof           -- with a checkable proof object
+
+effect Solve                                   -- constraints: SAT, SMT, arithmetic, planning
+  check(c: Constraints): Sat(model) | Unsat(core) | Unknown
+
+effect Constrain                               -- symbolic limits inside generation
+  start(c: Constraint): CState                 -- a grammar, a type, a schema, a rule set
+  allowed(s: CState): TokenSet                 -- which next tokens keep it satisfiable
+  advance(s: CState, t: Token): CState
+```
+
+Handlers follow §7: a **reference handler in pure Weft** (naive Datalog evaluation, DPLL, a regular or
+context-free grammar walker) that defines the meaning; faster handlers in trusted packages over native
+solvers via `extern` (a Datalog engine, a SAT/SMT library, a prover), with guards, priority, and
+fallback to the next handler on `Unknown` or `unsupported`.
+
+### 11.2 Neural to symbolic
+
+- **Reading.** The model's job is to turn words into a structured choice (a finite option, a term, a
+  filled schema), never to produce the answer a symbolic engine can compute. A reading is a value of a
+  declared type; a parser into `Term` is the only way text becomes a fact.
+- **Constrained generation.** The sampler's step asks `Constrain.allowed` and applies the answer as a
+  mask to the logits (an ordinary `Tensor` operation). A grammar, a type checker or a rule set then
+  holds the model at every token: its output is valid by construction, not by luck.
+- **Calibrated doubt.** A reading carries the model's confidence; a policy (data) decides when it goes
+  to the engine, when it goes back to the user, when a second reader is asked.
+
+### 11.3 Symbolic to neural
+
+- Answers, retrieved facts, proofs and verifier verdicts return as **tokens or tensors** through the
+  same `Model` effect: a fact base is a source of context, a prover is a tool the model may call
+  (the shell's commands and the agent's tools are effects too, README), a verifier's `Unsat(core)` is
+  feedback to the next attempt.
+- Every symbolic answer carries its **provenance**: which engine, which rules version (a hash, §8),
+  and the proof or the model found. A said-back answer can always be checked.
+
+### 11.4 One tensor world
+
+Relations may be **tensors**: a binary relation is a boolean matrix, a join is a matrix product, a
+projection a reduction. A library gives these as `Tensor` operations parameterized by a **semiring**
+(boolean for exact logic, probability for soft logic, tropical for best derivations, provenance
+semirings for explanations). So the symbolic part can run on the same backends, graph handlers and
+kernels as the neural part, and a differentiable or probabilistic version of a rule is a different
+handler of the same program, not a rewrite. Exact engines and soft engines answer the same `Logic`
+operations; which one runs is the stack.
+
+### 11.5 Search is `Choose`
+
+Backtracking, beam search, tree search, speculative decoding and "try each reading" are one effect
+(`Choose` of the family) and one mechanism: a `k` resumed many times, never replayed. What forks with it
+is copy-on-write: the KV cache (`Cache.fork`, §10.2) and the fact base (a persistent, shareable set of
+facts; `Logic.fork`). A branch that fails costs the pages it wrote, not a rerun.
+
+### 11.6 Rules are versioned data
+
+A rule set, a grammar, a constraint and a schema are modules in a bundle (§8): canonical, hashed,
+shared. The Workshop (README) edits them like model code: `fork`, `edit`, `check`, `compare` against a
+suite of queries with known answers, `propose`, `promote`, `rollback`. A change to the rules is a new
+version and an alias change; running sessions keep theirs.
+
+### 11.7 Resources, audit, trust
+
+- **Budget** (§10.2) charges solver steps and time like any other work. A solver that does not finish
+  answers `Unknown` or throws `OverBudget`; it never hangs the run.
+- **Observe** gives a trace of a derivation: which rules fired, which facts they used; the trace is
+  data and can be stored with the run.
+- **Trust.** A native solver is an `extern` in a package the runner installed, pinned by hash (§5). A
+  script or an agent's draft may bring **rules, grammars and constraints** (data), never a solver binary.
+
+### 11.8 Guarantees by parts
+
+A system built this way states what it guarantees by part: the **reading** is calibrated (the model's
+confidence is measured, the policy of §11.2 acts on it); the **engine** is exact (answers come with
+proofs or models); the **meaning said back** to the user is produced from the parsed term by a canonical
+printer, not by the model. The conformance kit (§9) has a place for each: reading accuracy on a fixed
+suite, engine answers against the reference handler, printer round trips.
+
+## 12. Open questions
+
+1. **Printer and parser.** Fixed in §2 "Fronts": the Scala 3 embedding first, a textual syntax later as
+   a pure front. Open: the shape of the textual syntax itself (indentation or braces, how effects and
+   handlers read) is decided when the parser is written, not before.
 2. **Shape solver.** How much arithmetic is decided exactly, and what is deferred to a run-time check
    (`S + 1` against `S`, divisibility). Default: linear arithmetic with literals decided exactly,
    everything else a run-time check.
