@@ -60,8 +60,22 @@ object Tensor:
     node[R](Expr.Concat(xs, axis))
   def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
-  def rope[R[_]](x: T, offset: Int, base: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
-    node[R](Expr.Rope(x, offset, base))
+  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Rope(x, offset, base, dims))
+  def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))
+  def cast[R[_]](x: T, to: DType)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Cast(x, to))
+  def conv1d[R[_]](x: T, w: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Conv1d(x, w))
+  def decayGate[R[_]](aLog: T, a: T, dtBias: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.DecayGate(aLog, a, dtBias))
+  def normalize[R[_]](x: T, eps: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Normalize(x, eps))
+  def siluGate[R[_]](h: T, gate: T, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.SiluGate(h, gate, x))
+  /** the gated delta rule: its output y and the state after the last position (SPEC §15.3) */
+  def deltaRule[R[_]](q: T, k: T, v: T, g: T, beta: T, state: T)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : (T, T) ! R =
+    for y <- node[R](Expr.DeltaRule(q, k, v, g, beta, state)); s <- node[R](Expr.DeltaState(q, k, v, g, beta, state))
+    yield (y, s)
   def attention[R[_]](q: T, k: T, v: T, scale: Float, causal: Boolean)(
     using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Attention(q, k, v, scale, causal))
   def argmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.ArgMax(x))

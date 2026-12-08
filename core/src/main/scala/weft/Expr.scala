@@ -36,7 +36,23 @@ enum Expr:
   case Slice(x: T, start: List[Int], stop: List[Int])
   case SliceUpdate(dst: T, update: T, start: List[Int])        // dst with `update` written at `start`: a new value
   case Concat(xs: List[T], axis: Int)                          // along `axis`; all else equal
-  case Rope(x: T, offset: Int, base: Float)                    // x [1, H, n, D], rotate-half, all D dims
+  case Sigmoid(x: T)
+  case Cast(x: T, to: DType)                                   // values converted; the reference keeps its doubles
+  /** depthwise, valid: x [1, L, C], w [C, K, 1] -> [1, L-K+1, C] (a causal convolution over a left context) */
+  case Conv1d(x: T, w: T)
+  /** Gated DeltaNet's decay: exp(-exp(aLog) * softplus(a + dtBias)) in float32; aLog, dtBias [H], a [.., H] */
+  case DecayGate(aLog: T, a: T, dtBias: T)
+  /** x over its last axis divided by its root mean square (no weight) */
+  case Normalize(x: T, eps: Float)
+  /** silu(gate) * x computed in float32, the result of h's type (h gives the type only) */
+  case SiluGate(h: T, gate: T, x: T)
+  /** THE GATED DELTA RULE (Qwen3.5/3.6/4 linear attention), per value head: state <- state*g; kv = state.k;
+   * state += k (x) (v - kv)*beta; y = state.q. q,k [1,n,Hk,Dk], v [1,n,Hv,Dv], g,beta [1,n,Hv], state [1,Hv,Dv,Dk] F32.
+   * `DeltaRule` is y [1,n,Hv,Dv] (q's type); `DeltaState` the state after the last position (F32). One kernel gives both */
+  case DeltaRule(q: T, k: T, v: T, g: T, beta: T, state: T)
+  case DeltaState(q: T, k: T, v: T, g: T, beta: T, state: T)
+  /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
+  case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   case ArgMax(x: T)                                            // over the last axis, I32
   /** a token drawn from softmax(x / temperature) over the last axis, among the topK likeliest (0: all) and of them the
@@ -121,8 +137,25 @@ object Expr:
           else if xs.exists(t => t.shape.dims.indices.exists(i => i != axis && t.shape.dims(i) != h.shape.dims(i))) then
             err(s"concat: shapes ${xs.map(_.shape).mkString(", ")} differ off axis $axis")
           else Right(Ty(h.dtype, Shape(h.shape.dims.updated(axis, xs.map(_.shape.dims(axis)).reduce(_ + _)))))
-    case Rope(x, _, _) =>
-      if x.shape.rank == 4 && isFloat(x.dtype) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
+    case Sigmoid(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"sigmoid needs a float tensor, not ${x.dtype}")
+    case Cast(x, to) => if isFloat(x.dtype) && isFloat(to) then Right(Ty(to, x.shape)) else err(s"cast ${x.dtype} to $to")
+    case Conv1d(x, w) =>
+      (ints(x.shape), ints(w.shape)) match
+        case (Some(List(1, l, c)), Some(List(c2, k, 1))) if c == c2 && k <= l && isFloat(x.dtype) && w.dtype == x.dtype =>
+          Right(Ty(x.dtype, Shape(1, l - k + 1, c)))
+        case _ => err(s"conv1d: x ${x.ty}, w ${w.ty}")
+    case DecayGate(al, a, dt) =>
+      (al.shape.dims, dt.shape.dims, a.shape.dims.lastOption) match
+        case (List(h1), List(h2), Some(h3)) if h1 == h2 && h1 == h3 => Right(Ty(DType.F32, a.shape))
+        case _ => err(s"decay gate: aLog ${al.shape}, a ${a.shape}, dt_bias ${dt.shape}")
+    case Normalize(x, _) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"normalize of ${x.ty}")
+    case SiluGate(h, g, x) =>
+      if g.shape == x.shape && isFloat(h.dtype) && isFloat(g.dtype) && isFloat(x.dtype) then Right(Ty(h.dtype, x.shape))
+      else err(s"silu gate: ${g.ty}, ${x.ty}")
+    case DeltaRule(q, k, v, g, b, s) => delta("delta rule", q, k, v, g, b, s).map((y, _) => y)
+    case DeltaState(q, k, v, g, b, s) => delta("delta state", q, k, v, g, b, s).map((_, st) => st)
+    case Rope(x, _, _, dims) =>
+      if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
     case Attention(q, k, v, _, _) =>
       (ints(q.shape), ints(k.shape), ints(v.shape)) match
         case (Some(List(1, h, _, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)))
@@ -134,6 +167,17 @@ object Expr:
     case Sample(x, _, _, _, _) =>
       if x.shape.rank >= 1 && isFloat(x.dtype) then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1))))
       else err(s"sample of ${x.ty}")
+
+  /** the delta rule's types: (y, state) */
+  private def delta(op: String, q: T, k: T, v: T, g: T, b: T, s: T): Either[ShapeError, (Ty, Ty)] =
+    (ints(q.shape), ints(k.shape), ints(v.shape), ints(g.shape), ints(b.shape), ints(s.shape)) match
+      case (Some(List(1, n, hk, dk)), Some(List(1, n2, hk2, dk2)), Some(List(1, n3, hv, dv)), Some(List(1, n4, hv2)),
+          Some(List(1, n5, hv3)), Some(List(1, hv4, dv2, dk3)))
+          if n == n2 && n == n3 && n == n4 && n == n5 && hk == hk2 && dk == dk2 && dk == dk3 && hv == hv2 && hv == hv3 &&
+            hv == hv4 && dv == dv2 && hv % hk == 0 && s.dtype == DType.F32 && q.dtype == k.dtype && q.dtype == v.dtype &&
+            isFloat(q.dtype) =>
+        Right((Ty(q.dtype, v.shape), s.ty))
+      case _ => err(s"$op: q ${q.shape}, k ${k.shape}, v ${v.shape}, g ${g.shape}, beta ${b.shape}, state ${s.ty}")
 
   private def same(op: String, a: T, b: T): Either[ShapeError, Ty] =
     if a.ty == b.ty then Right(a.ty) else err(s"$op: ${a.ty} and ${b.ty} differ")

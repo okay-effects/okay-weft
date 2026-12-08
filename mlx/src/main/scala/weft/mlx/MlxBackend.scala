@@ -77,7 +77,15 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Concat(xs, axis) => Mlx.concatenate(xs.map(arr), axis)
       case Expr.SliceUpdate(dst, up, start) =>
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
-      case Expr.Rope(x, offset, base) => Mlx.rope(arr(x), dims(x).last, false, base, 1f, offset)
+      case Expr.Rope(x, offset, base, rd) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, offset)
+      case Expr.Sigmoid(x) => Mlx.sigmoid(arr(x))
+      case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
+      case Expr.Conv1d(x, w) => Mlx.conv1d(arr(x), arr(w), groups = dims(x).last)
+      case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))
+      case Expr.Normalize(x, eps) => Mlx.rmsNorm(arr(x), Mlx.none, eps)
+      case Expr.SiluGate(h, g, x) => Mlx.preciseSwiglu(arr(h), arr(g), arr(x))
+      case Expr.DeltaRule(q, k, v, g, b, s) => delta(List(q, k, v, g, b, s))(0)
+      case Expr.DeltaState(q, k, v, g, b, s) => delta(List(q, k, v, g, b, s))(1)
       case Expr.Attention(q, k, v, scale, causal) =>
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
@@ -90,6 +98,21 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         live += id
         pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
     T(id, ty)
+
+  /** the delta rule's kernel runs once for a node pair (y, state) of the same inputs: the outputs kept until the sweep */
+  private val deltaMemo = scala.collection.mutable.Map.empty[List[Int], Vector[Arr]]
+  private def delta(in: List[T])(using Scope): Vector[Arr] = deltaMemo.getOrElseUpdate(in.map(_.id), {
+    val List(q, k, v, g, b, s) = in: @unchecked
+    val List(_, n, hk, dk) = dims(q): @unchecked
+    val List(_, _, hv, dv) = dims(v): @unchecked
+    val t = arr(q).dtype
+    val packed = dk == 128 && dv % 8 == 0
+    val stateShape = Seq(1, hv, dv, dk)
+    (if packed then DeltaKernels.packed else DeltaKernels.general)(
+      Seq(arr(q), arr(k), arr(v), arr(g), arr(b), arr(s), Mlx.int(n)), Seq(Seq(1, n, hv, dv), stateShape),
+      Seq(t, Dtype.Float32), if packed then (32, dv / 8, hv) else (32, dv, hv), if packed then (32, 2, 1) else (32, 4, 1),
+      Seq("InT" -> t, "StT" -> Dtype.Float32, "Dk" -> dk, "Dv" -> dv, "Hk" -> hk, "Hv" -> hv))
+  })
 
   /** a draw from the logits: temperature, then the topK likeliest, then the smallest set reaching topP (as mlx-scala's
    * `Sampling`: argpartition, sort, cumulative probability), the random generator seeded by `seed` */
@@ -154,6 +177,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       stored -= i }
     newlyKept.foreach { i => table(i).nn.moveTo(store); stored += i }
     live.foreach(i => if !keepIds.contains(i) then { table(i) = null; siluOf -= i })
+    deltaMemo.clear()
     live.clear()
     pending = 0L
     frame.close()

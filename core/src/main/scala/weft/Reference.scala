@@ -102,17 +102,40 @@ object Reference:
           val idx = ust.zip(us).map((s, d) => (i / s) % d)
           out(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) = up(i) }
         out.toVector
-      case (Expr.Rope(tx, offset, base), List(x)) =>
+      case (Expr.Rope(tx, offset, base, dims), List(x)) =>
         val List(_, h, n, d) = sizes(tx, env): @unchecked
-        val half = d / 2
+        val rd = if dims == 0 then d else dims
+        val half = rd / 2
         Vector.tabulate(x.length) { i =>
           val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
           val base0 = (hd * n + pos) * d
-          val jj = j % half
-          val theta = (offset + pos) * math.pow(base.toDouble, -2.0 * jj / d)
-          val (c, s) = (math.cos(theta), math.sin(theta))
-          val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
-          if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
+          if j >= rd then x(i)
+          else
+            val jj = j % half
+            val theta = (offset + pos) * math.pow(base.toDouble, -2.0 * jj / rd)
+            val (c, s) = (math.cos(theta), math.sin(theta))
+            val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
+            if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
+      case (Expr.Sigmoid(_), List(x)) => x.map(v => 1.0 / (1.0 + math.exp(-v)))
+      case (Expr.Cast(_, _), List(x)) => x
+      case (Expr.Conv1d(tx, tw), List(x, w)) =>
+        val List(_, l, c) = sizes(tx, env): @unchecked
+        val List(_, k, _) = sizes(tw, env): @unchecked
+        Vector.tabulate((l - k + 1) * c)(i => (0 until k).map(j => x((i / c + j) * c + i % c) * w((i % c) * k + j)).sum)
+      case (Expr.DecayGate(_, ta, _), List(al, a, dt)) =>
+        val h = sizes(ta, env).last
+        a.indices.map { i =>
+          val z = a(i) + dt(i % h)
+          val softplus = if z > 30 then z else math.log1p(math.exp(z))
+          math.exp(-math.exp(al(i % h)) * softplus) }.toVector
+      case (Expr.Normalize(tx, eps), List(x)) =>
+        val d = sizes(tx, env).last
+        rows(x, d).flatMap { r => val s = 1.0 / math.sqrt(r.map(v => v * v).sum / d + eps); r.map(_ * s) }
+      case (Expr.SiluGate(_, _, _), List(_, g, x)) => g.zip(x).map((a, b) => a / (1.0 + math.exp(-a)) * b)
+      case (Expr.DeltaRule(tq, tk, tv, _, _, _), List(q, k, v, g, b, s)) =>
+        delta(sizes(tq, env), sizes(tk, env), sizes(tv, env), q, k, v, g, b, s)._1
+      case (Expr.DeltaState(tq, tk, tv, _, _, _), List(q, k, v, g, b, s)) =>
+        delta(sizes(tq, env), sizes(tk, env), sizes(tv, env), q, k, v, g, b, s)._2
       case (Expr.Attention(tq, tk, _, scale, causal), List(q, k, v)) =>
         val List(_, h, n, d) = sizes(tq, env): @unchecked
         val List(_, hk, t, _) = sizes(tk, env): @unchecked
@@ -139,6 +162,30 @@ object Reference:
         val d = sizes(tx, env).last
         rows(x, d).map(row => row.indexOf(row.max).toDouble)
       case _ => throw new IllegalStateException(s"a node $e with ${in.length} inputs")
+
+  /** the gated delta rule by plain loops: (y [n, Hv, Dv], the state [Hv, Dv, Dk] after the last position) */
+  private def delta(qs: List[Int], ks: List[Int], vs: List[Int], q: Vector[Double], k: Vector[Double],
+      v: Vector[Double], g: Vector[Double], beta: Vector[Double], state0: Vector[Double]): (Vector[Double], Vector[Double]) =
+    val List(_, n, hk, dk) = qs: @unchecked
+    val List(_, _, hv, dv) = vs: @unchecked
+    val state = state0.toArray
+    val y = new Array[Double](n * hv * dv)
+    for t <- 0 until n; h <- 0 until hv do
+      val hkIdx = h / (hv / hk)
+      val kOff = (t * hk + hkIdx) * dk
+      val sOff = h * dv * dk
+      for i <- 0 until dv do
+        var mem = 0.0
+        for j <- 0 until dk do
+          state(sOff + i * dk + j) *= g(t * hv + h)
+          mem += state(sOff + i * dk + j) * k(kOff + j)
+        val delta = (v((t * hv + h) * dv + i) - mem) * beta(t * hv + h)
+        var out = 0.0
+        for j <- 0 until dk do
+          state(sOff + i * dk + j) += k(kOff + j) * delta
+          out += state(sOff + i * dk + j) * q(kOff + j)
+        y((t * hv + h) * dv + i) = out
+    (y.toVector, state.toVector)
 
   private def rows(x: Vector[Double], d: Int): Vector[Vector[Double]] =
     Vector.tabulate(x.length / d)(r => x.slice(r * d, (r + 1) * d))

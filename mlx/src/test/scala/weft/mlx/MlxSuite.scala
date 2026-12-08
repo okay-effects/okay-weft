@@ -53,6 +53,50 @@ class MlxSuite extends munit.FunSuite:
       r <- read[App](j)
     yield r
 
+  agree("sigmoid, normalize, silu gate, decay gate"):
+    for
+      a <- const[App](Shape(3, 8), data(24, 11)*)
+      b <- const[App](Shape(3, 8), data(24, 12)*)
+      s <- sigmoid[App](a)
+      n <- normalize[App](b, 1e-6f)
+      sg <- siluGate[App](a, b, s)
+      al <- const[App](Shape(8), data(8, 13)*)
+      dt <- const[App](Shape(8), data(8, 14)*)
+      g <- decayGate[App](al, a, dt)
+      m <- concat[App](List(s, n, sg, g), 0)
+      r <- read[App](m)
+    yield r
+
+  agree("partial rope: the first dims rotate, the rest stay"):
+    for
+      x <- const[App](Shape(1, 2, 3, 8), data(48, 15)*)
+      r <- rope[App](x, 5, 10000f, 4)
+      o <- read[App](r)
+    yield o
+
+  agree("depthwise causal convolution"):
+    for
+      x <- const[App](Shape(1, 9, 6), data(54, 16)*)
+      w <- const[App](Shape(6, 4, 1), data(24, 17)*)
+      c <- conv1d[App](x, w)
+      r <- read[App](c)
+    yield r
+
+  for (name, hk, hv, dk, dv) <- Seq(("generic kernel", 2, 4, 32, 16), ("packed kernel", 2, 4, 128, 16)) do
+    agree(s"gated delta rule, $name: y and the state"):
+      val n = 5
+      for
+        q <- const[App](Shape(1, n, hk, dk), data(n * hk * dk, 21).map(_ * 0.3f)*)
+        k <- const[App](Shape(1, n, hk, dk), data(n * hk * dk, 22).map(_ * 0.3f)*)
+        v <- const[App](Shape(1, n, hv, dv), data(n * hv * dv, 23)*)
+        g <- const[App](Shape(1, n, hv), data(n * hv, 24).map(x => 0.5f + x * 0.4f)*)
+        b <- const[App](Shape(1, n, hv), data(n * hv, 25).map(x => 0.5f + x * 0.4f)*)
+        s <- const[App](Shape(1, hv, dv, dk), data(hv * dv * dk, 26).map(_ * 0.1f)*)
+        ys <- deltaRule[App](q, k, v, g, b, s)
+        yy <- read[App](ys._1)
+        ss <- read[App](ys._2)
+      yield yy ++ ss
+
   agree("relu: max(x, 0)"):
     for
       a <- const[App](Shape(3, 4), data(12, 5)*)
