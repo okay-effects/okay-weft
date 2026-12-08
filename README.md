@@ -245,8 +245,18 @@ no file or network access except through effects the runner provides.
 
 ## Status
 
-Draft 0 of [SPEC.md](SPEC.md) is written. Code so far (`core/`, Scala 3 on okay-scala, 9 tests): symbolic
-shapes (`Dim`, polynomial normal form), the graph (`Expr`), the lazy `Tensor` effect with shape checks at build
-time, and a reference handler (matmul, add, mul, softmax, rmsnorm, silu) that computes only what is read. Next:
-the rest of `weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
-using reference handlers only, then one real kernel handler checked against the references.
+Draft 0 of [SPEC.md](SPEC.md) is implemented as far as a real model on real hardware:
+
+- `core/`: symbolic shapes, the lazy `Tensor` effect with shape checks at build time, the reference handler (the
+  exact oracle), the `Backend` seam, a functional KV cache.
+- `mlx/`: the MLX backend, checked op by op against the reference. `models/`: Qwen3 and Qwen2 (and Llama, Mistral
+  configs) as programs over the effect, 4-bit quantized.
+- Measured on an M4 Max: logits bit-identical to mlx-scala on Qwen3-0.6B; decode 78% of mlx-scala on 0.6B and 92% on
+  4B; reference vs MLX agree to 1e-6 on whole synthetic models of both families.
+- `run/`: `weft run`, `weft models`, `weft serve` (OpenAI-compatible, streaming, tool calls, seeded sampling), `weft
+  chat` (the shell, v0), prefix reuse across turns, `weft bench`.
+- Neighbours (SPEC §14): `inlay/` runs okay-inlay programs on any Weft backend; `llm/` is a model run by Weft as an
+  okay-llm backend.
+
+Not yet: Qwen3.5/3.6 and Qwen4, unquantized models, the Workshop (versions, promote, rollback), policies (`Decide`),
+persistent caches on disk, the C ABI and kernels beyond MLX, the MCP door.

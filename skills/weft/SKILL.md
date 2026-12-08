@@ -10,11 +10,17 @@ handlers; everything is reached through the `weft` command or the MCP server `we
 
 ## Use
 
-- `weft serve` starts the model server (OpenAI-compatible HTTP and MCP). Connect to it; do not
-  start a second one if it already runs.
-- `weft models` lists models and aliases; `weft use <model>` picks one.
-- The commands of the shell (`/models`, `/fork`, `/check`, `/run`, `/trace`, `/compare`,
-  `/promote`, `/rollback`, `/history`) are also offered as MCP tools.
+Build once with `sbt app/compile`; then the launcher `bin/weft` (it caches the classpath).
+
+- `weft models` lists the runnable models of the local HuggingFace cache (4-bit Qwen3, Qwen2).
+- `weft run <model> <prompt> [--max N] [--no-think]` answers one prompt.
+- `weft serve <model> [--port N]` starts an OpenAI-compatible server (`/v1/models`, `/v1/chat/completions`,
+  streaming, tool calls, `temperature`/`top_p`/`top_k`/`seed`). Do not start a second one if it already runs.
+- `weft chat <model>` is the interactive shell: `/models`, `/use`, `/clear`, `/think`, `/temp`, `/tokens`, `/help`.
+- `weft bench` compares speed with mlx-scala.
+
+Planned, not implemented yet: `/fork`, `/check`, `/run`, `/trace`, `/compare`, `/promote`, `/rollback`, `/history`
+(the Workshop below) and the MCP door.
 
 ## Change a model safely
 

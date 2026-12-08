@@ -648,3 +648,26 @@ Stated plainly, as the spec's own guarantee:
 5. **Where `k` lives for device work.** Copying `k` is cheap; copying device buffers is not. The rule
    for copy-on-write buffers under multi-shot is `Cache.fork` (§10.2); its cost model on each tier
    needs a section once `Device` is specified.
+
+## 14. Neighbours: okay-inlay, okay-llm, okay-mlx
+
+Weft depends on none of them and none depends on Weft. Each meeting point is a module of its own that knows both
+sides (the rule of §7: integration is a package, not a change of the core). Implemented:
+
+| module | what it does | check |
+|---|---|---|
+| `okay-weft-mlx` | the `Tensor` effect on MLX (mlx-scala) | each op against the reference (`MlxSuite`) |
+| `okay-weft-inlay` | a compiled okay-inlay program (`Weights`: heads and ReLU neurons) written in the `Tensor` effect, run on any backend (`WeftForward`) | decoded, equal to okay-inlay's interpreter, on the reference and on MLX |
+| `okay-weft-llm` | a model run by Weft as okay-llm's `Llm.Backend` (`WeftBackend`): okay-mlx's gateway and agents use it as they use any backend | pieces make the text; greedy answer equals the engine's own |
+
+- **okay-inlay.** inlay builds exact blocks (a program as weights); Weft runs models and resources. The bridge
+  needs one operation of the `Tensor` effect that the language models did not, `Relu`; it is an ordinary kernel
+  (reference, MLX) and nothing else changed. The law is inlay's: `decode(Forward(Compile(p), x)) == Interpret(p, x)`.
+  Open: run a block beside a language model in one Weft program (the block's residual joined to the model's); the
+  results of okay-forge (adapters) as versions in the Workshop (§5).
+- **okay-llm / okay-mlx.** The direction Weft → okay-llm is implemented (`WeftBackend`); MLX streams belong to the
+  thread that made them, so the backend owns one thread on which the model loads and every generation runs. Not
+  drawn by Weft's `Sample` and so ignored: presence and frequency penalties; `format` and `quote` constraints are
+  not implemented (the answer is the model's own). The direction okay-llm → Weft (a Weft program using an okay-mlx
+  gateway as a model, `/use <url>`) is open.
+- **Neither core** (`okay-weft`, `okay-llm`) names the other; neither does okay-inlay.
