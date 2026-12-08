@@ -143,6 +143,15 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
    * token is sent (`Emit`) as it is chosen. The next token is chosen ON THE DEVICE (argmax) and only it is read. */
   def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int])(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): Vector[Int] ! R =
+    continue[R](prompt, None, max, stop).map(_._1)
+
+  /** the same from a cache that already holds some positions (`from`: the positions kept, `from.len` of them), the
+   * `rest` of the prompt fed after them: what a turn that begins with the last turn's text does not compute again.
+   * The cache after it is returned (its `len` the tokens fed); it holds values of the backend that ran it and lives
+   * until a sweep does not keep it. */
+  def continue[R[_]](rest: Vector[Int], from: Option[KvState], max: Int, stop: Set[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], KvState) ! R =
+    require(rest.nonEmpty, "at least one token is fed to get the next one")
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
     def chosen(logits: T, st: KvState): Int ! R =
       for
@@ -151,12 +160,12 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
         t <- Tensor.readInts[R](a)
       yield t.head
     // a stop token ends the text: it is neither sent nor kept
-    def loop(count: Int, token: Int, st: KvState, acc: Vector[Int]): Vector[Int] ! R =
-      if stop.contains(token) then pure(acc)
+    def loop(count: Int, token: Int, st: KvState, acc: Vector[Int]): (Vector[Int], KvState) ! R =
+      if stop.contains(token) then pure((acc, st))
       else
         emit(token).flatMap { _ =>
           val kept = acc :+ token
-          if count >= max then pure(kept)
+          if count >= max then pure((kept, st))
           else
             for
               ids <- Tensor.ids[R](Shape(1, 1), token)
@@ -165,8 +174,8 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
               out <- loop(count + 1, t, r._2, kept)
             yield out }
     for
-      cache <- newCache[R](((prompt.length + max + 255) / 256 * 256))
-      ids <- Tensor.ids[R](Shape(1, prompt.length), prompt*)
+      cache <- from.fold(newCache[R]((rest.length + max + 255) / 256 * 256))(pure(_))
+      ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
       r <- step[R](ids, cache)
       first <- chosen(r._1, r._2)
       out <- loop(1, first, r._2, Vector.empty)

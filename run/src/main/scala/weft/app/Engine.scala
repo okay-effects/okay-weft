@@ -25,13 +25,27 @@ final class Engine(val name: String, val dir: Path):
 
   def stops: Set[Int] = chat.stops ++ config.eos
 
-  /** the tokens of the answer to `prompt`, each given to `onToken` as it is chosen */
+  /** what the last answer left in the cache: the tokens it holds positions for, and the cache (values of `backend`) */
+  private var kept: Option[(Vector[Int], KvState)] = None
+  /** how many prompt tokens the last call took from the cache instead of computing (a measure, for tests) */
+  var reused = 0
+
+  /** the tokens of the answer to `prompt`, each given to `onToken` as it is chosen. A prompt that begins with the
+   * text of the last call (a conversation's next turn) feeds only what is new: the cache is a value, cut back to the
+   * common prefix by its length (positions past it are written over). In memory, one conversation. */
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit): Vector[Int] = synchronized {
-    run(Throws.run(Emit.each[Int, Rest, Failing, Vector[Int]](t => { onToken(t); pure(()) })(
-      Tensor.handler[Row, Rest, Vector[Int]](backend)(
-        Decoder.load[Row](config, catalog).flatMap(_.generate[Row](prompt, max, stops)))))) match
-      case Right(tokens) => tokens
-      case Left(e) => throw new IllegalStateException(e.message)
+    val common = kept.fold(0)((h, _) => h.zip(prompt).takeWhile(_ == _).length).min(prompt.length - 1)
+    val from = kept.filter(_ => common > 0).map((_, st) => st.copy(len = common))
+    reused = common
+    run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], KvState)](t => { onToken(t); pure(()) })(
+      Tensor.handler[Row, Rest, (Vector[Int], KvState)](backend)(
+        Decoder.load[Row](config, catalog).flatMap(_.continue[Row](prompt.drop(common), from, max, stops)))))) match
+      case Right((tokens, st)) =>
+        kept = Some(((prompt ++ tokens).take(st.len), st))
+        tokens
+      case Left(e) =>
+        kept = None
+        throw new IllegalStateException(e.message)
   }
 
   def close(): Unit =
