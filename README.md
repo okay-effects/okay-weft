@@ -79,11 +79,61 @@ scalar.
 4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to graphs.
 5. **Model library**: Llama, Qwen, Mistral, Gemma, DeepSeek-MoE, Mamba, each in tens of lines.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
+7. **Agent layer**: `Model` and `Workshop` effects, versions and aliases, `weft serve` (OpenAI API + MCP).
+
+## Agents are part of the language
+
+Weft defines, in the same way (effects and handlers), everything an agent needs, so any agent can run
+on any model and can build models in Weft itself.
+
+**Weft as a model server.** `weft serve` exposes the installed models through standard doors: an
+OpenAI-compatible HTTP API and MCP. Any agent (okay-agent, opencode, Claude Code, your own) connects
+to it, lists the models, picks one, and works. An agent written in Weft uses the same effects
+directly:
+
+```
+effect Model:                              -- using models
+  list(): List[ModelRef]
+  load(ref: ModelRef): Session
+  generate(s: Session, prompt: Prompt, sampler: Sampler): Stream[Token]
+
+effect Workshop:                           -- developing models, from inside the agent
+  fork(ref: ModelRef): Draft               -- a private copy of a model's source
+  edit(d: Draft, change: Patch): Draft     -- source is data, so a patch is data
+  check(d: Draft): Report                  -- types, shapes, laws
+  run(d: Draft, input: Prompt): Trace      -- in a sandbox, with traces of every operation
+  compare(d: Draft, against: ModelRef, suite: Suite): Diff   -- numbers vs the reference or another version
+  propose(d: Draft): Version               -- becomes an immutable version, not yet in use
+  promote(v: Version, alias: Alias): Unit  -- the only call that changes what runs
+  rollback(alias: Alias, to: Version): Unit
+```
+
+**Versions.** A model is a content-addressed bundle: the graph, its handlers, references to the
+weights (by hash). A version never changes. What an agent uses is an **alias** (`main`, `fast`)
+pointing to a version, like a git branch. `promote` swaps the alias atomically, `rollback` swaps it
+back, and the whole history of aliases and diffs is an append-only log.
+
+**Safe development.** An agent developing a model never touches the model it runs on:
+
+- A `Draft` runs in its own **sandbox**: a separate handler stack with a memory and time budget, so a
+  broken draft cannot crash or slow the live model.
+- Debugging uses handlers: trace every operation, capture activations, compare each op with the
+  reference handler, replay a failing run. None of this changes the model.
+- `promote` passes a **gate** chosen by the one who runs the server, not by the agent: a suite of
+  checks that must pass (numeric equality with the reference, an eval set, a speed bound), and
+  optionally a human or a policy approval (okay-guard). A new `extern`, that is native code, always
+  needs approval; a draft written in pure Weft handlers can be promoted by a passing gate alone.
+- Running sessions keep the version they started with; new sessions get the new alias target.
+
+**The language is readable by agents.** Programs, graphs, effects and handlers are data, so an agent
+can read the standard library, type-check an edit, ask for the shape of a tensor, or explain a
+failing law without a separate toolchain. The compiler, the checker and the test runner are
+themselves effects (`Check`, `Run`), served over the same MCP door.
 
 ## Trust
 
 A native library behind an `extern` is native code. A remote script may only *use* effects; it
-cannot declare an `extern` or bring a binary. Backend packages are installed by the user and pinned
+cannot declare an `extern` or bring a binary; an agent's draft cannot either without approval. Backend packages are installed by the user and pinned
 by hash. The handler stack is chosen by the one who runs the script, never by the script. Scripts get
 no file or network access except through effects the runner provides.
 
