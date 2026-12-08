@@ -1,8 +1,8 @@
 package weft
 
-/** the scalar types the core knows (SPEC §2); a library declares the others */
+/** the scalar types the core knows (SPEC §2); `U32` carries packed quantized weights */
 enum DType:
-  case F32, I32
+  case F32, F16, BF16, I32, U32
 
 /** the type of a tensor: its dtype and shape */
 final case class Ty(dtype: DType, shape: Shape)
@@ -11,43 +11,113 @@ final case class Ty(dtype: DType, shape: Shape)
  * asks to read it (SPEC §4). */
 final case class T(id: Int, ty: Ty):
   def shape: Shape = ty.shape
+  def dtype: DType = ty.dtype
 
 /** why a program was refused before anything ran */
 final case class ShapeError(message: String)
 
 /** a node of the graph: data, not code. The inputs are values of the program. */
 enum Expr:
-  case Const(data: Vector[Float], shape: Shape)
+  case Const(data: Vector[Float], shape: Shape)                // F32
+  case Ids(data: Vector[Int], shape: Shape)                    // I32: token ids
+  case Zeros(ty: Ty)
+  case Weight(name: String, ty: Ty)                            // a tensor of the model's files, by name
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
-  case MatMul(a: T, b: T)
-  case Softmax(x: T)                         // over the last axis of a matrix
-  case RmsNorm(x: T, weight: T, eps: Float)  // x: [M x D], weight: [D]
   case Silu(x: T)
+  case Softmax(x: T)                                           // over the last axis
+  case RmsNorm(x: T, weight: T, eps: Float)                    // over the last axis; weight: [D]
+  case MatMul(a: T, b: T)                                      // [.., M, K] . [.., K, N]
+  case QMatMul(x: T, w: T, scales: T, biases: T, group: Int, bits: Int)   // x [.., K] . w^T, w packed [N, K*bits/32]
+  case Embed(ids: T, w: T, scales: T, biases: T, group: Int, bits: Int)   // rows of a quantized table, dequantized
+  case Reshape(x: T, shape: Shape)
+  case Transpose(x: T, perm: List[Int])
+  case Slice(x: T, start: List[Int], stop: List[Int])
+  case SliceUpdate(dst: T, update: T, start: List[Int])        // dst with `update` written at `start`: a new value
+  case Rope(x: T, offset: Int, base: Float)                    // x [1, H, n, D], rotate-half, all D dims
+  case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
+  case ArgMax(x: T)                                            // over the last axis, I32
 
 object Expr:
+  private def err(m: String) = Left(ShapeError(m))
+  private def ints(s: Shape): Option[List[Int]] = s.concrete.map(_.map(_.toInt))
+  private def isFloat(d: DType) = d == DType.F32 || d == DType.F16 || d == DType.BF16
+
   /** the type of a node, or why its inputs do not fit: the shape rules of the operations (checked at build time) */
   def infer(e: Expr): Either[ShapeError, Ty] = e match
     case Const(data, shape) =>
       shape.concrete match
         case Some(ds) if ds.product == data.length.toLong => Right(Ty(DType.F32, shape))
-        case Some(ds) => Left(ShapeError(s"a constant of ${data.length} numbers is not of shape $shape"))
-        case None => Left(ShapeError(s"a constant needs a concrete shape, not $shape"))
+        case Some(_) => err(s"a constant of ${data.length} numbers is not of shape $shape")
+        case None => err(s"a constant needs a concrete shape, not $shape")
+    case Ids(data, shape) =>
+      shape.concrete match
+        case Some(ds) if ds.product == data.length.toLong => Right(Ty(DType.I32, shape))
+        case _ => err(s"ids of ${data.length} numbers are not of shape $shape")
+    case Zeros(ty) => Right(ty)
+    case Weight(_, ty) => Right(ty)
     case Add(a, b) => same("add", a, b)
     case Mul(a, b) => same("mul", a, b)
-    case MatMul(a, b) =>
-      (a.shape.dims, b.shape.dims) match
-        case (List(m, k1), List(k2, n)) if a.ty.dtype == b.ty.dtype && k1 == k2 => Right(Ty(a.ty.dtype, Shape(m, n)))
-        case (List(_, k1), List(k2, _)) if k1 != k2 =>
-          Left(ShapeError(s"matmul: ${a.shape} . ${b.shape}: $k1 is not $k2"))
-        case _ => Left(ShapeError(s"matmul needs two matrices of one dtype, not ${a.shape} . ${b.shape}"))
-    case Softmax(x) =>
-      if x.shape.rank == 2 then Right(x.ty) else Left(ShapeError(s"softmax needs a matrix, not ${x.shape}"))
+    case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
+    case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")
     case RmsNorm(x, w, _) =>
-      (x.shape.dims, w.shape.dims) match
-        case (List(_, d1), List(d2)) if d1 == d2 => Right(x.ty)
-        case _ => Left(ShapeError(s"rmsnorm: ${x.shape} with weight ${w.shape}"))
-    case Silu(x) => Right(x.ty)
+      (x.shape.dims.lastOption, w.shape.dims) match
+        case (Some(d1), List(d2)) if d1 == d2 && isFloat(x.dtype) => Right(x.ty)
+        case _ => err(s"rmsnorm: ${x.shape} with weight ${w.shape}")
+    case MatMul(a, b) =>
+      val (da, db) = (a.shape.dims, b.shape.dims)
+      if da.length < 2 || da.length != db.length || a.dtype != b.dtype || !isFloat(a.dtype) then
+        err(s"matmul needs matrices of one float dtype and one rank, not ${a.ty} . ${b.ty}")
+      else if da.dropRight(2) != db.dropRight(2) then err(s"matmul: batch dims of ${a.shape} and ${b.shape} differ")
+      else if da.last != db(db.length - 2) then err(s"matmul: ${a.shape} . ${b.shape}: ${da.last} is not ${db(db.length - 2)}")
+      else Right(Ty(a.dtype, Shape(da.dropRight(1) :+ db.last)))
+    case QMatMul(x, w, s, b, group, bits) =>
+      qCheck("qmatmul", w, s, b, group, bits).flatMap { (n, k) =>
+        if x.shape.dims.lastOption.contains(k) && isFloat(x.dtype) then
+          Right(Ty(x.dtype, Shape(x.shape.dims.dropRight(1) :+ n)))
+        else err(s"qmatmul: ${x.shape} against weights of $k inputs") }
+    case Embed(ids, w, s, b, group, bits) =>
+      qCheck("embed", w, s, b, group, bits).flatMap { (n, k) =>
+        if ids.dtype == DType.I32 then Right(Ty(s.dtype, Shape(ids.shape.dims :+ k))) else err("embed needs I32 ids") }
+    case Reshape(x, shape) =>
+      (ints(x.shape), ints(shape)) match
+        case (Some(a), Some(b)) if a.product == b.product => Right(Ty(x.dtype, shape))
+        case (Some(_), Some(_)) => err(s"reshape ${x.shape} to $shape: different sizes")
+        case _ => if x.shape.dims.foldLeft(Dim.lit(1))(_ * _) == shape.dims.foldLeft(Dim.lit(1))(_ * _)
+          then Right(Ty(x.dtype, shape)) else err(s"reshape ${x.shape} to $shape: not provably the same size")
+    case Transpose(x, perm) =>
+      if perm.sorted == List.range(0, x.shape.rank) then Right(Ty(x.dtype, Shape(perm.map(x.shape.dims))))
+      else err(s"transpose ${x.shape} by $perm")
+    case Slice(x, start, stop) =>
+      ints(x.shape) match
+        case Some(ds) if start.length == ds.length && stop.length == ds.length &&
+            ds.indices.forall(i => 0 <= start(i) && start(i) <= stop(i) && stop(i) <= ds(i)) =>
+          Right(Ty(x.dtype, Shape(ds.indices.map(i => Dim.lit((stop(i) - start(i)).toLong)): _*)))
+        case _ => err(s"slice $start..$stop of ${x.shape}")
+    case SliceUpdate(dst, up, start) =>
+      (ints(dst.shape), ints(up.shape)) match
+        case (Some(d), Some(u)) if d.length == u.length && start.length == d.length && dst.dtype == up.dtype &&
+            d.indices.forall(i => 0 <= start(i) && start(i) + u(i) <= d(i)) => Right(dst.ty)
+        case _ => err(s"slice-update of ${up.shape} at $start into ${dst.shape}")
+    case Rope(x, _, _) =>
+      if x.shape.rank == 4 && isFloat(x.dtype) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
+    case Attention(q, k, v, _, _) =>
+      (ints(q.shape), ints(k.shape), ints(v.shape)) match
+        case (Some(List(1, h, _, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)))
+            if hk == hv && t == t2 && d == d2 && d == d3 && h % hk == 0 && q.dtype == k.dtype && q.dtype == v.dtype =>
+          Right(q.ty)
+        case _ => err(s"attention: q ${q.shape}, k ${k.shape}, v ${v.shape}")
+    case ArgMax(x) =>
+      if x.shape.rank >= 1 then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1)))) else err("argmax of a scalar")
 
   private def same(op: String, a: T, b: T): Either[ShapeError, Ty] =
-    if a.ty == b.ty then Right(a.ty) else Left(ShapeError(s"$op: ${a.shape} and ${b.shape} differ"))
+    if a.ty == b.ty then Right(a.ty) else err(s"$op: ${a.ty} and ${b.ty} differ")
+
+  /** (N, K) of quantized weights `w` [N, K*bits/32] with scales and biases [N, K/group] */
+  private def qCheck(op: String, w: T, s: T, b: T, group: Int, bits: Int): Either[ShapeError, (Dim, Dim)] =
+    (ints(w.shape), ints(s.shape), ints(b.shape)) match
+      case (Some(List(n, kp)), Some(List(n2, g)), Some(List(n3, g2)))
+          if w.dtype == DType.U32 && n == n2 && n == n3 && g == g2 && kp * 32 / bits == g * group &&
+            s.dtype == b.dtype && isFloat(s.dtype) =>
+        Right((Dim.lit(n.toLong), Dim.lit(kp.toLong * 32 / bits)))
+      case _ => err(s"$op: weights ${w.ty}, scales ${s.ty}, biases ${b.ty} (group $group, $bits bits)")

@@ -4,11 +4,22 @@ import okay.scala3.*
 import okay.scala3.std.*
 
 /** THE TENSOR EFFECT (SPEC §3, §4): what a model asks for. `Node` adds an operation to the graph and answers its
- * VALUE (a typed node, not data); `Read` forces the data. The effect is the whole interface between a model and
- * whatever computes it: a handler gives it meaning (the reference handler below; kernels, later). */
+ * VALUE (a typed node, not data); `Read` forces the data; `Sweep` says which values the program still needs, so a
+ * backend may free the rest. The effect is the whole interface between a model and whatever computes it: a
+ * handler gives it meaning (the reference backend; MLX; kernels, later). */
 enum Tensor[X]:
   case Node(e: Expr, ty: Ty) extends Tensor[T]
   case Read(t: T) extends Tensor[Vector[Float]]
+  case ReadInts(t: T) extends Tensor[Vector[Int]]
+  case Sweep(keep: List[T]) extends Tensor[Unit]
+
+/** what computes a program's tensors. A backend is a resource: built by the host at the entry point, never by a
+ * program. A value `sweep` did not keep is dead: asking a backend for it is a mistake of the program. */
+trait Backend:
+  def node(e: Expr, ty: Ty): T
+  def read(t: T): Vector[Float]
+  def readInts(t: T): Vector[Int]
+  def sweep(keep: List[T]): Unit
 
 /** the words of the effect: each checks the shape rule of its operation before it asks, so the effect only ever
  * carries well-typed nodes and a program that does not fit is refused (`Throws % ShapeError`), not run */
@@ -18,36 +29,76 @@ object Tensor:
       case Left(err) => Throws.raise[ShapeError, R](err)
       case Right(ty) => perform[Tensor](Node(e, ty))
 
+  type Ctx[R[_]] = (In[Tensor, R], In[Throws % ShapeError, R])
+
   def const[R[_]](shape: Shape, data: Float*)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Const(data.toVector, shape))
+  def ids[R[_]](shape: Shape, data: Int*)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Ids(data.toVector, shape))
+  def zeros[R[_]](ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Zeros(ty))
+  def weight[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Weight(name, ty))
   def add[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Add(a, b))
   def mul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Mul(a, b))
-  def matmul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.MatMul(a, b))
+  def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))
   def softmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Softmax(x))
   def rmsNorm[R[_]](x: T, weight: T, eps: Float = 1e-6f)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.RmsNorm(x, weight, eps))
-  def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))
+  def matmul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.MatMul(a, b))
+  def qmatmul[R[_]](x: T, w: T, scales: T, biases: T, group: Int, bits: Int)(
+    using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.QMatMul(x, w, scales, biases, group, bits))
+  def embed[R[_]](ids: T, w: T, scales: T, biases: T, group: Int, bits: Int)(
+    using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Embed(ids, w, scales, biases, group, bits))
+  def reshape[R[_]](x: T, shape: Shape)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Reshape(x, shape))
+  def transpose[R[_]](x: T, perm: Int*)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Transpose(x, perm.toList))
+  def slice[R[_]](x: T, start: List[Int], stop: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Slice(x, start, stop))
+  def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
+      : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
+  def rope[R[_]](x: T, offset: Int, base: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Rope(x, offset, base))
+  def attention[R[_]](q: T, k: T, v: T, scale: Float, causal: Boolean)(
+    using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Attention(q, k, v, scale, causal))
+  def argmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.ArgMax(x))
 
   /** forces a value: the data, row-major */
   def read[R[_]](t: T)(using In[Tensor, R]): Vector[Float] ! R = perform[Tensor](Read(t))
+  def readInts[R[_]](t: T)(using In[Tensor, R]): Vector[Int] ! R = perform[Tensor](ReadInts(t))
+  /** the program needs these values from now on and no others (from the nodes it made before this) */
+  def sweep[R[_]](keep: T*)(using In[Tensor, R]): Unit ! R = perform[Tensor](Sweep(keep.toList))
 
-  /** THE REFERENCE HANDLER (SPEC §9): the meaning of every operation, in plain Scala on one thread, slow and exact.
-   * It builds the graph lazily and computes a node only when a program reads it (or something it needs), once.
-   * `dims` binds the names of symbolic dimensions; a read of a node whose shape still has an unbound name is a
-   * mistake of whoever runs the program and is refused with an `IllegalArgumentException`. */
-  def reference[R[_], Rest[_], A](dims: Map[String, Long] = Map.empty)(p: A ! R)(using Split[Tensor, R, Rest])
-      : A ! Rest = referenceGraph[R, Rest, A](dims)(p).map(_._2)
+  /** THE HANDLER OF A BACKEND: every operation answered by `b`, in place */
+  def handler[R[_], Rest[_], A](b: Backend)(p: A ! R)(using Split[Tensor, R, Rest]): A ! Rest =
+    handle(p, Handler.tail[Tensor, Rest, A, A](a => pure(a))(
+      [X] => (op: Tensor[X]) => op match
+        case Node(e, ty) => b.node(e, ty)
+        case Read(t) => b.read(t)
+        case ReadInts(t) => b.readInts(t)
+        case Sweep(keep) => b.sweep(keep)))
 
-  /** the same, and the graph it ended with: what was asked and what was computed */
-  def referenceGraph[R[_], Rest[_], A](dims: Map[String, Long] = Map.empty)(p: A ! R)(using Split[Tensor, R, Rest])
-      : (Graph, A) ! Rest =
-    handle(p, Handler.stateful[Tensor, Rest, A, (Graph, A), Graph](Graph.empty(dims))((g, a) => pure((g, a)))(
-      [X] => (op: Tensor[X], cell: Cell[Graph]) => op match
-        case Node(e, ty) =>
-          val g = cell.get
-          cell.set(g.add(e))
-          T(g.size, ty)
-        case Read(t) =>
-          val (g, data) = Graph.force(cell.get, t.id)
-          cell.set(g)
-          data))
+  /** THE REFERENCE HANDLER (SPEC §9): `ReferenceBackend` over the weights given */
+  def reference[R[_], Rest[_], A](dims: Map[String, Long] = Map.empty, weights: WeightSource = WeightSource.none)(
+      p: A ! R)(using Split[Tensor, R, Rest]): A ! Rest =
+    handler[R, Rest, A](ReferenceBackend(dims, weights))(p)
+
+/** THE REFERENCE BACKEND (SPEC §9): the meaning of every operation in plain Scala on one thread, slow and exact. It
+ * builds the graph lazily and computes a node only when something reads it (or needs it), once. `dims` binds the
+ * names of symbolic dimensions; a read of a node whose shape still has an unbound name is a mistake of whoever runs
+ * the program and is refused with an `IllegalArgumentException`. */
+final class ReferenceBackend(dims: Map[String, Long] = Map.empty, weights: WeightSource = WeightSource.none)
+    extends Backend:
+  private var g = Graph.empty(dims, weights)
+  /** what was asked and what was computed: a measure for tests */
+  def graph: Graph = g
+  def node(e: Expr, ty: Ty): T =
+    g = g.add(e)
+    T(g.size - 1, ty)
+  private def force(t: T): Vector[Double] =
+    val (g1, v) = Graph.force(g, t.id)
+    g = g1
+    v
+  def read(t: T): Vector[Float] = force(t).map(_.toFloat)
+  def readInts(t: T): Vector[Int] = force(t).map(_.toInt)
+  def sweep(keep: List[T]): Unit = ()

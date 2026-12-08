@@ -72,7 +72,9 @@ class TensorSuite extends munit.FunSuite:
         v <- read[App](c)
         _ <- read[App](c)                // twice: the second is the stored value
       yield v
-    val Right((g, v)) = run(Throws.run(Tensor.referenceGraph[App, Throws % ShapeError, Vector[Float]]()(p))): @unchecked
+    val b = ReferenceBackend()
+    val Right(v) = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](b)(p))): @unchecked
+    val g = b.graph
     assertEquals(v, Vector(4f, 16f, 36f, 64f))
     assertEquals(g.size, 4)        // four nodes asked
     assertEquals(g.computed, 3)    // const, add, mul: the last add was never needed

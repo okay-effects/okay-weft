@@ -1,37 +1,146 @@
 package weft
 
-/** the meaning of each operation: float arithmetic over row-major vectors. Exact in the sense of the SPEC §9: this is
- * the oracle every kernel is checked against, so it favours being obviously right over being fast. */
+/** where the reference handler gets the tensors of a model's files, by name (checked against the declared type) */
+trait WeightSource:
+  def load(name: String, ty: Ty): Vector[Double]
+
+object WeightSource:
+  val none: WeightSource = (name, _) => throw new NoSuchElementException(s"no weights given, asked for $name")
+  def of(m: Map[String, Vector[Double]]): WeightSource =
+    (name, _) => m.getOrElse(name, throw new NoSuchElementException(s"no weight $name"))
+
+/** the meaning of each operation: arithmetic over row-major vectors, in doubles. Exact in the sense of the SPEC §9:
+ * this is the oracle every kernel is checked against, so it favours being obviously right over being fast. */
 object Reference:
-  private def dims(t: T, env: Map[String, Long]): List[Int] =
+  private def sizes(t: T, env: Map[String, Long]): List[Int] =
     t.shape.bind(env).concrete match
       case Some(ds) => ds.map(_.toInt)
       case None => throw new IllegalArgumentException(s"shape ${t.shape} has a dimension not bound in $env")
 
-  def eval(e: Expr, in: List[Vector[Float]], env: Map[String, Long]): Vector[Float] = (e, in) match
-    case (Expr.Const(data, _), _) => data
-    case (Expr.Add(_, _), List(a, b)) => a.zip(b).map(_ + _)
-    case (Expr.Mul(_, _), List(a, b)) => a.zip(b).map(_ * _)
-    case (Expr.MatMul(ta, tb), List(a, b)) =>
-      val List(m, k) = dims(ta, env): @unchecked
-      val List(_, n) = dims(tb, env): @unchecked
-      Vector.tabulate(m * n) { i =>
-        val (r, c) = (i / n, i % n)
-        var s = 0.0f
-        var j = 0
-        while j < k do { s += a(r * k + j) * b(j * n + c); j += 1 }
-        s }
-    case (Expr.Softmax(t), List(x)) =>
-      val List(m, d) = dims(t, env): @unchecked
-      Vector.tabulate(m)(r => x.slice(r * d, (r + 1) * d)).flatMap { row =>
-        val mx = row.max
-        val ex = row.map(v => math.exp((v - mx).toDouble).toFloat)
-        val s = ex.sum
-        ex.map(_ / s) }
-    case (Expr.RmsNorm(t, _, eps), List(x, w)) =>
-      val List(m, d) = dims(t, env): @unchecked
-      Vector.tabulate(m)(r => x.slice(r * d, (r + 1) * d)).flatMap { row =>
-        val scale = (1.0 / math.sqrt(row.map(v => v.toDouble * v).sum / d + eps)).toFloat
-        row.zip(w).map((v, g) => v * scale * g) }
-    case (Expr.Silu(_), List(x)) => x.map(v => (v / (1.0 + math.exp(-v.toDouble))).toFloat)
-    case _ => throw new IllegalStateException(s"a node $e with ${in.length} inputs")
+  private def strides(ds: List[Int]): List[Int] = ds.scanRight(1)(_ * _).tail
+
+  def eval(e: Expr, in: List[Vector[Double]], env: Map[String, Long], weights: WeightSource): Vector[Double] =
+    (e, in) match
+      case (Expr.Const(data, _), _) => data.map(_.toDouble)
+      case (Expr.Ids(data, _), _) => data.map(_.toDouble)
+      case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
+      case (Expr.Weight(name, ty), _) => weights.load(name, ty)
+      case (Expr.Add(_, _), List(a, b)) => a.zip(b).map(_ + _)
+      case (Expr.Mul(_, _), List(a, b)) => a.zip(b).map(_ * _)
+      case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
+      case (Expr.Softmax(t), List(x)) =>
+        val d = sizes(t, env).last
+        rows(x, d).flatMap { row =>
+          val mx = row.max
+          val ex = row.map(v => math.exp(v - mx))
+          val s = ex.sum
+          ex.map(_ / s) }
+      case (Expr.RmsNorm(t, _, eps), List(x, w)) =>
+        val d = sizes(t, env).last
+        rows(x, d).flatMap { row =>
+          val scale = 1.0 / math.sqrt(row.map(v => v * v).sum / d + eps)
+          row.zip(w).map((v, g) => v * scale * g) }
+      case (Expr.MatMul(ta, tb), List(a, b)) =>
+        val da = sizes(ta, env)
+        val db = sizes(tb, env)
+        val (m, k, n) = (da(da.length - 2), da.last, db.last)
+        val batch = da.dropRight(2).product
+        Vector.tabulate(batch * m * n) { i =>
+          val (bt, r, c) = (i / (m * n), (i / n) % m, i % n)
+          var s = 0.0
+          var j = 0
+          while j < k do { s += a((bt * m + r) * k + j) * b((bt * k + j) * n + c); j += 1 }
+          s }
+      case (Expr.QMatMul(tx, tw, _, _, group, bits), List(x, w, s, b)) =>
+        val dw = sizes(tw, env)
+        val (n, k) = (dw(0), dw(1) * 32 / bits)
+        val deq = dequant(w, s, b, n, k, group, bits)
+        val rowsOfX = x.length / k
+        Vector.tabulate(rowsOfX * n) { i =>
+          val (r, c) = (i / n, i % n)
+          var acc = 0.0
+          var j = 0
+          while j < k do { acc += x(r * k + j) * deq(c * k + j); j += 1 }
+          acc }
+      case (Expr.Embed(ti, tw, _, _, group, bits), List(ids, w, s, b)) =>
+        val dw = sizes(tw, env)
+        val (n, k) = (dw(0), dw(1) * 32 / bits)
+        val deq = dequant(w, s, b, n, k, group, bits)
+        ids.flatMap(id => deq.slice(id.toInt * k, (id.toInt + 1) * k))
+      case (Expr.Reshape(_, _), List(x)) => x
+      case (Expr.Transpose(tx, perm), List(x)) =>
+        val ds = sizes(tx, env)
+        val st = strides(ds)
+        val outDims = perm.map(ds)
+        val outSt = strides(outDims)
+        Vector.tabulate(x.length) { i =>
+          // the multi-index of output element i, then the input offset
+          val idx = outSt.zip(outDims).map((s, d) => (i / s) % d)
+          x(perm.indices.map(p => idx(p) * st(perm(p))).sum) }
+      case (Expr.Slice(tx, start, stop), List(x)) =>
+        val ds = sizes(tx, env)
+        val st = strides(ds)
+        val outDims = start.zip(stop).map((a, b) => b - a)
+        val outSt = strides(outDims)
+        Vector.tabulate(outDims.product) { i =>
+          val idx = outSt.zip(outDims).map((s, d) => (i / s) % d)
+          x(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) }
+      case (Expr.SliceUpdate(td, tu, start), List(dst, up)) =>
+        val ds = sizes(td, env)
+        val us = sizes(tu, env)
+        val st = strides(ds)
+        val ust = strides(us)
+        val out = dst.toArray
+        up.indices.foreach { i =>
+          val idx = ust.zip(us).map((s, d) => (i / s) % d)
+          out(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) = up(i) }
+        out.toVector
+      case (Expr.Rope(tx, offset, base), List(x)) =>
+        val List(_, h, n, d) = sizes(tx, env): @unchecked
+        val half = d / 2
+        Vector.tabulate(x.length) { i =>
+          val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
+          val base0 = (hd * n + pos) * d
+          val jj = j % half
+          val theta = (offset + pos) * math.pow(base.toDouble, -2.0 * jj / d)
+          val (c, s) = (math.cos(theta), math.sin(theta))
+          val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
+          if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
+      case (Expr.Attention(tq, tk, _, scale, causal), List(q, k, v)) =>
+        val List(_, h, n, d) = sizes(tq, env): @unchecked
+        val List(_, hk, t, _) = sizes(tk, env): @unchecked
+        val group = h / hk
+        Vector.tabulate(h * n * d) { i =>
+          val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
+          val kv = hd / group
+          val limit = if causal then pos + (t - n) else t - 1
+          val scores = (0 to limit).map { s =>
+            var acc = 0.0
+            var c = 0
+            while c < d do { acc += q((hd * n + pos) * d + c) * k((kv * t + s) * d + c); c += 1 }
+            acc * scale }
+          val mx = scores.max
+          val ex = scores.map(sc => math.exp(sc - mx))
+          val z = ex.sum
+          ex.indices.map(s => ex(s) / z * v((kv * t + s) * d + j)).sum }
+      case (Expr.ArgMax(tx), List(x)) =>
+        val d = sizes(tx, env).last
+        rows(x, d).map(row => row.indexOf(row.max).toDouble)
+      case _ => throw new IllegalStateException(s"a node $e with ${in.length} inputs")
+
+  private def rows(x: Vector[Double], d: Int): Vector[Vector[Double]] =
+    Vector.tabulate(x.length / d)(r => x.slice(r * d, (r + 1) * d))
+
+  /** weights [n, k*bits/32] (u32 words, `32/bits` values each, the lowest bits first), scales and biases [n, k/group]:
+   * value = scale * q + bias, the group along the input axis — MLX's affine quantization */
+  def dequant(w: Vector[Double], s: Vector[Double], b: Vector[Double], n: Int, k: Int, group: Int, bits: Int)
+      : Vector[Double] =
+    val per = 32 / bits
+    val mask = (1L << bits) - 1
+    val wordsPerRow = k / per
+    val groups = k / group
+    Vector.tabulate(n * k) { i =>
+      val (r, c) = (i / k, i % k)
+      val word = w(r * wordsPerRow + c / per).toLong
+      val q = (word >> (bits * (c % per))) & mask
+      s(r * groups + c / group) * q + b(r * groups + c / group) }
