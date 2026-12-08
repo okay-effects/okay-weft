@@ -191,6 +191,8 @@ work.
 Weft is offered to agents as a skill in the Agent Skills format (`skills/weft/SKILL.md`, tied to no
 agent), plus the MCP door:
 
+- The skill lives in this repository, versioned together with the language, so its instructions always
+  match the commands and effects of the same release. `weft skill install` links it for the agent.
 - Installing the skill is linking one folder into the agent's skills directory
   (`~/.agents/skills/weft`); the skill tells the agent how to use the `weft` command and the MCP
   tools, and how to change a model safely.
