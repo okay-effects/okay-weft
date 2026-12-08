@@ -245,6 +245,8 @@ no file or network access except through effects the runner provides.
 
 ## Status
 
-Draft 0 of [SPEC.md](SPEC.md) (core, lazy tensors, `extern`, C ABI) is written; no code yet. Next: `weft-std`,
-`weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
+Draft 0 of [SPEC.md](SPEC.md) is written. Code so far (`core/`, Scala 3 on okay-scala, 9 tests): symbolic
+shapes (`Dim`, polynomial normal form), the graph (`Expr`), the lazy `Tensor` effect with shape checks at build
+time, and a reference handler (matmul, add, mul, softmax, rmsnorm, silu) that computes only what is read. Next:
+the rest of `weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
 using reference handlers only, then one real kernel handler checked against the references.
