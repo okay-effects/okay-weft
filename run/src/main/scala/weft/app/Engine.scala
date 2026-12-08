@@ -15,7 +15,7 @@ import java.nio.file.{Files, Path}
  * MLX's stream is one, and the backend is one resource. */
 final class Engine(val name: String, val dir: Path):
   val chat: Chat = Chat.load(dir)
-  val config: DecoderConfig = DecoderConfig.parse(Files.readString(dir.resolve("config.json")))
+  val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)
   private val backend = MlxBackend.fromDirectory(dir)
 
@@ -23,10 +23,10 @@ final class Engine(val name: String, val dir: Path):
   type Rest[X] = (Throws % ShapeError + Emit % Int)[X]
   type Failing[X] = (Throws % ShapeError)[X]
 
-  def stops: Set[Int] = chat.stops ++ config.eos
+  def stops: Set[Int] = chat.stops ++ family.eos
 
   /** what the last answer left in the cache: the tokens it holds positions for, and the cache (values of `backend`) */
-  private var kept: Option[(Vector[Int], KvState)] = None
+  private var kept: Option[(Vector[Int], Any)] = None
   /** how many prompt tokens the last call took from the cache instead of computing (a measure, for tests) */
   var reused = 0
 
@@ -38,13 +38,20 @@ final class Engine(val name: String, val dir: Path):
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
       reuse: Boolean = true): Vector[Int] = synchronized {
     val common = if !reuse then 0 else kept.fold(0)((h, _) => h.zip(prompt).takeWhile(_ == _).length).min(prompt.length - 1)
-    val from = kept.filter(_ => common > 0).map((_, st) => st.copy(len = common))
-    reused = common
-    run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], KvState)](t => { onToken(t); pure(()) })(
-      Tensor.handler[Row, Rest, (Vector[Int], KvState)](backend)(
-        Decoder.load[Row](config, catalog).flatMap(_.continue[Row](prompt.drop(common), from, max, stops, sampling)))))) match
-      case Right((tokens, st)) =>
-        kept = Some(((prompt ++ tokens).take(st.len), st))
+    // the model decides whether its state can go back to `common` positions (a KV cache can, a recurrent state only
+    // to where it is); else the whole prompt is fed
+    var usedPositions = 0
+    def go(lm: Lm): (Vector[Int], Any, Int) ! Row =
+      val from: Option[lm.State] =
+        if common == 0 then None else kept.flatMap((_, s) => lm.cut(s.asInstanceOf[lm.State], common))
+      val used = if from.isDefined then common else 0
+      usedPositions = used
+      lm.continue[Row](prompt.drop(used), from, max, stops, sampling).map((tokens, st) => (tokens, st: Any, lm.length(st)))
+    run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], Any, Int)](t => { onToken(t); pure(()) })(
+      Tensor.handler[Row, Rest, (Vector[Int], Any, Int)](backend)(family.load[Row](catalog).flatMap(go))))) match
+      case Right((tokens, st, len)) =>
+        reused = usedPositions
+        kept = Some(((prompt ++ tokens).take(len), st))
         tokens
       case Left(e) =>
         kept = None

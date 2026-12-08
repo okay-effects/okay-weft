@@ -79,6 +79,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
       case Expr.Rope(x, offset, base, rd) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, offset)
       case Expr.Sigmoid(x) => Mlx.sigmoid(arr(x))
+      case Expr.Scale(x, by) => Mlx.multiply(arr(x), Mlx.astype(Mlx.scalar(by), arr(x).dtype))
       case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
       case Expr.Conv1d(x, w) => Mlx.conv1d(arr(x), arr(w), groups = dims(x).last)
       case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))

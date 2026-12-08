@@ -37,6 +37,8 @@ enum Expr:
   case SliceUpdate(dst: T, update: T, start: List[Int])        // dst with `update` written at `start`: a new value
   case Concat(xs: List[T], axis: Int)                          // along `axis`; all else equal
   case Sigmoid(x: T)
+  /** x times a constant, the constant taken at x's type (as a Python float is to MLX) */
+  case Scale(x: T, by: Float)
   case Cast(x: T, to: DType)                                   // values converted; the reference keeps its doubles
   /** depthwise, valid: x [1, L, C], w [C, K, 1] -> [1, L-K+1, C] (a causal convolution over a left context) */
   case Conv1d(x: T, w: T)
@@ -137,6 +139,7 @@ object Expr:
           else if xs.exists(t => t.shape.dims.indices.exists(i => i != axis && t.shape.dims(i) != h.shape.dims(i))) then
             err(s"concat: shapes ${xs.map(_.shape).mkString(", ")} differ off axis $axis")
           else Right(Ty(h.dtype, Shape(h.shape.dims.updated(axis, xs.map(_.shape.dims(axis)).reduce(_ + _)))))
+    case Scale(x, _) => if isFloat(x.dtype) then Right(x.ty) else err(s"scale needs a float tensor, not ${x.dtype}")
     case Sigmoid(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"sigmoid needs a float tensor, not ${x.dtype}")
     case Cast(x, to) => if isFloat(x.dtype) && isFloat(to) then Right(Ty(to, x.shape)) else err(s"cast ${x.dtype} to $to")
     case Conv1d(x, w) =>

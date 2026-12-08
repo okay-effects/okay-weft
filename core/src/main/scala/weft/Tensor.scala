@@ -63,6 +63,7 @@ object Tensor:
   def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Rope(x, offset, base, dims))
   def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))
+  def scale[R[_]](x: T, by: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Scale(x, by))
   def cast[R[_]](x: T, to: DType)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Cast(x, to))
   def conv1d[R[_]](x: T, w: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Conv1d(x, w))
   def decayGate[R[_]](aLog: T, a: T, dtBias: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =

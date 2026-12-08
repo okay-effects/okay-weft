@@ -116,6 +116,7 @@ object Reference:
             val (c, s) = (math.cos(theta), math.sin(theta))
             val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
             if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
+      case (Expr.Scale(_, by), List(x)) => x.map(_ * by)
       case (Expr.Sigmoid(_), List(x)) => x.map(v => 1.0 / (1.0 + math.exp(-v)))
       case (Expr.Cast(_, _), List(x)) => x
       case (Expr.Conv1d(tx, tw), List(x, w)) =>

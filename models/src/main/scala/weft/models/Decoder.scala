@@ -49,8 +49,13 @@ final case class KvState(k: Vector[T], v: Vector[T], len: Int, cap: Int)
  * Nothing here names a backend, a device or a file: weights are asked by
  * name and type, the rest is the tensors' operations. */
 final class Decoder private (val config: DecoderConfig, val embed: QLinear, val norm: T, val head: QLinear,
-    val layers: Vector[Layer], val dtype: DType):
+    val layers: Vector[Layer], val dtype: DType) extends Lm:
   import config.*
+  type State = KvState
+  def fresh[R[_]](capacity: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R = newCache[R](capacity)
+  def keep(st: KvState): List[T] = (st.k ++ st.v).toList
+  def length(st: KvState): Int = st.len
+  def cut(st: KvState, len: Int): Option[KvState] = if len <= st.len then Some(st.copy(len = len)) else None
 
   private def seq[A, R[_]](xs: Vector[A ! R]): Vector[A] ! R =
     xs.foldLeft(pure(Vector.empty[A]): Vector[A] ! R)((acc, x) => acc.flatMap(v => x.map(v :+ _)))
@@ -147,49 +152,6 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       _ <- Tensor.sweep[R]((logits +: (st1.k ++ st1.v))*)
     yield (logits, st1.copy(len = offset + n))
 
-  /** GREEDY GENERATION: the prompt in one step, then one token a step until `max` tokens or a stop token. Every
-   * token is sent (`Emit`) as it is chosen. The next token is chosen ON THE DEVICE (argmax) and only it is read. */
-  def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int], sampling: Sampling = Sampling.greedy)(
-      using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): Vector[Int] ! R =
-    continue[R](prompt, None, max, stop, sampling).map(_._1)
-
-  /** the same from a cache that already holds some positions (`from`: the positions kept, `from.len` of them), the
-   * `rest` of the prompt fed after them: what a turn that begins with the last turn's text does not compute again.
-   * The cache after it is returned (its `len` the tokens fed); it holds values of the backend that ran it and lives
-   * until a sweep does not keep it. */
-  def continue[R[_]](rest: Vector[Int], from: Option[KvState], max: Int, stop: Set[Int],
-      sampling: Sampling = Sampling.greedy)(
-      using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], KvState) ! R =
-    require(rest.nonEmpty, "at least one token is fed to get the next one")
-    def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
-    def chosen(logits: T, st: KvState, i: Int): Int ! R =
-      for
-        a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
-          else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
-        _ <- Tensor.sweep[R]((a +: (st.k ++ st.v))*)
-        t <- Tensor.readInts[R](a)
-      yield t.head
-    // a stop token ends the text: it is neither sent nor kept
-    def loop(count: Int, token: Int, st: KvState, acc: Vector[Int]): (Vector[Int], KvState) ! R =
-      if stop.contains(token) then pure((acc, st))
-      else
-        emit(token).flatMap { _ =>
-          val kept = acc :+ token
-          if count >= max then pure((kept, st))
-          else
-            for
-              ids <- Tensor.ids[R](Shape(1, 1), token)
-              r <- step[R](ids, st)
-              t <- chosen(r._1, r._2, count)
-              out <- loop(count + 1, t, r._2, kept)
-            yield out }
-    for
-      cache <- from.fold(newCache[R]((rest.length + max + 255) / 256 * 256))(pure(_))
-      ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
-      r <- step[R](ids, cache)
-      first <- chosen(r._1, r._2, 0)
-      out <- loop(1, first, r._2, Vector.empty)
-    yield out
 
 object Decoder:
   /** the model's weights asked of the effect, by name, each declared with the type the files hold (checked there) */

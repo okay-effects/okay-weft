@@ -42,7 +42,7 @@ object Main:
     Models.snapshot(r).exists { d =>
       scala.util.Try {
         val j = Json.fromText(Files.readString(d.resolve("config.json")))
-        DecoderConfig.families(j("model_type").string) && j.field("quantization").isDefined &&
+        LmFamily.supported(j("model_type").string) && j.field("quantization").isDefined &&
           j.field("okay_layer_map").isEmpty }.getOrElse(false) } }
 
   def main(args: Array[String]): Unit = args.toList match
@@ -65,7 +65,7 @@ object Main:
 
   def generate(dir: Path, question: String, max: Int, think: Boolean, out: String => Unit = s => print(s)): Unit =
     val chat = Chat.load(dir)
-    val cfg = DecoderConfig.parse(Files.readString(dir.resolve("config.json")))
+    val cfg = LmFamily.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
     val prompt = chat.ask(question, if think then Map.empty else Map("enable_thinking" -> false)).toVector
     val backend = MlxBackend.fromDirectory(dir)
@@ -82,7 +82,7 @@ object Main:
       if !text.endsWith("�") && text.length > shown.length then { out(text.substring(shown.length)); shown = text }
       pure(())
     }(Tensor.handler[Row, Rest, Vector[Int]](backend)(
-      Decoder.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, max, stops))))))
+      cfg.load[Row](cat).flatMap(_.generate[Row](prompt, max, stops))))))
     val end = System.nanoTime()
     out("\n")
     result match

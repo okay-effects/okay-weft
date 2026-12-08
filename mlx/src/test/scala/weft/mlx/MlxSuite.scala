@@ -67,6 +67,13 @@ class MlxSuite extends munit.FunSuite:
       r <- read[App](m)
     yield r
 
+  agree("scale by a constant"):
+    for
+      a <- const[App](Shape(3, 4), data(12, 31)*)
+      s <- scale[App](a, 0.125f)
+      r <- read[App](s)
+    yield r
+
   agree("partial rope: the first dims rotate, the rest stay"):
     for
       x <- const[App](Shape(1, 2, 3, 8), data(48, 15)*)

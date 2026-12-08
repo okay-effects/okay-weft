@@ -42,6 +42,7 @@ object Graph:
     case Expr.SliceUpdate(d, u, _) => List(d, u)
     case Expr.Rope(x, _, _, _) => List(x)
     case Expr.Sigmoid(x) => List(x)
+    case Expr.Scale(x, _) => List(x)
     case Expr.Cast(x, _) => List(x)
     case Expr.Conv1d(x, w) => List(x, w)
     case Expr.DecayGate(a, b, c) => List(a, b, c)
