@@ -1,0 +1,18 @@
+# okay-weft: guide for coding agents
+
+Weft is a language for running language models: effects and handlers down to a thin line of native
+`extern` functions. Read [README.md](README.md) (the picture) and [SPEC.md](SPEC.md) (the contract) first;
+the vocabulary is the okay-effects family's (`../okay-effects/CONCEPT.md`).
+
+## Rules
+
+- SPEC.md is the contract. Code that differs from it is a bug, or the spec is changed in the same commit.
+- The core has no tensor operation, no backend, no model. Those are libraries. Never add one to the core.
+- Real resources only in handlers; programs ask operations. A remote script or an agent's draft never
+  declares an `extern`.
+- Multi-shot is never replay.
+- Implementation language: Scala 3 (scala-cli or sbt). No Python in this repository; scripts are
+  scala-cli reusing our libraries.
+- Wrap code lines longer than 120 characters. Everything here is written in English.
+- Commit and push each change without asking (once a remote exists).
+- Reuse our libraries first: okay-simple, okay-scala, okay-datalog, mlx-scala, okay-mlx, okay-llm.

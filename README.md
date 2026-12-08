@@ -209,6 +209,6 @@ no file or network access except through effects the runner provides.
 
 ## Status
 
-Idea stage. First milestone: `SPEC.md` for the core (effects, handlers, `extern`, the C ABI) and
+Draft 0 of [SPEC.md](SPEC.md) (core, lazy tensors, `extern`, C ABI) is written; no code yet. Next: the
 `weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
 using reference handlers only, then one real kernel handler checked against the references.
