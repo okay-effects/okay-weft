@@ -25,6 +25,14 @@ object DecoderConfig:
       j("rope_theta").double.toFloat, j("rms_norm_eps").double.toFloat, q("group_size").int, q("bits").int,
       eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean))
 
+/** HOW A TOKEN IS CHOSEN: greedily (temperature 0), or drawn from softmax(logits / temperature) among the `topK`
+ * likeliest (0: all) and of them the smallest set reaching `topP` (1: all). `seed` makes the run reproducible: step i
+ * draws with seed + i */
+final case class Sampling(temperature: Float = 0f, topK: Int = 0, topP: Float = 1f, seed: Int = 0)
+
+object Sampling:
+  val greedy: Sampling = Sampling()
+
 /** a quantized linear layer: packed weights, a scale and a bias per group; a Qwen2 projection has a bias too */
 final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None)
 
@@ -141,21 +149,23 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
 
   /** GREEDY GENERATION: the prompt in one step, then one token a step until `max` tokens or a stop token. Every
    * token is sent (`Emit`) as it is chosen. The next token is chosen ON THE DEVICE (argmax) and only it is read. */
-  def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int])(
+  def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int], sampling: Sampling = Sampling.greedy)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): Vector[Int] ! R =
-    continue[R](prompt, None, max, stop).map(_._1)
+    continue[R](prompt, None, max, stop, sampling).map(_._1)
 
   /** the same from a cache that already holds some positions (`from`: the positions kept, `from.len` of them), the
    * `rest` of the prompt fed after them: what a turn that begins with the last turn's text does not compute again.
    * The cache after it is returned (its `len` the tokens fed); it holds values of the backend that ran it and lives
    * until a sweep does not keep it. */
-  def continue[R[_]](rest: Vector[Int], from: Option[KvState], max: Int, stop: Set[Int])(
+  def continue[R[_]](rest: Vector[Int], from: Option[KvState], max: Int, stop: Set[Int],
+      sampling: Sampling = Sampling.greedy)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], KvState) ! R =
     require(rest.nonEmpty, "at least one token is fed to get the next one")
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
-    def chosen(logits: T, st: KvState): Int ! R =
+    def chosen(logits: T, st: KvState, i: Int): Int ! R =
       for
-        a <- Tensor.argmax[R](logits)
+        a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
+          else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
         _ <- Tensor.sweep[R]((a +: (st.k ++ st.v))*)
         t <- Tensor.readInts[R](a)
       yield t.head
@@ -170,14 +180,14 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
             for
               ids <- Tensor.ids[R](Shape(1, 1), token)
               r <- step[R](ids, st)
-              t <- chosen(r._1, r._2)
+              t <- chosen(r._1, r._2, count)
               out <- loop(count + 1, t, r._2, kept)
             yield out }
     for
       cache <- from.fold(newCache[R]((rest.length + max + 255) / 256 * 256))(pure(_))
       ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
       r <- step[R](ids, cache)
-      first <- chosen(r._1, r._2)
+      first <- chosen(r._1, r._2, 0)
       out <- loop(1, first, r._2, Vector.empty)
     yield out
 

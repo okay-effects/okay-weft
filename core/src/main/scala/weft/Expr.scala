@@ -37,6 +37,10 @@ enum Expr:
   case Rope(x: T, offset: Int, base: Float)                    // x [1, H, n, D], rotate-half, all D dims
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   case ArgMax(x: T)                                            // over the last axis, I32
+  /** a token drawn from softmax(x / temperature) over the last axis, among the topK likeliest (0: all) and of them the
+   * smallest set reaching topP (1: all): I32. The draw is a function of `seed`, so a run is reproducible. Its meaning
+   * is a DISTRIBUTION: the reference has no exact answer for temperature > 0 and a kernel is checked by frequencies */
+  case Sample(x: T, temperature: Float, topK: Int, topP: Float, seed: Int)
 
 object Expr:
   private def err(m: String) = Left(ShapeError(m))
@@ -114,6 +118,9 @@ object Expr:
         case _ => err(s"attention: q ${q.shape}, k ${k.shape}, v ${v.shape}")
     case ArgMax(x) =>
       if x.shape.rank >= 1 then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1)))) else err("argmax of a scalar")
+    case Sample(x, _, _, _, _) =>
+      if x.shape.rank >= 1 && isFloat(x.dtype) then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1))))
+      else err(s"sample of ${x.ty}")
 
   private def same(op: String, a: T, b: T): Either[ShapeError, Ty] =
     if a.ty == b.ty then Right(a.ty) else err(s"$op: ${a.ty} and ${b.ty} differ")

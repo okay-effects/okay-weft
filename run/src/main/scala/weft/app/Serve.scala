@@ -3,6 +3,7 @@ package weft.app
 import _root_.mlx.llm.Models
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import okay.effects.json.Json
+import weft.models.Sampling
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
@@ -54,6 +55,11 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
       val tools = req.field("tools").map(_.list).getOrElse(Vector.empty)
       val max = req.field("max_tokens").map(_.int).orElse(req.field("max_completion_tokens").map(_.int)).getOrElse(512)
       val stream = req.field("stream").exists(_.boolean)
+      val sampling = Sampling(req.field("temperature").map(_.double.toFloat).getOrElse(0f),
+        req.field("top_k").map(_.int).getOrElse(0), req.field("top_p").map(_.double.toFloat).getOrElse(1f),
+        req.field("seed").map(_.int).getOrElse(scala.util.Random.nextInt(1 << 20)))
+      // a request with a seed asks for a run that reproduces: the whole prompt is computed, not taken from the cache
+      val reuse = req.field("seed").isEmpty
       val e = engineFor(model)
       val extra: Map[String, Any] = req.field("chat_template_kwargs").map(_.record.map {
         case (k, Json.Bool(b)) => k -> (b: Any)
@@ -72,7 +78,7 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
         event(chunk(Json.obj("role" -> Json.str("assistant"), "content" -> Json.str("")), Json.Null))
         val made = Vector.newBuilder[Int]
         var shown = ""
-        val tokens = e.generate(prompt, max, { t =>
+        val tokens = e.generate(prompt, max, sampling = sampling, reuse = reuse, onToken = { t =>
           made += t
           val text = e.chat.tokenizer.decode(made.result())
           // a character cut in the middle of its bytes is sent when it is whole
@@ -83,7 +89,7 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
         event("[DONE]")
         x.close()
       else
-        val tokens = e.generate(prompt, max, _ => ())
+        val tokens = e.generate(prompt, max, _ => (), sampling, reuse)
         val text = e.chat.tokenizer.decode(tokens)
         val (content, calls) = Serve.toolCalls(text)
         val finish = if calls.nonEmpty then "tool_calls" else if tokens.length >= max then "length" else "stop"

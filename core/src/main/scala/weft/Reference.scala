@@ -127,6 +127,11 @@ object Reference:
       case (Expr.ArgMax(tx), List(x)) =>
         val d = sizes(tx, env).last
         rows(x, d).map(row => row.indexOf(row.max).toDouble)
+      case (Expr.Sample(tx, temperature, _, _, _), List(x)) =>
+        if temperature > 0 then throw new UnsupportedOperationException(
+          "sampling with a temperature has no exact reference: its meaning is a distribution, checked by frequencies")
+        val d = sizes(tx, env).last
+        rows(x, d).map(row => row.indexOf(row.max).toDouble)
       case _ => throw new IllegalStateException(s"a node $e with ${in.length} inputs")
 
   private def rows(x: Vector[Double], d: Int): Vector[Vector[Double]] =

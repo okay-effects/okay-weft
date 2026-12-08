@@ -55,3 +55,13 @@ class ServeSuite extends munit.FunSuite:
     assertEquals(calls.length, 1)
     assertEquals(calls.head("function")("name").string, "get_weather")
     assertEquals(Json.fromText(calls.head("function")("arguments").string)("city").string, "Paris")
+
+  test("a temperature draws: the same seed the same text, another seed another"):
+    def ask(seed: Int) =
+      Json.fromText(post(chat("Tell me a short fact about the sea.", "temperature" -> Json.num(1.0),
+        "seed" -> Json.num(seed), "max_tokens" -> Json.num(25), "chat_template_kwargs" ->
+        Json.obj("enable_thinking" -> Json.Bool(false)))).body)("choices").list.head("message")("content").string
+    val (a, b, c) = (ask(7), ask(7), ask(8))
+    println(s"seed 7: $a\nseed 7: $b\nseed 8: $c")
+    assertEquals(a, b)
+    assertNotEquals(a, c)

@@ -2,6 +2,7 @@ package weft.app
 
 import _root_.mlx.llm.Models
 import okay.effects.json.Json
+import weft.models.Sampling
 
 /** `weft chat [model]`: the interactive shell, v0. A plain line goes to the model with the conversation so far; a
  * line starting with `/` is a command. (SPEC §README: the commands are to become effects with handlers, the shell
@@ -11,6 +12,7 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
   private var messages = Vector.empty[Json]
   private var thinking = false
   private var max = 512
+  private var sampling = Sampling.greedy
 
   private def use(name: String): Unit =
     engine.foreach(_.close())
@@ -29,7 +31,7 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
     var shown = ""
     val t0 = System.nanoTime()
     var first = 0L
-    val tokens = e.generate(prompt, max, { t =>
+    val tokens = e.generate(prompt, max, sampling = sampling, onToken = { t =>
       if first == 0L then first = System.nanoTime()
       made += t
       val s = e.chat.tokenizer.decode(made.result())
@@ -44,6 +46,7 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
       |/use <model>       choose the model (a name from /models, or a directory)
       |/clear             forget the conversation
       |/think on|off      the model's reasoning shown (Qwen3) or not
+      |/temp <t> [top_p] [top_k]   sampling (0: greedy, the default)
       |/tokens <n>        the most a reply may take
       |/help              this
       |end of input (Ctrl-D) leaves
@@ -54,6 +57,12 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
     case "/use" :: name :: _ => use(name)
     case "/clear" :: _ => messages = Vector.empty; out("cleared\n")
     case "/think" :: v :: _ => thinking = v == "on"; out(s"thinking ${if thinking then "on" else "off"}\n")
+    case "/temp" :: t :: rest => scala.util.Try(t.toFloat).toOption match
+      case Some(v) =>
+        sampling = Sampling(v, rest.lift(1).flatMap(_.toIntOption).getOrElse(0),
+          rest.headOption.flatMap(_.toFloatOption).getOrElse(1f), scala.util.Random.nextInt(1 << 20))
+        out(s"temperature $v\n")
+      case None => out("a number\n")
     case "/tokens" :: n :: _ => scala.util.Try(n.toInt).toOption match
       case Some(v) if v > 0 => max = v; out(s"replies of at most $v tokens\n")
       case _ => out("a positive number\n")

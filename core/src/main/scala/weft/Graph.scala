@@ -41,3 +41,4 @@ object Graph:
     case Expr.Rope(x, _, _) => List(x)
     case Expr.Attention(q, k, v, _, _) => List(q, k, v)
     case Expr.ArgMax(x) => List(x)
+    case Expr.Sample(x, _, _, _, _) => List(x)

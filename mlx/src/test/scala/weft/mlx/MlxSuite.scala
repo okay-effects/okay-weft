@@ -155,3 +155,41 @@ class MlxSuite extends munit.FunSuite:
           r <- read[App](a)
         yield r))).toString
     assert(e.getMessage.contains("swept"), e.getMessage)
+
+  /** a random op is checked by its distribution, not by a value (SPEC §9) */
+  private def draws(logits: Seq[Float], n: Int, temperature: Float, topK: Int, topP: Float): Vector[Int] =
+    val b = MlxBackend(Map.empty)
+    val out = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Int]](b)(
+      for
+        x <- const[App](Shape(1, 1, logits.length), logits*)
+        ts <- (0 until n).foldLeft(pure(Vector.empty[Int]): Vector[Int] ! App)((acc, i) =>
+          for
+            v <- acc
+            s <- sample[App](x, temperature, topK, topP, 1000 + i)
+            r <- readInts[App](s)
+          yield v :+ r.head)
+      yield ts))).toOption.get
+    b.close()
+    out
+
+  test("sample: frequencies follow softmax(logits / temperature)"):
+    val logits = Seq(2f, 1f, 0f, -1f)
+    val n = 1500
+    val got = draws(logits, n, 1f, 0, 1f)
+    val z = logits.map(l => math.exp(l.toDouble)).sum
+    for (l, i) <- logits.zipWithIndex do
+      val p = math.exp(l.toDouble) / z
+      val f = got.count(_ == i).toDouble / n
+      assert(math.abs(f - p) < 0.045, s"token $i: frequency $f, probability $p")
+
+  test("sample: top-k keeps the k likeliest, top-p the smallest set reaching p, a low temperature the likeliest"):
+    val logits = Seq(3f, 2.5f, 0f, -1f, -2f)
+    assert(draws(logits, 300, 1f, 2, 1f).toSet.subsetOf(Set(0, 1)), "top-k 2")
+    assertEquals(draws(logits, 100, 1f, 1, 1f).toSet, Set(0))
+    assert(draws(logits, 300, 1f, 0, 0.5f).toSet.subsetOf(Set(0, 1)), "top-p 0.5: softmax is ~.55 and .33 for the first two")
+    assertEquals(draws(logits, 100, 0.05f, 0, 1f).toSet, Set(0))
+
+  test("sample: the same seed gives the same draw, another seed may not"):
+    val a = draws(Seq(1f, 1f, 1f, 1f), 40, 1f, 0, 1f)
+    assertEquals(a, draws(Seq(1f, 1f, 1f, 1f), 40, 1f, 0, 1f))
+    assert(a.toSet.size > 1)

@@ -62,6 +62,8 @@ object Tensor:
   def attention[R[_]](q: T, k: T, v: T, scale: Float, causal: Boolean)(
     using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Attention(q, k, v, scale, causal))
   def argmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.ArgMax(x))
+  def sample[R[_]](x: T, temperature: Float, topK: Int, topP: Float, seed: Int)(
+    using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sample(x, temperature, topK, topP, seed))
 
   /** forces a value: the data, row-major */
   def read[R[_]](t: T)(using In[Tensor, R]): Vector[Float] ! R = perform[Tensor](Read(t))

@@ -79,6 +79,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Attention(q, k, v, scale, causal) =>
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
+      case Expr.Sample(x, temperature, topK, topP, seed) => sample(arr(x), temperature, topK, topP, seed, ty)
     table += out
     val id = table.length - 1
     e match
@@ -87,6 +88,39 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         live += id
         pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
     T(id, ty)
+
+  /** a draw from the logits: temperature, then the topK likeliest, then the smallest set reaching topP (as mlx-scala's
+   * `Sampling`: argpartition, sort, cumulative probability), the random generator seeded by `seed` */
+  private def sample(x: Arr, temperature: Float, topK: Int, topP: Float, seed: Int, ty: Ty)(using Scope): Arr =
+    val v = x.dim(-1)
+    val m = x.shape.product / v
+    val l = Mlx.reshape(Mlx.astype(x, Dtype.Float32), m, v)
+    val out =
+      if temperature <= 0 then Mlx.reshape(Mlx.argmax(l, -1), m)
+      else
+        Mlx.randomSeed(seed.toLong)
+        val inv = Mlx.scalar(1f / temperature)
+        if topK <= 0 && topP >= 1 then Mlx.reshape(Mlx.categorical(Mlx.multiply(l, inv), -1), m)
+        else
+          val (cand0, ids0) =
+            if topK > 0 && topK < v then
+              val ids = Mlx.slice(Mlx.argpartition(Mlx.negative(l), topK - 1, -1), Seq(0, 0), Seq(m, topK))
+              (Mlx.takeAlong(l, ids, -1), ids)
+            else
+              val ids = Mlx.argsort(Mlx.negative(l), -1)
+              (Mlx.takeAlong(l, ids, -1), ids)
+          val order = Mlx.argsort(Mlx.negative(cand0), -1)
+          val cand = Mlx.takeAlong(cand0, order, -1)
+          val ids = Mlx.takeAlong(ids0, order, -1)
+          val kept =
+            if topP >= 1 then cand
+            else
+              val probs = Mlx.softmax(Mlx.multiply(cand, inv), -1)
+              val before = Mlx.subtract(Mlx.cumsum(probs, -1), probs)
+              Mlx.where(Mlx.greater(before, Mlx.scalar(topP)), Mlx.scalar(Float.NegativeInfinity), cand)
+          val choice = Mlx.reshape(Mlx.categorical(Mlx.multiply(kept, inv), -1), m, 1)
+          Mlx.reshape(Mlx.takeAlong(ids, choice, -1), m)
+    Mlx.reshape(Mlx.astype(out, Dtype.Int32), dimsOf(ty.shape)*)
 
   /** a weight of the files, its type checked against the one the program declared */
   private def weight(name: String, ty: Ty)(using Scope): Arr =
