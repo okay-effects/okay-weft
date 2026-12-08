@@ -44,7 +44,8 @@ class RealModelSuite extends munit.FunSuite:
     assertEquals(got.length, expected.length)
     val diff = got.zip(expected).map((a, b) => math.abs(a - b)).max
     val top = got.indexOf(got.max)
-    println(s"prompt of ${prompt.length} tokens: max |logit diff| = $diff, top token weft=$top mlx-scala=${expected.indexOf(expected.max)}")
+    println(s"prompt of ${prompt.length} tokens: max |logit diff| = $diff, top token weft=$top " +
+      s"mlx-scala=${expected.indexOf(expected.max)}")
     assertEquals(top, expected.indexOf(expected.max))
     assert(diff < 0.25f, s"max logit difference $diff")
 
@@ -62,6 +63,15 @@ class RealModelSuite extends munit.FunSuite:
       logits = ref.logits(Mlx.ints(Array(t), 1, 1), st)
       i += 1
     val backend = MlxBackend.fromDirectory(dir.get)
-    val got = weftRun[Vector[Int]](m => m.generate[App](prompt, 40, Set.empty, _ => pure(())), backend)
+    type Streaming[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
+    val cfg = Qwen3Config.parse(Files.readString(dir.get.resolve("config.json")))
+    val cat = Catalog.fromDirectory(dir.get)
+    val sent = Vector.newBuilder[Int]
+    val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+      t => { sent += t; pure(()) })(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](backend)(
+      Qwen3.load[Streaming](cfg, cat).flatMap(_.generate[Streaming](prompt, 40, Set.empty)))))) match
+      case Right(a) => a
+      case Left(e) => fail(e.message)
+    assertEquals(sent.result(), got)
     println("weft: " + chat.tokenizer.decode(got).replace("\n", "\\n"))
     assertEquals(got, expected.result())

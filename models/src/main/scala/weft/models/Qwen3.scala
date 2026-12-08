@@ -133,32 +133,36 @@ final class Qwen3 private (val config: Qwen3Config, val embed: QLinear, val norm
     yield (logits, st1.copy(len = offset + n))
 
   /** GREEDY GENERATION: the prompt in one step, then one token a step until `max` tokens or a stop token. Every
-   * token goes to `emit` as it is chosen. The next token is chosen ON THE DEVICE (argmax) and only it is read. */
-  def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int], emit: Int => Unit ! R)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): Vector[Int] ! R =
-    def next(logits: T, st: KvState): Int ! R =
+   * token is sent (`Emit`) as it is chosen. The next token is chosen ON THE DEVICE (argmax) and only it is read. */
+  def generate[R[_]](prompt: Vector[Int], max: Int, stop: Set[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): Vector[Int] ! R =
+    def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
+    def chosen(logits: T, st: KvState): Int ! R =
       for
         a <- Tensor.argmax[R](logits)
         _ <- Tensor.sweep[R]((a +: (st.k ++ st.v))*)
         t <- Tensor.readInts[R](a)
       yield t.head
+    // a stop token ends the text: it is neither sent nor kept
     def loop(count: Int, token: Int, st: KvState, acc: Vector[Int]): Vector[Int] ! R =
-      if count >= max || stop.contains(token) then pure(acc)
+      if stop.contains(token) then pure(acc)
       else
-        for
-          ids <- Tensor.ids[R](Shape(1, 1), token)
-          r <- step[R](ids, st)
-          t <- next(r._1, r._2)
-          _ <- emit(t)
-          out <- loop(count + 1, t, r._2, acc :+ t)
-        yield out
+        emit(token).flatMap { _ =>
+          val kept = acc :+ token
+          if count >= max then pure(kept)
+          else
+            for
+              ids <- Tensor.ids[R](Shape(1, 1), token)
+              r <- step[R](ids, st)
+              t <- chosen(r._1, r._2)
+              out <- loop(count + 1, t, r._2, kept)
+            yield out }
     for
       cache <- newCache[R](((prompt.length + max + 255) / 256 * 256))
       ids <- Tensor.ids[R](Shape(1, prompt.length), prompt*)
       r <- step[R](ids, cache)
-      first <- next(r._1, r._2)
-      _ <- emit(first)
-      out <- loop(1, first, r._2, Vector(first))
+      first <- chosen(r._1, r._2)
+      out <- loop(1, first, r._2, Vector.empty)
     yield out
 
 object Qwen3:

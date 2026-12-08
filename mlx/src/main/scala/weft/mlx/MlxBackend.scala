@@ -8,15 +8,27 @@ import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX. MLX is lazy as the effect is: a node becomes an MLX array
- * (an op in MLX's graph, not yet computed) and a read evaluates it. `sweep` is where memory is given back: it
- * computes the values the program keeps and frees every other array made since, as mlx-scala's scope per layer does.
+ * (an op in MLX's graph, not yet computed) and a read evaluates it. `sweep` is where memory is given back: it frees
+ * every array made since the last sweep that the program does not keep, as mlx-scala's scope per layer does. It
+ * COMPUTES the kept values first only when much is pending (`evalAbove` elements made since the last sweep: a
+ * long prompt, where holding every layer's intermediates once peaked at 48 GB), not on every sweep: a sweep that
+ * waits for the GPU keeps it idle while the CPU builds the next layer (decode ran at half the speed).
  *
  * Weights are arrays of files, loaded once and never freed by a sweep; a declared weight type that does not match
  * its file's is refused at the first ask, naming both. */
-final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope) extends Backend:
+final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20)
+    extends Backend:
   Mlx.init()
   private var frame = new Scope
+  /** what the program keeps from sweep to sweep (the cache, the hidden states): moved here once, not each sweep */
+  private val store = new Scope
+  private val stored = scala.collection.mutable.Set.empty[Int]
+  /** the Silu nodes, by id, to the id of their input: `silu(g) * u` is one fused kernel (MLX's swiglu) */
+  private val siluOf = scala.collection.mutable.Map.empty[Int, Int]
   private val table = ArrayBuffer.empty[Arr | Null]
+  /** the ids a sweep may free or keep: not the weights' */
+  private val live = ArrayBuffer.empty[Int]
+  private var pending = 0L
 
   private def dt(d: DType): Dtype = d match
     case DType.F32 => Dtype.Float32
@@ -31,8 +43,9 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     case Dtype.Int32 => Some(DType.I32)
     case Dtype.UInt32 => Some(DType.U32)
     case _ => None
-  private def dims(t: T): List[Int] =
-    t.shape.concrete.getOrElse(sys.error(s"shape ${t.shape} is not concrete")).map(_.toInt)
+  private def dimsOf(s: Shape): Seq[Int] =
+    s.concrete.getOrElse(sys.error(s"shape $s is not concrete")).map(_.toInt)
+  private def dims(t: T): List[Int] = dimsOf(t.shape).toList
   private def arr(t: T): Arr = table(t.id) match
     case null => throw new IllegalStateException(s"node ${t.id} was swept: the program did not keep it")
     case a => a.nn
@@ -45,8 +58,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
       case Expr.Weight(name, t) => weight(name, t)
       case Expr.Add(a, b) => Mlx.add(arr(a), arr(b))
-      case Expr.Mul(a, b) => Mlx.multiply(arr(a), arr(b))
-      case Expr.Silu(x) => Mlx.silu(arr(x))
+      case Expr.Mul(a, b) =>
+        if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
+        else Mlx.multiply(arr(a), arr(b))
+      case Expr.Silu(x) => { val s = Mlx.silu(arr(x)); siluOf(table.length) = x.id; s }
       case Expr.Softmax(x) => Mlx.softmax(arr(x), -1)
       case Expr.RmsNorm(x, w, eps) => Mlx.rmsNorm(arr(x), arr(w), eps)
       case Expr.MatMul(a, b) => Mlx.matmul(arr(a), arr(b))
@@ -59,17 +74,19 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Transpose(x, perm) => Mlx.transpose(arr(x), perm*)
       case Expr.Slice(x, start, stop) => Mlx.slice(arr(x), start, stop)
       case Expr.SliceUpdate(dst, up, start) =>
-        val u = dims(up)
-        Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(u).map(_ + _))
+        Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
       case Expr.Rope(x, offset, base) => Mlx.rope(arr(x), dims(x).last, false, base, 1f, offset)
       case Expr.Attention(q, k, v, scale, causal) =>
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
     table += out
-    T(table.length - 1, ty)
-
-  private def dimsOf(s: Shape): Seq[Int] =
-    s.concrete.getOrElse(sys.error(s"shape $s is not concrete")).map(_.toInt)
+    val id = table.length - 1
+    e match
+      case Expr.Weight(_, _) =>
+      case _ =>
+        live += id
+        pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
+    T(id, ty)
 
   /** a weight of the files, its type checked against the one the program declared */
   private def weight(name: String, ty: Ty)(using Scope): Arr =
@@ -83,37 +100,32 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
 
   def read(t: T): Vector[Float] =
     given Scope = frame
-    // a transposed array is a view over the same buffer: made contiguous first, or `toFloats` reads the buffer as stored
+    // a transposed array is a view over the same buffer: made contiguous first, or `toFloats` reads it as stored
     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Float32)).toFloats.toVector
   def readInts(t: T): Vector[Int] =
     given Scope = frame
     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Int32)).toInts.toVector
 
   def sweep(keep: List[T]): Unit =
-    val kept = keep.map(arr).distinct
-    // the arrays the program keeps, computed now; then the rest of the frame is freed and the ids of it are dead
-    Mlx.evalAll(kept.filter(a => !isWeight(a)))
-    val next = new Scope
-    val ids = keep.map(_.id).toSet
-    var i = 0
-    while i < table.length do
-      table(i) match
-        case null =>
-        case a if isWeight(a) =>
-        case a if ids.contains(i) => a.moveTo(next)
-        case _ => table(i) = null
-      i += 1
+    val keepIds = keep.map(_.id).toSet
+    val newlyKept = live.filter(keepIds.contains)
+    if pending > evalAbove then
+      Mlx.evalAll((newlyKept ++ stored.toList).map(i => table(i).nn).toList)
+    // kept before and not now: freed; kept now and new: moved to the store; everything else of the frame: freed
+    stored.filterNot(keepIds.contains).toList.foreach { i =>
+      store.release(table(i).nn)
+      table(i) = null
+      stored -= i }
+    newlyKept.foreach { i => table(i).nn.moveTo(store); stored += i }
+    live.foreach(i => if !keepIds.contains(i) then { table(i) = null; siluOf -= i })
+    live.clear()
+    pending = 0L
     frame.close()
-    frame = next
-
-  private val weightSet: java.util.IdentityHashMap[Arr, Unit] =
-    val m = new java.util.IdentityHashMap[Arr, Unit]
-    weights.values.foreach(m.put(_, ()))
-    m
-  private def isWeight(a: Arr | Null): Boolean = a != null && weightSet.containsKey(a)
+    frame = new Scope
 
   def close(): Unit =
     frame.close()
+    store.close()
     weightScope.close()
 
 object MlxBackend:
