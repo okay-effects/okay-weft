@@ -14,7 +14,7 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay, llmBridge).settings(publish / skip := true)
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
  * not depend on it, and it does not depend on okay-mlx */
@@ -56,6 +56,17 @@ lazy val inlay = project.in(file("inlay")).dependsOn(core, mlxBackend % "test->c
   .settings(name := "okay-weft-inlay",
     resolvers += "okay-frames" at "https://okay-effects.github.io/okay-frames/maven",
     libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-inlay" % "0.1.0",
+      "org.scalameta" %% "munit" % "1.2.3" % Test),
+    Test / fork := true,
+    javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
+    Test / parallelExecution := false)
+
+/** WEFT AS OKAY-LLM'S BACKEND (SPEC §14): a model run by Weft answers okay-llm's `Llm` effect (okay-mlx's gateway and
+ * agents use it as they use any backend). The only module that knows both; okay-llm does not know Weft */
+lazy val llmBridge = project.in(file("llm")).dependsOn(app)
+  .settings(name := "okay-weft-llm",
+    resolvers += "okay-llm" at "https://okay-effects.github.io/okay-llm/maven",
+    libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-llm" % "0.1.0",
       "org.scalameta" %% "munit" % "1.2.3" % Test),
     Test / fork := true,
     javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),

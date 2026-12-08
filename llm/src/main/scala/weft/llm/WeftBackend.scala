@@ -1,0 +1,83 @@
+package weft.llm
+
+import okay.llm.{Ask, Llm, Timing}
+import weft.app.Engine
+
+import java.nio.file.Path
+import java.util.concurrent.{Executors, LinkedBlockingQueue}
+
+/** A WEFT MODEL AS OKAY-LLM'S BACKEND (SPEC §14): the model `Engine` runs (the Weft program of `Decoder` on a Weft
+ * backend) answers okay-llm's `Llm` effect, so okay-mlx's gateway, its agents and anything else written against
+ * `Llm.Backend` can use a model run by Weft — and a Weft program can be the model behind them. Neither project
+ * contains the other: okay-llm and okay-mlx do not know Weft; Weft's core does not know okay-llm. This module is the
+ * only place that knows both.
+ *
+ * Honest limits: penalties (`presence`, `frequency`) are not drawn by Weft's `Sample` and are ignored; `format` and
+ * `quote` (constrained output) are not implemented here, the answer is the model's own. */
+final class WeftBackend(open: () => Engine) extends Llm.Backend:
+  // MLX streams belong to the thread that made them: the model is loaded, and every generation runs, on this one
+  private val mlx = Executors.newSingleThreadExecutor(r => Thread.ofPlatform().daemon().name("weft-mlx").unstarted(r))
+  val engine: Engine = mlx.submit(() => open()).get()
+  def name: String = engine.name
+
+  /** frees the model */
+  def shutdown(): Unit =
+    mlx.submit[Unit](() => engine.close()).get()
+    mlx.shutdown()
+
+  private def prompt(ask: Ask): Vector[Int] =
+    val kwargs = Map[String, Any]("enable_thinking" -> ask.thinking, "preserve_thinking" -> true)
+    engine.chat.prompt(Ask.systemFirst(ask.messages), ask.tools, kwargs).toVector
+
+  def count(ask: Ask): Int = prompt(ask).length
+
+  def start(ask: Ask): Llm.Generation = new Llm.Generation:
+    private val tokens = prompt(ask)
+    private val queue = LinkedBlockingQueue[Either[Throwable, Option[String]]]()
+    @volatile private var whole = ""
+    @volatile private var made = 0
+    @volatile private var stopped = false
+    @volatile private var firstAt = 0L
+    @volatile private var endAt = 0L
+    private val began = System.nanoTime()
+    private val s = ask.sampling
+    private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
+      s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
+    private val worker = mlx.submit[Unit] { () =>
+      try
+        val ids = Vector.newBuilder[Int]
+        var shown = ""
+        val out = engine.generate(tokens, ask.maxTokens, sampling = sampling, reuse = s.seed.isEmpty, onToken = { t =>
+          if firstAt == 0L then firstAt = System.nanoTime()
+          ids += t
+          made += 1
+          val text = engine.chat.tokenizer.decode(ids.result())
+          // a character cut in the middle of its bytes is given when it is whole
+          if !text.endsWith("�") && text.length > shown.length then
+            queue.put(Right(Some(text.substring(shown.length))))
+            shown = text })
+        whole = engine.chat.tokenizer.decode(out)
+        stopped = out.length < ask.maxTokens
+        endAt = System.nanoTime()
+        queue.put(Right(None))
+      catch case e: Throwable => queue.put(Left(e))
+    }
+    private var finished = false
+
+    def next(): Option[String] =
+      if finished then None
+      else queue.take() match
+        case Right(piece @ Some(_)) => piece
+        case Right(None) => finished = true; None
+        case Left(e) => finished = true; throw e
+
+    def text: String = whole
+    def byStop: Boolean = stopped
+    def timing: Timing =
+      val first = if firstAt == 0L then endAt else firstAt
+      Timing(tokens.length, math.max(first - began, 1L), made, math.max(endAt - first, 1L), engine.reused)
+    def close(): Unit = worker.get()
+
+object WeftBackend:
+  /** the model in `dir`, loaded on the backend's own MLX thread */
+  def open(name: String, dir: Path): WeftBackend = WeftBackend(() => Engine(name, dir))
