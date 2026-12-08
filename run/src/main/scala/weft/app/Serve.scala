@@ -43,7 +43,7 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
     send(x, status, Json.obj("error" -> Json.obj("message" -> Json.str(message), "type" -> Json.str("weft"))).render)
 
   server.createContext("/v1/models", x =>
-    val data = Models.cached().map(r => Json.obj("id" -> Json.str(r.stripPrefix("mlx-community/")),
+    val data = Main.runnable().map(r => Json.obj("id" -> Json.str(r.stripPrefix("mlx-community/")),
       "object" -> Json.str("model"), "owned_by" -> Json.str("weft")))
     send(x, 200, Json.obj("object" -> Json.str("list"), "data" -> Json.arr(data*)).render))
 

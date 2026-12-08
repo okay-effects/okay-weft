@@ -28,8 +28,25 @@ object Main:
       (Seq(name, "mlx-community/" + name).flatMap(r => Models.snapshot(r))).headOption
         .getOrElse(sys.error(s"no model $name: not a directory with config.json, not in the HuggingFace cache"))
 
+  /** every repository in the HuggingFace cache (mlx-scala lists only the families it runs itself) */
+  private def allCached(): Vector[String] =
+    val cache = Models.hubCache
+    if !Files.isDirectory(cache) then Vector.empty
+    else
+      val names = Files.list(cache).toArray.map(_.asInstanceOf[Path].getFileName.toString)
+      names.filter(n => n.startsWith("models--") && !n.startsWith("models--local--") && !n.contains("Embedding")).map(_.stripPrefix("models--")
+        .replaceFirst("--", "/")).sorted.toVector
+
+  /** the models of the cache this program runs: a decoder family, quantized, its layers as the files hold them */
+  def runnable(): Vector[String] = allCached().filter { r =>
+    Models.snapshot(r).exists { d =>
+      scala.util.Try {
+        val j = Json.fromText(Files.readString(d.resolve("config.json")))
+        DecoderConfig.families(j("model_type").string) && j.field("quantization").isDefined &&
+          j.field("okay_layer_map").isEmpty }.getOrElse(false) } }
+
   def main(args: Array[String]): Unit = args.toList match
-    case "models" :: _ => Models.cached().foreach(println)
+    case "models" :: _ => runnable().foreach(println)
     case "serve" :: rest => Serve.main(rest.toArray)
     case "chat" :: rest => Shell.main(rest.toArray)
     case "run" :: model :: rest =>

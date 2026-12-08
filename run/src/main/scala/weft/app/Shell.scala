@@ -53,7 +53,7 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
       |""".stripMargin
 
   private def command(line: String): Unit = line.split("\\s+").toList match
-    case "/models" :: _ => out(Models.cached().map(_.stripPrefix("mlx-community/")).mkString("\n") + "\n")
+    case "/models" :: _ => out(Main.runnable().map(_.stripPrefix("mlx-community/")).mkString("\n") + "\n")
     case "/use" :: name :: _ => use(name)
     case "/clear" :: _ => messages = Vector.empty; out("cleared\n")
     case "/think" :: v :: _ => thinking = v == "on"; out(s"thinking ${if thinking then "on" else "off"}\n")
