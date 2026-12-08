@@ -25,6 +25,7 @@ enum Expr:
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
   case Silu(x: T)
+  case Relu(x: T)
   case Softmax(x: T)                                           // over the last axis
   case RmsNorm(x: T, weight: T, eps: Float)                    // over the last axis; weight: [D]
   case MatMul(a: T, b: T)                                      // [.., M, K] . [.., K, N]
@@ -67,6 +68,7 @@ object Expr:
       else same("add", a, b)
     case Mul(a, b) => same("mul", a, b)
     case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
+    case Relu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"relu needs a float tensor, not ${x.dtype}")
     case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")
     case RmsNorm(x, w, _) =>
       (x.shape.dims.lastOption, w.shape.dims) match

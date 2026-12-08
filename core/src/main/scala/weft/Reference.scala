@@ -29,6 +29,7 @@ object Reference:
         if b.length == a.length then a.zip(b).map(_ + _) else a.indices.map(i => a(i) + b(i % b.length)).toVector
       case (Expr.Mul(_, _), List(a, b)) => a.zip(b).map(_ * _)
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
+      case (Expr.Relu(_), List(x)) => x.map(v => math.max(v, 0.0))
       case (Expr.Softmax(t), List(x)) =>
         val d = sizes(t, env).last
         rows(x, d).flatMap { row =>

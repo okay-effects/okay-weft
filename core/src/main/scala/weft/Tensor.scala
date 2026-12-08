@@ -41,6 +41,7 @@ object Tensor:
   def add[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Add(a, b))
   def mul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Mul(a, b))
   def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))
+  def relu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Relu(x))
   def softmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Softmax(x))
   def rmsNorm[R[_]](x: T, weight: T, eps: Float = 1e-6f)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.RmsNorm(x, weight, eps))

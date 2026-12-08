@@ -62,6 +62,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
         else Mlx.multiply(arr(a), arr(b))
       case Expr.Silu(x) => { val s = Mlx.silu(arr(x)); siluOf(table.length) = x.id; s }
+      case Expr.Relu(x) => Mlx.maximum(arr(x), Mlx.astype(Mlx.scalar(0f), dt(x.dtype)))
       case Expr.Softmax(x) => Mlx.softmax(arr(x), -1)
       case Expr.RmsNorm(x, w, eps) => Mlx.rmsNorm(arr(x), arr(w), eps)
       case Expr.MatMul(a, b) => Mlx.matmul(arr(a), arr(b))

@@ -44,6 +44,13 @@ class MlxSuite extends munit.FunSuite:
       r <- read[App](u)
     yield r
 
+  agree("relu: max(x, 0)"):
+    for
+      a <- const[App](Shape(3, 4), data(12, 5)*)
+      u <- relu[App](a)
+      r <- read[App](u)
+    yield r
+
   agree("softmax and rmsnorm over the last axis"):
     for
       x <- const[App](Shape(2, 3, 8), data(48, 3)*)

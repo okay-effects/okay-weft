@@ -29,6 +29,7 @@ object Graph:
     case Expr.Add(a, b) => List(a, b)
     case Expr.Mul(a, b) => List(a, b)
     case Expr.Silu(x) => List(x)
+    case Expr.Relu(x) => List(x)
     case Expr.Softmax(x) => List(x)
     case Expr.RmsNorm(x, w, _) => List(x, w)
     case Expr.MatMul(a, b) => List(a, b)

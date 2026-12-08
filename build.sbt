@@ -14,7 +14,7 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay).settings(publish / skip := true)
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
  * not depend on it, and it does not depend on okay-mlx */
@@ -48,4 +48,15 @@ lazy val app = project.in(file("run")).dependsOn(models, mlxBackend)
     run / fork := true,
     javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
     run / connectInput := true,
+    Test / parallelExecution := false)
+
+/** OKAY-INLAY ON WEFT (SPEC §14): a compiled okay-inlay program's weights run as a Weft program, on any backend.
+ * The only module that knows both; neither okay-inlay nor Weft's core knows the other */
+lazy val inlay = project.in(file("inlay")).dependsOn(core, mlxBackend % "test->compile")
+  .settings(name := "okay-weft-inlay",
+    resolvers += "okay-frames" at "https://okay-effects.github.io/okay-frames/maven",
+    libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-inlay" % "0.1.0",
+      "org.scalameta" %% "munit" % "1.2.3" % Test),
+    Test / fork := true,
+    javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
     Test / parallelExecution := false)
