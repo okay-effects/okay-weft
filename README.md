@@ -203,12 +203,13 @@ agent), plus the MCP door:
 ## Trust
 
 A native library behind an `extern` is native code. A remote script may only *use* effects; it
-cannot declare an `extern` or bring a binary; an agent's draft cannot either without approval. Backend packages are installed by the user and pinned
+cannot declare an `extern` or bring a binary; an agent's draft cannot either without approval.
+Backend packages are installed by the user and pinned
 by hash. The handler stack is chosen by the one who runs the script, never by the script. Scripts get
 no file or network access except through effects the runner provides.
 
 ## Status
 
-Draft 0 of [SPEC.md](SPEC.md) (core, lazy tensors, `extern`, C ABI) is written; no code yet. Next: the
+Draft 0 of [SPEC.md](SPEC.md) (core, lazy tensors, `extern`, C ABI) is written; no code yet. Next: `weft-std`,
 `weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
 using reference handlers only, then one real kernel handler checked against the references.
