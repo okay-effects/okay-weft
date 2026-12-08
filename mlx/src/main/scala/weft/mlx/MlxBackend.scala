@@ -74,6 +74,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Reshape(x, shape) => Mlx.reshape(arr(x), dimsOf(shape)*)
       case Expr.Transpose(x, perm) => Mlx.transpose(arr(x), perm*)
       case Expr.Slice(x, start, stop) => Mlx.slice(arr(x), start, stop)
+      case Expr.Concat(xs, axis) => Mlx.concatenate(xs.map(arr), axis)
       case Expr.SliceUpdate(dst, up, start) =>
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
       case Expr.Rope(x, offset, base) => Mlx.rope(arr(x), dims(x).last, false, base, 1f, offset)

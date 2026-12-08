@@ -56,6 +56,8 @@ object Tensor:
     node[R](Expr.Transpose(x, perm.toList))
   def slice[R[_]](x: T, start: List[Int], stop: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Slice(x, start, stop))
+  def concat[R[_]](xs: List[T], axis: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Concat(xs, axis))
   def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
   def rope[R[_]](x: T, offset: Int, base: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =

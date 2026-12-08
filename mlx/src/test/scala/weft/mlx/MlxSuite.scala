@@ -44,6 +44,15 @@ class MlxSuite extends munit.FunSuite:
       r <- read[App](u)
     yield r
 
+  agree("concat along the middle axis"):
+    for
+      a <- const[App](Shape(2, 3, 4), data(24, 6)*)
+      b <- const[App](Shape(2, 1, 4), data(8, 7)*)
+      c <- const[App](Shape(2, 2, 4), data(16, 8)*)
+      j <- concat[App](List(a, b, c), 1)
+      r <- read[App](j)
+    yield r
+
   agree("relu: max(x, 0)"):
     for
       a <- const[App](Shape(3, 4), data(12, 5)*)

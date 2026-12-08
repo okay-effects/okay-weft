@@ -671,3 +671,65 @@ sides (the rule of §7: integration is a package, not a change of the core). Imp
   not implemented (the answer is the model's own). The direction okay-llm → Weft (a Weft program using an okay-mlx
   gateway as a model, `/use <url>`) is open.
 - **Neither core** (`okay-weft`, `okay-llm`) names the other; neither does okay-inlay.
+
+## 15. Any architecture
+
+Weft is not a runner of one architecture with options. A model is a program over effects, so a new architecture is
+a new program, and a new kind of storage or kernel is a new handler. Nothing in the core names attention, a cache, a
+page or a tier. The rule that keeps this true: **what a model needs from its surroundings is asked as an operation;
+how it is answered is a handler's.** An architecture that needs something the effects cannot ask adds an operation to
+an effect (a kernel: reference first, then each backend, an agreement test) or a new effect (§7); never a flag in
+the language.
+
+Three layers, each replaceable without the others:
+
+1. **The model**, a program over `Tensor` and the effects it needs (`Pages`, `Cache`, `Emit`, …). Dense attention
+   with a contiguous cache (`Decoder`, §4) is one; sparse attention over pages is another.
+2. **The storage**, an effect: where state lives and how it moves (§10). The program says `Put`, `Get`, `Prefetch`.
+3. **The device**, a `Tensor` backend: the reference, MLX, anything added.
+
+### 15.1 Worked case: a cache on a slow tier (implemented: `Paged.scala`)
+
+The motivating architecture (MiniMax-M4's design, from a public description; this is not its weights or a claim
+about its numbers) puts the whole KV history on an SSD and makes that cheap by changing the model, not the disk:
+
+- **Sparse reads.** Each token reads a fixed number of blocks, however long the context.
+- **Pages as the unit.** A block of tokens is one page, sized to the storage's page.
+- **Selection ahead.** Layer *n*'s blocks are chosen from an earlier layer's state, so the reads overlap the layers
+  in between.
+
+In Weft these are three ordinary pieces, all in the `models` package and checked on the reference backend:
+
+| piece | what it is |
+|---|---|
+| `Pages` effect | `Put(data)` (content-addressed: equal pages are one, a fork shares them), `Get(id)`, `Prefetch(ids)` |
+| `Pages.Tier` handlers | `Memory`; `Disk` (a file a page, nothing kept in RAM, a latency model, background prefetch with hit/miss counts) |
+| `PagedKv` | the KV cache as a value: page references with a summary each (the index that stays in fast memory), and a tail; `append`, `choose` (the indexer: top-k pages by query·summary), `prefetch`, `attend` |
+
+`attend` joins the chosen pages and the tail with `Concat` (a new `Tensor` operation, reference and MLX, checked
+for agreement) and calls the ordinary fused `Attention`. So a model written this way runs on every backend that runs
+`Tensor`, and its storage is whatever answers `Pages`: moving the history from RAM to an SSD to another machine is a
+change of handler.
+
+Checks (`PagedSuite`): reading every page equals plain attention over all tokens; reading the chosen pages equals
+plain attention over exactly those pages plus the tail, and the chosen pages are the brute-force top-k; a forked
+cache shares its pages; on a disk the answer is the in-memory answer, a prefetch started before the compute is a
+hit and one not started is a miss.
+
+What is not done, said plainly: the indexer is plain Scala over the summaries (small, but not a `Tensor` program, so
+not yet fused or run on the device); there is no trained sparse-attention model here, so nothing says what quality the
+selection costs; the lookahead is exercised by the test choosing before attending, not by a model that computes layer
+*n*'s query from layer *n*−2; timings on a real SSD are not measured. A model of that design is the next test of
+this section.
+
+### 15.2 What adding an architecture takes
+
+1. Write the model as a program over `Tensor` and the effects it needs. Reuse `Decoder`'s pieces (`QLinear`, rope,
+   rmsnorm, MLP) as functions.
+2. If an operation is missing, add it as a kernel: its meaning in the reference, its MLX (or other) implementation,
+   and an agreement test (§9). `Relu` and `Concat` were added this way.
+3. If state needs a new place or policy, write a handler for the storage effect (§10); the model does not change.
+4. Add the config reader for its files next to `DecoderConfig`; weights are asked by name and type, so a new file
+   layout is a new `WeightSource`, not a change of the program.
+5. Check it against a reference: a smaller instance on the reference backend, or another implementation of the same
+   model (mlx-scala for Qwen3).

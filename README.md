@@ -255,6 +255,9 @@ Draft 0 of [SPEC.md](SPEC.md) is implemented as far as a real model on real hard
   4B; reference vs MLX agree to 1e-6 on whole synthetic models of both families.
 - `run/`: `weft run`, `weft models`, `weft serve` (OpenAI-compatible, streaming, tool calls, seeded sampling), `weft
   chat` (the shell, v0), prefix reuse across turns, `weft bench`.
+- Any architecture (SPEC §15): a model is a program, state lives behind effects. `models/Paged.scala`: a KV cache
+  of pages behind a `Pages` effect (memory or disk tier, prefetch), sparse attention over the chosen pages; `Concat` and
+  `Relu` are kernels added the way any new operation is.
 - Neighbours (SPEC §14): `inlay/` runs okay-inlay programs on any Weft backend; `llm/` is a model run by Weft as an
   okay-llm backend.
 

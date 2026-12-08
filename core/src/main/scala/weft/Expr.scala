@@ -35,6 +35,7 @@ enum Expr:
   case Transpose(x: T, perm: List[Int])
   case Slice(x: T, start: List[Int], stop: List[Int])
   case SliceUpdate(dst: T, update: T, start: List[Int])        // dst with `update` written at `start`: a new value
+  case Concat(xs: List[T], axis: Int)                          // along `axis`; all else equal
   case Rope(x: T, offset: Int, base: Float)                    // x [1, H, n, D], rotate-half, all D dims
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   case ArgMax(x: T)                                            // over the last axis, I32
@@ -110,6 +111,16 @@ object Expr:
         case (Some(d), Some(u)) if d.length == u.length && start.length == d.length && dst.dtype == up.dtype &&
             d.indices.forall(i => 0 <= start(i) && start(i) + u(i) <= d(i)) => Right(dst.ty)
         case _ => err(s"slice-update of ${up.shape} at $start into ${dst.shape}")
+    case Concat(xs, axis) =>
+      xs.headOption match
+        case None => err("concat of nothing")
+        case Some(h) =>
+          val r = h.shape.rank
+          if axis < 0 || axis >= r || xs.exists(t => t.shape.rank != r || t.dtype != h.dtype) then
+            err(s"concat on axis $axis of ${xs.map(_.ty).mkString(", ")}")
+          else if xs.exists(t => t.shape.dims.indices.exists(i => i != axis && t.shape.dims(i) != h.shape.dims(i))) then
+            err(s"concat: shapes ${xs.map(_.shape).mkString(", ")} differ off axis $axis")
+          else Right(Ty(h.dtype, Shape(h.shape.dims.updated(axis, xs.map(_.shape.dims(axis)).reduce(_ + _)))))
     case Rope(x, _, _) =>
       if x.shape.rank == 4 && isFloat(x.dtype) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
     case Attention(q, k, v, _, _) =>

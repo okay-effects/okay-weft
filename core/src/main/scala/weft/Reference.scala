@@ -87,6 +87,11 @@ object Reference:
         Vector.tabulate(outDims.product) { i =>
           val idx = outSt.zip(outDims).map((s, d) => (i / s) % d)
           x(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) }
+      case (Expr.Concat(ts, axis), parts) =>
+        val dimsOf = ts.map(sizes(_, env))
+        val outer = dimsOf.head.take(axis).product
+        val chunks = parts.zip(dimsOf).map((p, ds) => (p, ds.drop(axis).product))
+        Vector.tabulate(outer)(o => chunks.flatMap((p, c) => p.slice(o * c, (o + 1) * c))).flatten
       case (Expr.SliceUpdate(td, tu, start), List(dst, up)) =>
         val ds = sizes(td, env)
         val us = sizes(tu, env)

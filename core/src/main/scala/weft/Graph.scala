@@ -38,6 +38,7 @@ object Graph:
     case Expr.Reshape(x, _) => List(x)
     case Expr.Transpose(x, _) => List(x)
     case Expr.Slice(x, _, _) => List(x)
+    case Expr.Concat(xs, _) => xs
     case Expr.SliceUpdate(d, u, _) => List(d, u)
     case Expr.Rope(x, _, _) => List(x)
     case Expr.Attention(q, k, v, _, _) => List(q, k, v)
