@@ -30,6 +30,7 @@ object Main:
 
   def main(args: Array[String]): Unit = args.toList match
     case "models" :: _ => Models.cached().foreach(println)
+    case "serve" :: rest => Serve.main(rest.toArray)
     case "run" :: model :: rest =>
       val max = flag(rest, "--max").map(_.toInt).getOrElse(256)
       val think = !rest.contains("--no-think")
