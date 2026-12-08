@@ -31,7 +31,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     case Dtype.Int32 => Some(DType.I32)
     case Dtype.UInt32 => Some(DType.U32)
     case _ => None
-  private def dims(t: T): List[Int] = t.shape.concrete.getOrElse(sys.error(s"shape ${t.shape} is not concrete")).map(_.toInt)
+  private def dims(t: T): List[Int] =
+    t.shape.concrete.getOrElse(sys.error(s"shape ${t.shape} is not concrete")).map(_.toInt)
   private def arr(t: T): Arr = table(t.id) match
     case null => throw new IllegalStateException(s"node ${t.id} was swept: the program did not keep it")
     case a => a.nn
@@ -67,7 +68,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     table += out
     T(table.length - 1, ty)
 
-  private def dimsOf(s: Shape): Seq[Int] = s.concrete.getOrElse(sys.error(s"shape $s is not concrete")).map(_.toInt)
+  private def dimsOf(s: Shape): Seq[Int] =
+    s.concrete.getOrElse(sys.error(s"shape $s is not concrete")).map(_.toInt)
 
   /** a weight of the files, its type checked against the one the program declared */
   private def weight(name: String, ty: Ty)(using Scope): Arr =

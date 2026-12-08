@@ -14,12 +14,12 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core, mlx).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app).settings(publish / skip := true)
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
  * not depend on it, and it does not depend on okay-mlx */
 val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-scala/native-lib/out/lib")).getAbsoluteFile
-lazy val mlx = project.in(file("mlx")).dependsOn(core)
+lazy val mlxBackend = project.in(file("mlx")).dependsOn(core)
   .settings(name := "okay-weft-mlx",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala" % "0.1.0",
@@ -27,4 +27,25 @@ lazy val mlx = project.in(file("mlx")).dependsOn(core)
     Test / fork := true,
     run / fork := true,
     javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
+    Test / parallelExecution := false)
+
+/** THE MODELS: architectures as programs over the Tensor effect (Qwen3 first). Backend-free: a program runs on any
+ * handler of the effect. Reads a model's config.json and safetensors headers (JSON: okay-simple's value module) */
+lazy val models = project.in(file("models")).dependsOn(core)
+  .settings(name := "okay-weft-models",
+    resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+    libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-effects-json-value" % "0.1.1",
+      "org.scalameta" %% "munit" % "1.2.3" % Test))
+
+/** THE APP: `weft run` — a model directory, a prompt, tokens on the GPU. Tokenizer and chat template are mlx-scala's
+ * (backend-independent code); the model itself is the Weft program of `models` on the MLX backend */
+lazy val app = project.in(file("run")).dependsOn(models, mlxBackend)
+  .settings(name := "okay-weft-run",
+    resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
+    libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala-llm" % "0.1.0",
+      "org.scalameta" %% "munit" % "1.2.3" % Test),
+    Test / fork := true,
+    run / fork := true,
+    javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
+    run / connectInput := true,
     Test / parallelExecution := false)

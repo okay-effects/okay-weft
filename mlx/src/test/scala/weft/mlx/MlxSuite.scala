@@ -102,7 +102,8 @@ class MlxSuite extends munit.FunSuite:
   private val (qw, qs, qb) = Mlx.quantize(Mlx.floats(rnd(6 * 128, 20), 6, 128), 64, 4)
   Mlx.evalAll(Seq(qw, qs, qb))
   private def asDoubles(a: Arr): Vector[Double] =
-    if a.dtype == Dtype.UInt32 then Mlx.astype(a, Dtype.Int32).toInts.toVector.map(i => (i.toLong & 0xFFFFFFFFL).toDouble)
+    if a.dtype == Dtype.UInt32 then
+      Mlx.astype(a, Dtype.Int32).toInts.toVector.map(i => (i.toLong & 0xFFFFFFFFL).toDouble)
     else Mlx.astype(a, Dtype.Float32).toFloats.toVector.map(_.toDouble)
   private val mlxW = Map("w" -> qw, "s" -> qs, "b" -> qb)
   private val refW = WeightSource.of(mlxW.map((k, v) => k -> asDoubles(v)))
