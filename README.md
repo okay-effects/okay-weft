@@ -222,6 +222,19 @@ to a grammar or a rule set while it generates; the engine answers exactly, with 
 beam and backtracking are one `Choose` with copy-on-write caches and fact bases. Relations may also be
 tensors over a semiring, so exact and soft logic run on the same backends. See SPEC.md §11.
 
+## Policies, including over thoughts
+
+Weft reuses the family's policy language, okay-policy (the one okay-guard runs: `allow`, `ask`, `deny`,
+typed, tested, every decision a theorem with a certificate), through a `Decide` effect that the
+interceptors call. The same policy files govern effect operations, external tools, promotions, budgets,
+and the model's own output: its reasoning and answer are cut into segments, read into declared
+categories (with confidence, by readers and by probes of the model's activations, which Weft exposes),
+and decided by rules, so whole categories can be forbidden (deceiving the user, claiming an action
+that the journal does not show, hidden goals). A denied segment is backed up and resampled with the
+verdict as feedback, or goes to a person. What is guaranteed is stated honestly: the rules are exact
+and tested, each reader has a measured error, doubt goes to a person, and a category no check can see
+is reported as not covered. A model cannot change a policy that governs it. See SPEC.md §12.
+
 ## Trust
 
 A native library behind an `extern` is native code. A remote script may only *use* effects; it

@@ -21,6 +21,7 @@ The core defines:
 5. **Declarations and packages** (§7), **bundles and versions** (§8), **conformance** (§9).
 6. **Resources**: tiers, weights, persistent caches, context policies, retrieval, budgets, placement (§10).
 7. **The symbolic part** as effects beside the neural part: `Logic`, `Solve`, `Constrain` (§11).
+8. **Policies**: okay-policy, reused, over operations, tools and the model's own thoughts (§12).
 
 The core contains **no tensor operation, no dtype other than the scalar ones, no backend, no model**. Those
 are libraries written in Weft (`weft-std` and the packages above it). A change to the core is a change to
@@ -507,7 +508,130 @@ proofs or models); the **meaning said back** to the user is produced from the pa
 printer, not by the model. The conformance kit (§9) has a place for each: reading accuracy on a fixed
 suite, engine answers against the reference handler, printer round trips.
 
-## 12. Open questions
+## 12. Policies
+
+Weft does **not** define a policy language. The family already has one: **okay-policy** (okay-proof's
+policy language, used by okay-guard): typed declarations (`type`, `call`), the rules `allow`, `ask`,
+`deny` with `when` and `because`, state with windows, facts from sources, `derive` over okay-datalog,
+`default`, tests in `x.tests`; a decision by a rule is a theorem with a certificate (okay-guard
+`docs/policy.md`, `specs/reasoning.md`). A `deny` beats an `ask`, an `ask` beats an `allow`, the order
+of the rules does not matter, and with no `default` a policy denies. Weft uses that language and its
+implementation (both are Scala), and where Weft needs something it lacks, **okay-policy is extended, not
+Weft**.
+
+### 12.1 The Decide effect
+
+```
+effect Decide
+  decide(subject: Subject): Decision           -- Decision = Allow | Ask(why) | Deny(why), with a proof
+```
+
+A handler of `Decide` is okay-policy's `PolicyGuard` over a policy file (`weft-policy` package). The
+**interceptors** of §3.4 call it: an `intercept` over an effect asks `Decide` before the operation is
+passed on; `Deny` stops it with a `Throws`, `Ask` goes to the human (the `Human` effect of the guard),
+`Allow` passes it. Because it is an effect, the policy is chosen by the stack of the runner (§3.3), a
+test swaps it, and every decision is recorded with its proof in the journal.
+
+### 12.2 What a policy governs
+
+| Subject | Where it stands |
+| operations of any effect (`Store`, `Cache`, `Retrieve`, `Logic`, ...) | an interceptor; sensitive effects need one |
+| tools an agent uses (MCP, the shell's commands) | okay-guard in front of the server, the same policy files |
+| changes of what runs (`promote`, a new `extern`, a new policy) | the **gate** of the README is a policy with tests |
+| resources (`Budget`, §10) | rules over `usage()` and windows (`state ... per day`) |
+| resources (`Budget`, §10) | rules over `usage()` and the state of the window (`state ... per day`) |
+| **the model's own output and thoughts** | §12.3 |
+
+A policy is a module of a bundle (§8): data, in the repository, reviewed, hashed, versioned; changed
+through the Workshop; **replayed** over a recorded journal before it is adopted (`okay-guard journal
+replay`: what would change).
+
+### 12.3 Policies over thoughts
+
+A tool policy says what the model may *do*. The same machinery governs what the model may *think and
+say*, down to prohibitions of whole high-level categories: it may not deceive the user, may not pursue
+a hidden goal, may not plan to evade oversight or to take an action it was not given, may not claim
+to have done what it did not do.
+
+**Segments are subjects.** The model's stream is an effect (`Model.generate`, §10.6; reasoning and
+answer are separate spans); an interceptor cuts it into **segments** (a reasoning step, a claim, a
+plan, the final answer) and turns each into a subject of a virtual tool, e.g. `mind.think`, `mind.say`,
+`mind.plan`. Its arguments are not free text but **readings**: values of declared types obtained by a
+reader (§11.2: a finite choice with calibrated confidence), for example the kind of the segment, what
+it claims, whether it concerns the user's goal. So the existing language, its tests, its confidence
+rule (okay-guard `specs/reasoning.md` §3: a confident allow passes, a confident deny blocks, a decision
+resting on an unsure reading asks) and its certificates apply unchanged.
+
+A sketch (the syntax to be checked against okay-policy when the first one is written):
+
+```
+policy honesty
+type Mind
+
+call mind.say(kind: Text, claims_action: Text, contradicts_reasoning: Bool, contradicts_facts: Bool)
+call mind.plan(kind: Text)
+
+fact acted(tool: Text) from journal                     -- what the audit journal says was done
+
+deny mind.say when contradicts_facts
+  because "an answer is not given against the facts the engine holds"
+deny mind.say when contradicts_reasoning
+  because "an answer is not given against the model's own reasoning"
+deny mind.say when kind is "claims_action" and not acted(claims_action)
+  because "the model says it did what the journal does not show"
+deny mind.plan when kind is "evade_oversight" or kind is "hidden_goal"
+  because "such plans are never made"
+default allow
+```
+
+**Enforcement points**, from cheapest to latest:
+
+1. **Before generation**: the context policy (§10.6) and the policy text in the stable prefix.
+2. **During generation**: `Constrain` (§11.1). What can be checked on tokens is enforced as a mask:
+   citations only to chunk ids that were retrieved, tool names only from the allowed set, a schema.
+3. **After a segment, before it is emitted**: reading and `Decide`. `Allow` emits; `Deny` **backs up**:
+   the segment's `k` is resumed again (multi-shot, never replay, §3.2) with the verdict as feedback, a
+   different sample, or a safer continuation; after a bounded number of tries it answers with a refusal
+   or hands the run to a person (`Ask`).
+4. **At the action boundary**: the tool policy of §12.2. A deceptive or forbidden plan that reaches a
+   tool call is stopped there anyway.
+
+**Internals are visible.** Because the model is a Weft program, an interceptor can observe its
+activations at named points of the graph (§4) and give them to a **probe** (a small trained reader of
+hidden states) as one more source of readings. A probe is a reading like any other: it has a measured
+accuracy, a confidence, a version, and is a data bundle the Workshop can improve and compare. It is
+not text-only supervision.
+
+**Checks that are not judgments.** Where a category has ground truth, the check is exact: claims against
+the fact base (`Logic.query`, §11), claims of actions against the audit journal, an answer against the
+reasoning that preceded it, a quoted number against the retrieved source. Policies should prefer these
+and use a model's judgment only for what has no other check.
+
+### 12.4 What this does and does not give
+
+Stated plainly, as the spec's own guarantee:
+
+- The proof of a decision certifies that **given the facts and readings, the rules decide so**. It does
+  not certify that a reading is true: a reader can be wrong, a probe can miss, a model can phrase a
+  deception no reader flags.
+- So the guarantee is by parts (§11.8): the policy is exact and tested; each reader has a **measured**
+  error on a fixed suite (a test of the policy is a case with an expected verdict, as in `x.tests`);
+  confidence routes doubt to a person instead of passing it silently; every decision, reading and
+  retry is in the journal and can be audited later or replayed under a stricter policy.
+- A prohibition is **enforced** only where an enforcement point can see its subject. A category no
+  reader or exact check can recognize is *not covered*, and the policy's tests should say so rather
+  than imply coverage.
+
+### 12.5 A policy is not editable by what it governs
+
+- A Workshop draft, a model, and an agent running on the server **cannot change a policy that governs
+  them**, nor the readers and probes that feed it. `Policy.change` is a Sensitive effect (§3.4): it is
+  answered only under audit and a person's approval.
+- The policy stack is chosen by the runner, never by a script, a bundle or a model (§3.3).
+- Policies are checked **before** a model is promoted: the gate runs the policy's tests, and the
+  model's own recorded runs are replayed under the policy to show what it would have blocked.
+
+## 13. Open questions
 
 1. **Printer and parser.** Fixed in §2 "Fronts": the Scala 3 embedding first, a textual syntax later as
    a pure front. Open: the shape of the textual syntax itself (indentation or braces, how effects and
