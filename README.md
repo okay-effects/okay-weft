@@ -167,6 +167,37 @@ weft> /history                     the log of versions and aliases
   same doors and effects and gets the same commands as tools.
 - **Exit** is end of input (Ctrl-D); there is no quit command.
 
+## Independent of okay-mlx, integrated with it
+
+Weft and okay-mlx are separate projects. Neither contains the other, and neither needs the other to
+work.
+
+- **Weft alone** runs on any platform. The reference handlers are pure Weft, so a model runs with no
+  native code at all (slowly); a portable CPU backend (plain C or Rust, SIMD where present) is the
+  first real `Device` handler; WebGPU, CUDA and others are further packages. The language
+  implementation is Scala 3 and targets the JVM, Scala Native and Scala.js.
+- **okay-mlx** keeps serving its own models and gateway without Weft.
+- **The integration is two small packages, owned by neither core:**
+  - `okay-weft-mlx`: a `Device` handler and kernel handlers over MLX (via mlx-scala), so a Weft
+    model runs at MLX speed on Apple silicon;
+  - a `Model` handler either way: Weft can use an okay-mlx gateway as a model (`/use` a model served
+    by okay-mlx), and okay-mlx can list and serve a Weft model through the OpenAI door.
+- A model script is the same everywhere. Which backend runs it is chosen by the handler stack of the
+  one who runs it, so moving from a laptop's CPU to MLX to a GPU server changes the stack, not the
+  script.
+
+## A skill for any agent
+
+Weft is offered to agents as a skill in the Agent Skills format (`skills/weft/SKILL.md`, tied to no
+agent), plus the MCP door:
+
+- Installing the skill is linking one folder into the agent's skills directory
+  (`~/.agents/skills/weft`); the skill tells the agent how to use the `weft` command and the MCP
+  tools, and how to change a model safely.
+- An agent that supports MCP but not skills gets the same tools by pointing at `weft serve`.
+- An agent that supports neither can still use the OpenAI-compatible door as a plain model.
+- The `weft` command works without any agent at all; the skill is only instructions, not code.
+
 ## Trust
 
 A native library behind an `extern` is native code. A remote script may only *use* effects; it
