@@ -1,80 +1,94 @@
 # okay-weft
 
-**Weft** is a small language for running language models. A model is a script; the standard library
-describes known architectures; the low-level kernels are external libraries declared in the language
-itself.
+**Weft** is a small language for running language models. A model is a script; the runtime, the
+kernels and the standard library are all written in the language itself, down to a thin line of
+external native functions.
 
 In weaving, the *warp* is the fixed thread (the weights) and the *weft* is the thread that passes
 through it (the activations).
 
-## The language core is tiny and closed
+## The core: three things
 
-The core knows only:
+1. **Effects**: declared operations with typed signatures (`Tensor`, `Device`, `Load`, ...).
+2. **Handlers**: programs in Weft that give an effect its meaning.
+3. **`extern`**: a typed declaration of a native function (C ABI). The only place where code outside
+   Weft is reached.
 
-- scalar and index types, tensor types (dtype, symbolic shape, layout), functions, modules, effects;
-- graphs of operations (as data);
-- one way to **declare an external operation** and one C ABI to call it.
+Plus types (scalars, tensors with dtype, symbolic shape and layout) and graphs as data. The core has
+no `matmul`, no `attention`, no VM. Everything else is an effect or a handler in a library.
 
-The core contains no `matmul`, no `softmax`, no `attention`. Every operation, dtype, quantization
-format, backend, optimization, model, loader, tokenizer and sampler is a library. Extending Weft in
-any direction never changes the core.
+## Everything is an effect, and every effect has a handler
 
-## An operation is a declaration with four parts
-
-```
-op matmul[T: Float](a: Tensor[T, M, K], b: Tensor[T, K, N]): Tensor[T, M, N]
-  shape   = (M, N)                       -- the shape rule, checked at build time
-  reference(a, b) = sum(k)(a(m, k) * b(k, n))   -- the meaning, written in Weft; slow but exact
-  laws    = [ linear in a, linear in b, matmul(I, b) == b ]
-```
-
-and zero or more **kernel bindings**, shipped separately:
+A model script uses a high-level effect. A handler gives it meaning by using lower effects, until a
+handler calls an `extern`:
 
 ```
-kernel matmul[f16] on metal  = "libweft_metal"::matmul_f16     where K % 8 == 0   priority 10
-kernel matmul[q4_0] on cpu   = "libweft_cpu"::matmul_q4_0
+effect Tensor:                                   -- what a model asks for
+  matmul[T](a: Tensor[T, M, K], b: Tensor[T, K, N]): Tensor[T, M, N]
+  softmax[T](x: Tensor[T, ..S], axis: Int): Tensor[T, ..S]
+
+effect Device:                                   -- the "virtual machine"
+  alloc(dtype, shape): Buf
+  launch(kernel: Kernel, args: List[Buf]): Unit
+  copy(src: Buf, dst: Buf): Unit
+  sync(): Unit
+
+handler matmulRef: Tensor.matmul = sum(k)(a(m, k) * b(k, n))        -- reference, pure Weft
+handler matmulMetal: Tensor.matmul[f16] =                           -- kernel, via Device
+  launch(metal_matmul_f16, a, b, out = alloc(f16, (M, N)))
+handler deviceMetal: Device = ...extern metal_launch(...)           -- the only native call
 ```
 
-- the **signature and shape rule** type-check the model script before anything runs;
-- the **reference** is the oracle: every kernel is tested against it automatically, and it is the
-  fallback when no kernel matches (so a new backend can start with nothing and still run);
-- the **bindings** pick an implementation by backend, dtype and shape predicate; a kernel is a plain
-  function over tensor descriptors (pointer, dtype, shape, strides) with a C ABI, written in Rust, C,
-  Metal, CUDA, WGSL, anything;
-- the **laws** are properties checked on every backend.
+- The **VM** is the `Device` effect and its handler. A new backend is a new `Device` handler.
+- A **kernel** is a handler for a `Tensor` operation that uses `Device`, or an `extern` directly.
+- The **reference** is a handler written in pure Weft. It is the oracle: every kernel handler is
+  tested against it, and it is the fallback when no kernel is installed.
+- **Fusion** and other optimizations are handlers over a graph of `Tensor` operations: they collect
+  the operations, rewrite the graph, then forward it to the next handler.
+- **Selection** of a handler by backend, dtype or shape is handler composition with a guard; the
+  first handler whose guard holds wins.
 
-Following the okay-effects rule: the operation is an effect (data), the kernel is a handler, the
-program runs in one line. A backend is a set of kernel bindings.
+Handlers stack: `model | trace | fuse | matmulMetal | deviceMetal`. Tracing, auditing, caching and
+recording are handlers too, with no change to the model or the kernels.
 
 ## What is a library, not the core
 
 | Direction | How it is added |
 |---|---|
-| New operation (attention variant, SSM scan, MoE route) | `op` declaration + reference in a library |
-| New fast kernel | `kernel` binding in a separate package, no change to the op |
-| New backend (Metal, CUDA, WebGPU, CPU SIMD) | a package of bindings |
-| New dtype or quantization (q4_k, fp8, mxfp4) | `dtype` declaration: packing layout + conversion ops |
-| New optimization (fusion) | `rewrite` rule as data: pattern to fused op, shipped with its kernel |
-| New model | a script over ops, in the standard library or a remote repository |
-| New weights format, tokenizer, sampler | library effects with handlers |
+| New operation | an effect operation + a reference handler |
+| New fast kernel | a handler, in a separate package |
+| New backend | a `Device` handler (and kernels over it) |
+| New dtype or quantization | a type declaration + conversion handlers |
+| New optimization | a handler over graphs |
+| New model | a script over `Tensor` and friends, in the library or a remote repository |
+| Weights format, tokenizer, sampler | effects with handlers |
+
+## Staging: handlers run on graphs, not on elements
+
+A handler for `matmul` is called once per operation, not once per number. A model script builds a
+graph of effect calls; handlers rewrite and run that graph. The per-element work is inside the
+`extern` kernels. This is what keeps the language high-level without paying interpretation cost per
+scalar.
 
 ## Layers
 
-1. **Core**: types, graphs, `op` / `kernel` / `rewrite` / `dtype` declarations, the C ABI.
-2. **Core library** (`weft-std`): the ops of a transformer, written as declarations with references.
-3. **Backend packages**: bindings to native kernels, each its own package.
-4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to a graph.
+1. **Core**: effects, handlers, `extern` with a C ABI over tensor descriptors (pointer, dtype,
+   shape, strides), types, graphs.
+2. **`weft-std`**: the `Tensor`, `Device`, `Load` effects and reference handlers; ~30 operations.
+3. **Backend packages**: `Device` handlers and kernel handlers over native libraries.
+4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to graphs.
 5. **Model library**: Llama, Qwen, Mistral, Gemma, DeepSeek-MoE, Mamba, each in tens of lines.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
 
 ## Trust
 
-A kernel library is native code. A remote script may only *name* ops and kernels; it cannot bring
-binaries. Kernel packages are installed by the user, pinned by hash. Scripts get no file or network
-access except as explicit effects.
+A native library behind an `extern` is native code. A remote script may only *use* effects; it
+cannot declare an `extern` or bring a binary. Backend packages are installed by the user and pinned
+by hash. The handler stack is chosen by the one who runs the script, never by the script. Scripts get
+no file or network access except through effects the runner provides.
 
 ## Status
 
-Idea stage. First milestone: `SPEC.md` for the core (types, `op`, `kernel`, ABI) and `weft-std`
-with ~30 ops, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one
-prompt, using references only, then one real kernel binding checked against the references.
+Idea stage. First milestone: `SPEC.md` for the core (effects, handlers, `extern`, the C ABI) and
+`weft-std`, then Qwen3-0.6B expressed in it and checked numerically against mlx-scala on one prompt
+using reference handlers only, then one real kernel handler checked against the references.
