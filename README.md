@@ -79,7 +79,8 @@ scalar.
 4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to graphs.
 5. **Model library**: Llama, Qwen, Mistral, Gemma, DeepSeek-MoE, Mamba, each in tens of lines.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
-7. **Agent layer**: `Model` and `Workshop` effects, versions and aliases, `weft serve` (OpenAI API + MCP).
+7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases, `weft serve` (OpenAI API + MCP).
+8. **`weft` shell**: the minimal reference agent, an interactive shell whose commands are effects.
 
 ## Agents are part of the language
 
@@ -129,6 +130,42 @@ back, and the whole history of aliases and diffs is an append-only log.
 can read the standard library, type-check an edit, ask for the shape of a tensor, or explain a
 failing law without a separate toolchain. The compiler, the checker and the test runner are
 themselves effects (`Check`, `Run`), served over the same MCP door.
+
+## `weft`: the standard minimal agent and shell
+
+The distribution includes one small reference agent, written in Weft, that is an interactive
+command shell for the language. It is the default way to use everything above, and the smallest
+example of an agent on Weft.
+
+```
+$ weft
+weft> /models                      list models and aliases
+weft> /use qwen3-0.6b              choose the model this shell talks to
+weft> explain what RMSNorm does   a plain line goes to the chosen model
+weft> /fork main                   start a draft of the model
+weft> /edit                        the model (or you) changes the draft source
+weft> /check   /run   /trace       type-check, run in the sandbox, see every operation
+weft> /compare main                numbers against another version or the reference
+weft> /promote main                pass the gate, switch the alias
+weft> /rollback main               back to the previous version
+weft> /history                     the log of versions and aliases
+```
+
+- **Commands are effects.** Each built-in command is a call of an effect from `Model`, `Workshop`
+  or `Check`; the shell only parses the line and forwards it. Adding a command to the shell means
+  declaring an effect and a handler, never changing the shell.
+- **The agent loop is a Weft program.** It reads a line, runs a command, or sends text to the
+  chosen model with the same effects offered as **tools**. So the model can call `/check` or
+  `/compare` itself while helping with a draft, and the user can type the same commands by hand.
+- **Any model.** `/use` takes any model the server has: a local Weft model, or a model reached
+  through the `Model` effect with another handler (a remote API, another Weft server). The shell
+  never depends on which one.
+- **Modes.** The shell starts read-only: it can list, run and compare. `Workshop` writes act on
+  drafts only. `/promote` and anything native need the gate and approval described above; the mode
+  and the gate are set by whoever runs the shell.
+- **Other agents are equal.** The shell is one client of `weft serve`; a different agent uses the
+  same doors and effects and gets the same commands as tools.
+- **Exit** is end of input (Ctrl-D); there is no quit command.
 
 ## Trust
 
