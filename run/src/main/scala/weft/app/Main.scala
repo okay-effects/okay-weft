@@ -46,7 +46,7 @@ object Main:
 
   def generate(dir: Path, question: String, max: Int, think: Boolean, out: String => Unit = s => print(s)): Unit =
     val chat = Chat.load(dir)
-    val cfg = Qwen3Config.parse(Files.readString(dir.resolve("config.json")))
+    val cfg = DecoderConfig.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
     val prompt = chat.ask(question, if think then Map.empty else Map("enable_thinking" -> false)).toVector
     val backend = MlxBackend.fromDirectory(dir)
@@ -63,7 +63,7 @@ object Main:
       if !text.endsWith("�") && text.length > shown.length then { out(text.substring(shown.length)); shown = text }
       pure(())
     }(Tensor.handler[Row, Rest, Vector[Int]](backend)(
-      Qwen3.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, max, stops))))))
+      Decoder.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, max, stops))))))
     val end = System.nanoTime()
     out("\n")
     result match

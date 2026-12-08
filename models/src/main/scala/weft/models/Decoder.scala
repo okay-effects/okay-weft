@@ -5,36 +5,42 @@ import okay.scala3.*
 import okay.scala3.std.*
 import weft.*
 
-/** Qwen3's shape, from its config.json */
-final case class Qwen3Config(
+/** A decoder-only transformer's shape, from its config.json: the Qwen3, Qwen2, Llama and Mistral families */
+final case class DecoderConfig(
     hidden: Int, intermediate: Int, layers: Int, heads: Int, kvHeads: Int, headDim: Int, vocab: Int, ropeTheta: Float,
     eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean)
 
-object Qwen3Config:
-  def parse(text: String): Qwen3Config =
+object DecoderConfig:
+  val families = Set("qwen3", "qwen2", "llama", "mistral")
+  def parse(text: String): DecoderConfig =
     val j = Json.fromText(text)
-    require(j("model_type").string == "qwen3", s"a qwen3 model expected, not ${j("model_type")}")
-    val q = j("quantization")
+    require(families(j("model_type").string), s"a model of ${families.mkString(", ")} expected, not ${j("model_type")}")
+    val q = j.field("quantization").getOrElse(
+      sys.error("an unquantized model: this program reads MLX-quantized weights (quantization in config.json)"))
     val eos = j.field("eos_token_id").map(e => scala.util.Try(Set(e.int)).getOrElse(e.list.map(_.int).toSet))
-    Qwen3Config(j("hidden_size").int, j("intermediate_size").int, j("num_hidden_layers").int,
-      j("num_attention_heads").int, j("num_key_value_heads").int, j("head_dim").int, j("vocab_size").int,
+    val heads = j("num_attention_heads").int
+    DecoderConfig(j("hidden_size").int, j("intermediate_size").int, j("num_hidden_layers").int,
+      heads, j("num_key_value_heads").int, j.field("head_dim").map(_.int).getOrElse(j("hidden_size").int / heads),
+      j("vocab_size").int,
       j("rope_theta").double.toFloat, j("rms_norm_eps").double.toFloat, q("group_size").int, q("bits").int,
       eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean))
 
-/** a quantized linear layer: packed weights, a scale and a bias per group */
-final case class QLinear(w: T, scales: T, biases: T)
+/** a quantized linear layer: packed weights, a scale and a bias per group; a Qwen2 projection has a bias too */
+final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None)
 
-final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinear, o: QLinear, qNorm: T, kNorm: T,
+final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinear, o: QLinear,
+    qNorm: Option[T], kNorm: Option[T],
     gate: QLinear, up: QLinear, down: QLinear)
 
 /** the KV cache as a VALUE of the program: a buffer of keys and one of values a layer, `len` positions written. A
  * step returns the next cache; the old one is still a value (a fork is keeping it). */
 final case class KvState(k: Vector[T], v: Vector[T], len: Int, cap: Int)
 
-/** QWEN3 AS A PROGRAM over the Tensor effect: a decoder of quantized blocks (GQA attention with q/k RMS norms and
- * RoPE; a SwiGLU MLP), tied output layer. Nothing here names a backend, a device or a file: weights are asked by
+/** A DECODER AS A PROGRAM over the Tensor effect: quantized blocks (GQA attention, RoPE, a SwiGLU MLP; q/k RMS norms
+ * when the files have them: Qwen3; projection biases when they have them: Qwen2), the output layer tied or its own.
+ * Nothing here names a backend, a device or a file: weights are asked by
  * name and type, the rest is the tensors' operations. */
-final class Qwen3 private (val config: Qwen3Config, val embed: QLinear, val norm: T, val head: QLinear,
+final class Decoder private (val config: DecoderConfig, val embed: QLinear, val norm: T, val head: QLinear,
     val layers: Vector[Layer], val dtype: DType):
   import config.*
 
@@ -69,7 +75,8 @@ final class Qwen3 private (val config: Qwen3Config, val embed: QLinear, val norm
       yield KvState(ks, vs, st.len, cap)
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
-    Tensor.qmatmul[R](x, l.w, l.scales, l.biases, group, bits)
+    Tensor.qmatmul[R](x, l.w, l.scales, l.biases, group, bits).flatMap(y =>
+      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
 
   /** one decoder block on `x` [1, n, hidden]: the new hidden states and the layer's updated key and value buffers */
   private def block[R[_]](l: Layer, x: T, kBuf: T, vBuf: T, offset: Int, n: Int)(
@@ -86,8 +93,8 @@ final class Qwen3 private (val config: Qwen3Config, val embed: QLinear, val norm
       qx <- lin[R](l.q, xn)
       kx <- lin[R](l.k, xn)
       vx <- lin[R](l.v, xn)
-      q0 <- heads4(qx, heads, Some(l.qNorm))
-      k0 <- heads4(kx, kvHeads, Some(l.kNorm))
+      q0 <- heads4(qx, heads, l.qNorm)
+      k0 <- heads4(kx, kvHeads, l.kNorm)
       v1 <- heads4(vx, kvHeads, None)
       q <- Tensor.rope[R](q0, offset, ropeTheta)
       k <- Tensor.rope[R](k0, offset, ropeTheta)
@@ -165,15 +172,22 @@ final class Qwen3 private (val config: Qwen3Config, val embed: QLinear, val norm
       out <- loop(1, first, r._2, Vector.empty)
     yield out
 
-object Qwen3:
+object Decoder:
   /** the model's weights asked of the effect, by name, each declared with the type the files hold (checked there) */
-  def load[R[_]](cfg: Qwen3Config, cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Qwen3 ! R =
+  def load[R[_]](cfg: DecoderConfig, cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Decoder ! R =
     def w(name: String): T ! R =
       cat.ty(name) match
         case Some(ty) => Tensor.weight[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
+    def opt(name: String): Option[T] ! R =
+      if cat.ty(name).isEmpty then pure(None: Option[T]) else w(name).map(Some(_))
     def lin(prefix: String): QLinear ! R =
-      for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c)
+      for
+        a <- w(s"$prefix.weight")
+        b <- w(s"$prefix.scales")
+        c <- w(s"$prefix.biases")
+        bias <- opt(s"$prefix.bias")
+      yield QLinear(a, b, c, bias)
     def layer(i: Int): Layer ! R =
       val p = s"model.layers.$i"
       for
@@ -183,8 +197,8 @@ object Qwen3:
         k <- lin(s"$p.self_attn.k_proj")
         v <- lin(s"$p.self_attn.v_proj")
         o <- lin(s"$p.self_attn.o_proj")
-        qn <- w(s"$p.self_attn.q_norm.weight")
-        kn <- w(s"$p.self_attn.k_norm.weight")
+        qn <- opt(s"$p.self_attn.q_norm.weight")
+        kn <- opt(s"$p.self_attn.k_norm.weight")
         g <- lin(s"$p.mlp.gate_proj")
         u <- lin(s"$p.mlp.up_proj")
         d <- lin(s"$p.mlp.down_proj")
@@ -195,4 +209,4 @@ object Qwen3:
       head <- if cfg.tiedHead then pure(embed) else lin("lm_head")
       layers <- (0 until cfg.layers).foldLeft(pure(Vector.empty[Layer]): Vector[Layer] ! R)((acc, i) =>
         acc.flatMap(v => layer(i).map(v :+ _)))
-    yield new Qwen3(cfg, embed, norm, head, layers, embed.scales.dtype)
+    yield new Decoder(cfg, embed, norm, head, layers, embed.scales.dtype)

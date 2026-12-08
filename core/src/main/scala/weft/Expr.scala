@@ -56,7 +56,11 @@ object Expr:
         case _ => err(s"ids of ${data.length} numbers are not of shape $shape")
     case Zeros(ty) => Right(ty)
     case Weight(_, ty) => Right(ty)
-    case Add(a, b) => same("add", a, b)
+    case Add(a, b) =>
+      // a vector added to the last axis (a projection's bias) is the one broadcast the core knows
+      if b.shape.rank == 1 && a.shape.rank >= 1 && a.shape.dims.last == b.shape.dims.head && a.dtype == b.dtype &&
+          isFloat(a.dtype) then Right(a.ty)
+      else same("add", a, b)
     case Mul(a, b) => same("mul", a, b)
     case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
     case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")

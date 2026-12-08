@@ -25,7 +25,8 @@ object Reference:
       case (Expr.Ids(data, _), _) => data.map(_.toDouble)
       case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
-      case (Expr.Add(_, _), List(a, b)) => a.zip(b).map(_ + _)
+      case (Expr.Add(_, _), List(a, b)) =>
+        if b.length == a.length then a.zip(b).map(_ + _) else a.indices.map(i => a(i) + b(i % b.length)).toVector
       case (Expr.Mul(_, _), List(a, b)) => a.zip(b).map(_ * _)
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
       case (Expr.Softmax(t), List(x)) =>

@@ -13,6 +13,22 @@ import java.nio.file.Files
 /** a real model on the real GPU: the Weft program of Qwen3 against mlx-scala's own Qwen3, same weights, same prompt */
 class RealModelSuite extends munit.FunSuite:
   type App[X] = (Tensor + Throws % ShapeError)[X]
+  type Streaming[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
+
+  /** greedy tokens of the Weft program on the model in `d` */
+  def weftGenerate(d: java.nio.file.Path, ids: Vector[Int], n: Int): Vector[Int] =
+    val cfg = DecoderConfig.parse(Files.readString(d.resolve("config.json")))
+    val cat = Catalog.fromDirectory(d)
+    val backend = MlxBackend.fromDirectory(d)
+    val sent = Vector.newBuilder[Int]
+    val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+      t => { sent += t; pure(()) })(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](backend)(
+      Decoder.load[Streaming](cfg, cat).flatMap(_.generate[Streaming](ids, n, Set.empty)))))) match
+      case Right(a) => a
+      case Left(e) => fail(e.message)
+    assertEquals(sent.result(), got)
+    backend.close()
+    got
   val repo = "mlx-community/Qwen3-0.6B-4bit"
   val dir = Models.snapshot(repo)
 
@@ -20,11 +36,11 @@ class RealModelSuite extends munit.FunSuite:
 
   lazy val prompt: Vector[Int] = Chat.load(dir.get).ask("What is the capital of France? Answer in one word.").toVector
 
-  def weftRun[A](p: weft.models.Qwen3 => A ! App, backend: MlxBackend): A =
-    val cfg = Qwen3Config.parse(Files.readString(dir.get.resolve("config.json")))
+  def weftRun[A](p: weft.models.Decoder => A ! App, backend: MlxBackend): A =
+    val cfg = DecoderConfig.parse(Files.readString(dir.get.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir.get)
     run(Throws.run(Tensor.handler[App, Throws % ShapeError, A](backend)(
-      Qwen3.load[App](cfg, cat).flatMap(p)))) match
+      Decoder.load[App](cfg, cat).flatMap(p)))) match
       case Right(a) => a
       case Left(e) => fail(e.message)
 
@@ -62,16 +78,19 @@ class RealModelSuite extends munit.FunSuite:
       expected += t
       logits = ref.logits(Mlx.ints(Array(t), 1, 1), st)
       i += 1
-    val backend = MlxBackend.fromDirectory(dir.get)
-    type Streaming[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
-    val cfg = Qwen3Config.parse(Files.readString(dir.get.resolve("config.json")))
-    val cat = Catalog.fromDirectory(dir.get)
-    val sent = Vector.newBuilder[Int]
-    val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
-      t => { sent += t; pure(()) })(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](backend)(
-      Qwen3.load[Streaming](cfg, cat).flatMap(_.generate[Streaming](prompt, 40, Set.empty)))))) match
-      case Right(a) => a
-      case Left(e) => fail(e.message)
-    assertEquals(sent.result(), got)
+    val got = weftGenerate(dir.get, prompt, 40)
     println("weft: " + chat.tokenizer.decode(got).replace("\n", "\\n"))
     assertEquals(got, expected.result())
+
+  test("a second family, Qwen2.5-Coder (projection biases, no q/k norms): it answers in code"):
+    // mlx-scala has no qwen2: the reference of this family is the synthetic suite (reference backend against MLX);
+    // here the real weights must give a coherent answer — a wrong bias or rope gives noise
+    Models.snapshot("mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit") match
+      case None => println("(Qwen2.5-Coder not in the cache: skipped)")
+      case Some(d) =>
+        val chat = Chat.load(d)
+        val ids = chat.ask("Write a Scala function that reverses a list.").toVector
+        val got = weftGenerate(d, ids, 60)
+        val text = chat.tokenizer.decode(got)
+        println("qwen2: " + text.replace("\n", "\\n"))
+        assert(text.contains("def") && text.contains("List"), text)

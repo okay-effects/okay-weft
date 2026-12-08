@@ -16,7 +16,7 @@ object Bench:
   import Main.{Failing, Rest, Row, resolve}
 
   def weftDecode(dir: java.nio.file.Path, prompt: Vector[Int], n: Int): (Double, Double) =
-    val cfg = Qwen3Config.parse(Files.readString(dir.resolve("config.json")))
+    val cfg = DecoderConfig.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
     val backend = MlxBackend.fromDirectory(dir)
     var first = 0L
@@ -28,7 +28,7 @@ object Bench:
       if first == 0L then first = last
       pure(())
     }(Tensor.handler[Row, Rest, Vector[Int]](backend)(
-      Qwen3.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, n, Set.empty)))))).left.foreach(e => sys.error(e.message))
+      Decoder.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, n, Set.empty)))))).left.foreach(e => sys.error(e.message))
     backend.close()
     ((first - t0) / 1e6, (count - 1) / ((last - first) / 1e9))
 
@@ -79,7 +79,7 @@ object NullBench:
   def main(args: Array[String]): Unit =
     val dir = resolve(args(0))
     val tokens = args.lift(1).map(_.toInt).getOrElse(200)
-    val cfg = Qwen3Config.parse(Files.readString(dir.resolve("config.json")))
+    val cfg = DecoderConfig.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
     val prompt = Vector(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
     for round <- 1 to 4 do
@@ -87,6 +87,6 @@ object NullBench:
       val t0 = System.nanoTime()
       run(Throws.run(Emit.each[Int, Rest, Failing, Vector[Int]](_ => pure(()))(
         Tensor.handler[Row, Rest, Vector[Int]](b)(
-          Qwen3.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, tokens, Set.empty)))))).left.foreach(e => sys.error(e.message))
+          Decoder.load[Row](cfg, cat).flatMap(_.generate[Row](prompt, tokens, Set.empty)))))).left.foreach(e => sys.error(e.message))
       val s = (System.nanoTime() - t0) / 1e9
       println(f"round $round: $tokens tokens, ${b.count} nodes, $s%.2f s: ${s / tokens * 1000}%.2f ms and ${b.count / tokens} nodes a token, ${b.count / s / 1e6}%.2f M nodes/s")
