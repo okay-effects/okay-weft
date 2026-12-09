@@ -37,3 +37,18 @@ class PatchSuite extends munit.FunSuite:
     intercept[IllegalArgumentException](weft.models.LmFamily.parse(withPatch("""{"jar":"x"}""")))
     intercept[IllegalArgumentException](weft.models.LmFamily.parse(withPatch("""{"logit_scale":0}""")))
   }
+
+class PatchLayersSuite extends munit.FunSuite:
+  test("layer_scale is for the decoder families: a hybrid model's patch is refused") {
+    val e = intercept[IllegalArgumentException](weft.models.LmFamily.parse(
+      """{"model_type":"qwen3_5","okay_patch":{"layer_scale":{"1":0.5}}}"""))
+    assert(e.getMessage.contains("decoder families"), e.getMessage)
+  }
+  test("layer_scale names layers by number") {
+    intercept[IllegalArgumentException](weft.models.Patch.parse(okay.effects.json.Json.fromText("""{"layer_scale":{"x":1}}""")))
+    assertEquals(weft.models.Patch.parse(okay.effects.json.Json.fromText("""{"layer_scale":{"3":0.5}}""")).layerScale, Map(3 -> 0.5f))
+  }
+  test("a patch with nothing in it and no template is refused") {
+    val e = intercept[IllegalArgumentException](Create.patch("never-made2", "mlx-community/Qwen3-0.6B-4bit", "{}"))
+    assert(e.getMessage.contains("a patch says something"), e.getMessage)
+  }

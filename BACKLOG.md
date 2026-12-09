@@ -6,6 +6,6 @@
 - **Program jars on native without the data form**: a JVM sidecar for old models, if the data form does not cover them.
 - **Chunked experts adapters inside one layer** (not only prefill pieces) for families with huge top-k.
 - **Memory pressure signal from okay-mlx** to Weft children (today each reads the system's percentage itself).
-- **Richer patches, the rest**: `logit_softcap` and `token_bias` are done (2026-12-10). Left: per-layer residual scales
-  (inside the families), a chat-template override (the tokenizer's, in mlx-scala's `Chat`), and a cheaper token bias (the
-  vocab-sized constant is built each step: decode 94 → 37 tok/s on Qwen3-0.6B; keep it on the device between steps).
+- **Richer patches, the rest**: DONE 2026-12-10 — `logit_softcap`, `token_bias` (a few tokens: zeros updated in place, many: one
+  row), `layer_scale` (decoder families; hybrid/Qwen4 refused at create), `weft create patch --template` (chat_template.jinja).
+  Left: `layer_scale` for Qwen3.5/3.6 and Qwen4 (their blocks have no single residual).

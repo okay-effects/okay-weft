@@ -11,11 +11,13 @@ import weft.*
  *   `add_eos`  stop tokens added to the family's
  *   `logit_scale`  every logit multiplied by it (> 0 sharpens, < 1 flattens a draw; greedy picks are unchanged)
  *   `logit_softcap`  c: the logits become c·tanh(logit / c) (after the scale): none above c in size
+ *   `layer_scale`  {"<layer>": number}: that layer's (application's) attention and MLP outputs times the number before they join
+ *              the residual stream — 0 skips the layer, 1 is as it was; the decoder families (Qwen3, Qwen2, Llama, Mistral, Phi, Gemma, MoE)
  *   `token_bias`  {"<token id>": number}: added to those tokens' logits (last): −20 forbids a token, +3 favours it
  * The family it changes is the config's `model_type` (`LmFamily.builtin`). */
 final case class Patch(eos: Option[Set[Int]], addEos: Set[Int], logitScale: Option[Float],
-    softcap: Option[Float] = None, bias: Map[Int, Float] = Map.empty):
-  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty && softcap.isEmpty && bias.isEmpty
+    softcap: Option[Float] = None, bias: Map[Int, Float] = Map.empty, layerScale: Map[Int, Float] = Map.empty):
+  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty && softcap.isEmpty && bias.isEmpty && layerScale.isEmpty
   /** whether the logits are changed (else the model is the family's own) */
   def changesLogits: Boolean = logitScale.isDefined || softcap.isDefined || bias.nonEmpty
 
@@ -29,9 +31,12 @@ object Patch:
     val bias = j.field("token_bias").map(_.record.map((k, v) =>
       k.toIntOption.filter(_ >= 0).getOrElse(throw IllegalArgumentException(s"token_bias names token ids, not $k")) ->
         v.double.toFloat).toMap).getOrElse(Map.empty)
-    val unknown = j.record.map(_._1).filterNot(Set("eos", "add_eos", "logit_scale", "logit_softcap", "token_bias"))
-    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale, logit_softcap, token_bias — not ${unknown.mkString(", ")}")
-    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale, cap, bias)
+    val unknown = j.record.map(_._1).filterNot(Set("eos", "add_eos", "logit_scale", "logit_softcap", "token_bias", "layer_scale"))
+    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale, logit_softcap, token_bias, layer_scale — not ${unknown.mkString(", ")}")
+    val layers = j.field("layer_scale").map(_.record.map((k, v) =>
+      k.toIntOption.filter(_ >= 0).getOrElse(throw IllegalArgumentException(s"layer_scale names layers (applications), not $k")) ->
+        v.double.toFloat).toMap).getOrElse(Map.empty)
+    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale, cap, bias, layers)
 
   /** the patch's changes to the logits `x` [.., vocab]: scale, then the soft cap (c·tanh(x/c) = 2c·σ(2x/c) − c), then the bias */
   def logits[R[_]](p: Patch, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -50,12 +55,27 @@ object Patch:
           y <- Tensor.add[R](t1, t2)
         yield y }
       c <- if p.bias.isEmpty then pure(b) else
-        val row = Array.fill(vocab)(0f)
-        p.bias.foreach((t, v) => if t < vocab then row(t) = v)
         val rows = x.shape.dims(x.shape.rank - 2).value.get.toInt
+        val inside = p.bias.toVector.filter(_._1 < vocab).sortBy(_._1)
+        // a few tokens: zeros updated at those places (a handful of small nodes); many: one constant row
+        val row: T ! R =
+          if inside.length <= 16 then
+            for
+              z <- Tensor.zeros[R](Ty(x.dtype, Shape(1, 1, vocab)))
+              r <- inside.foldLeft(pure(z): T ! R) { (acc, tv) =>
+                for
+                  d <- acc
+                  v <- Tensor.const[R](Shape(1, 1, 1), tv._2)
+                  vc <- Tensor.cast[R](v, x.dtype)
+                  n <- Tensor.sliceUpdate[R](d, vc, List(0, 0, tv._1))
+                yield n }
+            yield r
+          else
+            val data = Array.fill(vocab)(0f)
+            inside.foreach((t, v) => data(t) = v)
+            Tensor.const[R](Shape(1, 1, vocab), data*).flatMap(k => Tensor.cast[R](k, x.dtype))
         for
-          k <- Tensor.const[R](Shape(1, 1, vocab), row*)
-          kc <- Tensor.cast[R](k, x.dtype)
+          kc <- row
           full <- if rows == 1 then pure(kc) else Tensor.concat[R](List.fill(rows)(kc), 1)
           y <- Tensor.add[R](b, full)
         yield y

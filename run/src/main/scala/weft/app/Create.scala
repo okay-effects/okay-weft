@@ -1,6 +1,6 @@
 package weft.app
 
-import _root_.mlx.llm.Models
+import _root_.mlx.llm.{Chat, Models}
 import okay.effects.json.Json
 
 import java.nio.file.{Files, Path, StandardCopyOption}
@@ -35,9 +35,9 @@ object Create:
     args.toList match
       case "derive" :: name :: _ => derive(name, need("--from"), need("--layers"))
       case "program" :: name :: _ => program(name, need("--from"), Path.of(need("--source")))
-      case "patch" :: name :: _ => patch(name, need("--from"), need("--json"))
+      case "patch" :: name :: _ => patch(name, need("--from"), flag("--json").getOrElse("{}"), flag("--template").map(Path.of(_)))
       case _ => sys.error("usage: weft create derive <name> --from <repo> --layers <spec> | " +
-        "weft create program <name> --from <repo> --source <File.scala> | weft create patch <name> --from <repo> --json '{...}'")
+        "weft create program <name> --from <repo> --source <File.scala> | weft create patch <name> --from <repo> [--json '{...}'] [--template <chat_template.jinja>]")
 
   private def target(name: String): Path =
     require(nameOk.matches(name), s"a name of letters, digits, . _ - (not $name)")
@@ -86,15 +86,33 @@ object Create:
 
   /** `weft create patch`: the model's program as DATA (`okay_patch`: eos, add_eos, logit_scale — see `Patch`): the same
    * on the JVM and natively, with no code to compile or to trust */
-  def patch(name: String, from: String, json: String): Unit =
+  def patch(name: String, from: String, json: String, template: Option[Path] = None): Unit =
     val p = Json.fromText(json)
-    weft.models.Patch.parse(p) // refused here when it says what a patch cannot
+    val parsed = weft.models.Patch.parse(p) // refused here when it says what a patch cannot
+    require(!parsed.isEmpty || template.isDefined, "a patch says something: --json '{...}' or --template <file>")
+    val text = template.map(f => Files.readString(f))
     val (dst, config) = start(name, from, decoderOnly = false)
-    require(Json.fromText(config).field("okay_patch").isEmpty, s"$from is itself patched")
-    Files.writeString(dst.resolve("config.json"), withKey(config, "okay_patch", p.render))
-    Files.writeString(dst.resolve("recipe.json"), Json.obj("kind" -> Json.Str("patch"), "from" -> Json.Str(from),
-      "patch" -> p).render)
-    println(s"created local/$name")
+    try
+      require(Json.fromText(config).field("okay_patch").isEmpty, s"$from is itself patched")
+      Files.writeString(dst.resolve("config.json"),
+        if parsed.isEmpty then config else withKey(config, "okay_patch", p.render))
+      // a patch the family cannot take (layer_scale on a hybrid model) is refused here, not at the first run
+      weft.models.LmFamily.parse(Files.readString(dst.resolve("config.json")))
+      // the template: chat_template.jinja is the one the chat reads first; it replaces the source's (a link) with a file of its own
+      text.foreach { t =>
+        Files.deleteIfExists(dst.resolve("chat_template.jinja"))
+        Files.writeString(dst.resolve("chat_template.jinja"), t)
+        // a template that does not render a question is no template: refused before the model exists
+        val shown = Chat.load(dst).ask("What is 2+2?", Map.empty)
+        require(shown.nonEmpty, "the template renders nothing")
+      }
+      Files.writeString(dst.resolve("recipe.json"), Json.obj("kind" -> Json.Str("patch"), "from" -> Json.Str(from),
+        "patch" -> p, "template" -> Json.Str(template.fold("")(_.toString))).render)
+      println(s"created local/$name")
+    catch case e: Throwable =>
+      def rm(q: Path): Unit = { if Files.isDirectory(q) && !Files.isSymbolicLink(q) then Files.list(q).forEach(rm); Files.deleteIfExists(q) }
+      rm(dst.getParent.getParent)
+      throw e
 
   def program(name: String, from: String, source: Path): Unit =
     val text = Files.readString(source)

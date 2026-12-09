@@ -46,3 +46,11 @@ class PatchLogitsSuite extends munit.FunSuite:
     intercept[IllegalArgumentException](Patch.parse(Json.fromText("""{"token_bias":{"cat":1}}""")))
     intercept[IllegalArgumentException](Patch.parse(Json.fromText("""{"logit_softcap":0}""")))
   }
+
+  test("many biased tokens (a constant row) give what a few (updates) give") {
+    val many = (0 until 8).map(i => s""""$i":${i * 0.25}""").mkString("{\"token_bias\":{", ",", "}}")
+    near(apply(many), xs.zipWithIndex.map((x, i) => x + i * 0.25f))
+    // 20 tokens would be the constant row's route: ids past the vocabulary (8) are ignored, the rest as above
+    val twenty = (0 until 20).map(i => s""""$i":${i * 0.25}""").mkString("{\"token_bias\":{", ",", "}}")
+    near(apply(twenty), xs.zipWithIndex.map((x, i) => x + i * 0.25f))
+  }

@@ -555,7 +555,10 @@ object LmFamily:
         Programs.load(jar, p("class").string, configText)
       case None =>
         // a program as DATA: a built-in family with a patch (the same on the JVM and native)
-        Patch(builtin(configText), j.field("okay_patch").fold(Patch(None, Set.empty, None))(Patch.parse))
+        val patch = j.field("okay_patch").fold(Patch(None, Set.empty, None))(Patch.parse)
+        require(patch.layerScale.isEmpty || DecoderConfig.families(j("model_type").string),
+          s"layer_scale is for the decoder families, not ${j("model_type").string}")
+        Patch(builtin(configText), patch)
 
   /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's
    * ordinary meaning, with the program's changes around it) */
