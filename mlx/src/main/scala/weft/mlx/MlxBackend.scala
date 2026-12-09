@@ -38,6 +38,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private var pending = 0L
   /** WEFT_PROFILE=1: the time each kind of node spends in MLX's graph building (not in the GPU), printed at close */
   private val profile = sys.env.contains("WEFT_PROFILE")
+  /** a sweep of a small step hands what it keeps to the GPU at once (async), so the GPU computes a layer while the host builds the next: WEFT_ASYNC=0 turns it off */
+  private val asyncSweeps = !sys.env.get("WEFT_ASYNC").contains("0")
   /** (CPU ms since the last read, GPU wait ms, rank of what was read) of every read: where a token's time goes */
   private val timeline = scala.collection.mutable.ArrayBuffer.empty[(Double, Double, Int)]
   private var lastRead = System.nanoTime()
@@ -336,6 +338,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val newlyKept = live.filter(keepIds.contains)
     if pending > evalAbove then
       Mlx.evalAll((newlyKept ++ stored.toList).map(i => table(i).nn).toList)
+    else if asyncSweeps then newlyKept.foreach(i => table(i).nn.evalAsync())
     // kept before and not now: freed; kept now and new: moved to the store; everything else of the frame: freed
     stored.filterNot(keepIds.contains).toList.foreach { i =>
       store.release(table(i).nn)
