@@ -25,6 +25,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private val store = new Scope
   private val stored = scala.collection.mutable.Set.empty[Int]
   /** the Silu nodes, by id, to the id of their input: `silu(g) * u` is one fused kernel (MLX's swiglu) */
+  /** the centred norm weights, made once (1 + w in float32) */
+  private val centred = scala.collection.mutable.Map.empty[String, Arr]
   private val siluOf = scala.collection.mutable.Map.empty[Int, Int]
   private val table = ArrayBuffer.empty[Arr | Null]
   /** the ids a sweep may free or keep: not the weights' */
@@ -63,6 +65,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
       case Expr.Weight(name, t) => weight(name, t)
+      case Expr.CentredWeight(name, t) => centred.getOrElseUpdate(name, {
+        given Scope = weightScope
+        Mlx.add(Mlx.astype(weight(name, t), Dtype.Float32), Mlx.scalar(1f)).eval()
+      })
       case Expr.Add(a, b) => Mlx.add(arr(a), arr(b))
       case Expr.Mul(a, b) =>
         if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
@@ -119,7 +125,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     table += out
     val id = table.length - 1
     e match
-      case Expr.Weight(_, _) =>
+      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) =>
       case _ =>
         live += id
         // a view (a slice, a reshape, a transpose) allocates nothing: counting a cache's slice every layer made a long

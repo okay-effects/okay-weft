@@ -18,7 +18,7 @@ object Bench:
   def weftDecode(dir: java.nio.file.Path, prompt: Vector[Int], n: Int): (Double, Double) =
     val cfg = LmFamily.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
-    val backend = MlxBackend.fromDirectory(dir)
+    val backend = MlxBackend.fromDirectory(dir, cfg.loads, cfg.tier(dir))
     var first = 0L
     var last = 0L
     var count = 0

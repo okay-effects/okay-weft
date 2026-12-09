@@ -38,11 +38,12 @@ object Catalog:
       val json = Json.fromText(new String(buf.array, StandardCharsets.UTF_8))
       json.record.collect { case (name, v) if name != "__metadata__" =>
         val dtype = v("dtype").string match
-          case "BF16" => DType.BF16
-          case "F16" => DType.F16
-          case "F32" => DType.F32
-          case "U32" => DType.U32
-          case "I32" => DType.I32
-          case other => throw new IllegalArgumentException(s"$file: $name has a dtype ($other) the core does not know")
-        name -> Ty(dtype, Shape(v("shape").list.map(d => Dim.lit(d.int.toLong))*)) }.toVector
+          case "BF16" => Some(DType.BF16)
+          case "F16" => Some(DType.F16)
+          case "F32" => Some(DType.F32)
+          case "U32" => Some(DType.U32)
+          case "I32" => Some(DType.I32)
+          // a tensor of a type the core does not know is not in the catalog: a program cannot ask for it
+          case _ => None
+        dtype.map(d => name -> Ty(d, Shape(v("shape").list.map(x => Dim.lit(x.int.toLong))*))) }.flatten.toVector
     finally ch.close()

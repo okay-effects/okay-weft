@@ -374,11 +374,15 @@ object Qwen35:
 /** A MODEL FAMILY: reads its config.json, knows its stop tokens, and loads its program over a catalog of weights */
 trait LmFamily:
   def eos: Set[Int]
+  /** the tensors of the files the program reads (the others are not loaded: a vision tower, a table on the disk) */
+  def loads(name: String): Boolean = true
+  /** what serves the rows of the tables that stay on the disk, from the files of `dir` */
+  def tier(dir: java.nio.file.Path): WeightSource = WeightSource.none
   def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R
 
 object LmFamily:
   /** the families this program runs, by `model_type` */
-  val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe"
+  val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe" + "qwen4_moe"
   def parse(configText: String): LmFamily =
     val t = Json.fromText(configText)("model_type").string
     if t == "qwen3_5" || t == "qwen3_5_moe" then
@@ -386,6 +390,14 @@ object LmFamily:
       new LmFamily:
         def eos = c.eos
         def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R = Qwen35.load[R](c, cat)
+    else if t == "qwen4_moe" then
+      val c = Qwen4Config.parse(configText)
+      new LmFamily:
+        def eos = c.eos
+        def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R = Qwen4.load[R](c, cat)
+        override def loads(name: String): Boolean = Qwen4.loaded(name)
+        override def tier(dir: java.nio.file.Path): WeightSource =
+          TableTier(Located.ofDirectory(dir).filter((k, _) => k.contains(".ngram_embedding.shards.")))
     else
       val c = DecoderConfig.parse(configText)
       new LmFamily:

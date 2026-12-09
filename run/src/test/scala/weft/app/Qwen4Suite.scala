@@ -1,0 +1,65 @@
+package weft.app
+
+import _root_.mlx.llm.{Chat, Models}
+import okay.effects.json.Json
+import okay.scala3.*
+import okay.scala3.std.*
+import weft.*
+import weft.mlx.MlxBackend
+import weft.models.*
+
+import java.nio.file.{Files, Path}
+
+/** Qwen4-35B-A3B as the Weft program, against the reference run of mlx_vlm's qwen4_exp (okay-desk-private/qwen4): the
+ * top-8 logits after a 37-token prompt, and the answer. One model of ~20 GB: nothing else big may run beside it. */
+class Qwen4Suite extends munit.FunSuite:
+  override val munitTimeout = scala.concurrent.duration.Duration(900, "s")
+  type App[X] = (Tensor + Throws % ShapeError)[X]
+  type Streaming[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
+
+  private val refFile = Path.of(sys.props("user.home"), "work/my/okay-desk-private/qwen4/ref_logits.json")
+  private val repo = "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+
+  Models.snapshot(repo) match
+    case Some(dir) if Files.exists(refFile) =>
+      val ref = Json.fromText(Files.readString(refFile))
+      val prompt = ref("ids").list.map(_.int).toVector
+      val top8 = ref("top8").list.map(p => (p.list.head.int, p.list(1).double)).toVector
+      val family = LmFamily.parse(Files.readString(dir.resolve("config.json")))
+      val cat = Catalog.fromDirectory(dir)
+      def backend() = MlxBackend.fromDirectory(dir, family.loads, family.tier(dir))
+
+      test("Qwen4: the logits after the prompt agree with the reference run's top 8"):
+        val b = backend()
+        val got = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](b)(
+          family.load[App](cat).flatMap(m =>
+            for
+              s <- m.fresh[App](prompt.length + 8)
+              ids <- Tensor.ids[App](Shape(1, prompt.length), prompt*)
+              r <- m.step[App](ids, s)
+              l <- Tensor.read[App](r._1)
+            yield l)))) match
+          case Right(a) => a
+          case Left(e) => fail(e.message)
+        b.close()
+        val order = got.zipWithIndex.sortBy(-_._1).take(8)
+        println("weft top8:  " + order.map((v, i) => s"$i=$v").mkString(" "))
+        println("ref  top8:  " + top8.map((i, v) => s"$i=$v").mkString(" "))
+        // bf16 through 40 layers of hyper-connections drifts (mlx-scala's own Qwen4: the mean 24 %, the top two equal)
+        assertEquals(order.take(2).map(_._2), top8.take(2).map(_._1))
+        val diffs = top8.map((i, v) => math.abs(got(i) - v))
+        println(s"max |logit diff| over the top 8 = ${diffs.max}")
+        assert(diffs.max < 4.0, s"logits differ by ${diffs.max}")
+
+      test("Qwen4: the answer"):
+        val b = backend()
+        val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+          _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](b)(
+          family.load[Streaming](cat).flatMap(_.generate[Streaming](prompt, 12, family.eos))))) ) match
+          case Right(a) => a
+          case Left(e) => fail(e.message)
+        b.close()
+        val text = Chat.load(dir).tokenizer.decode(got)
+        println("answer: " + text)
+        assertEquals(text.trim, "17 × 23 equals 391.")
+    case _ => test("Qwen4 (not in the cache)")(println("skipped"))

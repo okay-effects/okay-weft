@@ -38,6 +38,9 @@ object Tensor:
   def zeros[R[_]](ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Zeros(ty))
   def weight[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Weight(name, ty))
+  /** a norm weight as Qwen4 has it: 1 + w in float32 (`Expr.CentredWeight`) */
+  def centred[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.CentredWeight(name, ty))
   def add[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Add(a, b))
   def mul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Mul(a, b))
   def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))

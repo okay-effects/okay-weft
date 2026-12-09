@@ -17,7 +17,7 @@ final class Engine(val name: String, val dir: Path) extends Generator:
   val chat: Chat = Chat.load(dir)
   val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)
-  private val backend = MlxBackend.fromDirectory(dir)
+  private val backend = MlxBackend.fromDirectory(dir, family.loads, family.tier(dir))
 
   type Row[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
   type Rest[X] = (Throws % ShapeError + Emit % Int)[X]

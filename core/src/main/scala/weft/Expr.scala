@@ -22,6 +22,8 @@ enum Expr:
   case Ids(data: Vector[Int], shape: Shape)                    // I32: token ids
   case Zeros(ty: Ty)
   case Weight(name: String, ty: Ty)                            // a tensor of the model's files, by name
+  /** a norm weight as Qwen4 has it: 1 + w in float32, made once from the file's `ty` (a weight: never swept) */
+  case CentredWeight(name: String, ty: Ty)
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
   case Silu(x: T)
@@ -101,6 +103,7 @@ object Expr:
         case _ => err(s"ids of ${data.length} numbers are not of shape $shape")
     case Zeros(ty) => Right(ty)
     case Weight(_, ty) => Right(ty)
+    case CentredWeight(_, ty) => if isFloat(ty.dtype) then Right(Ty(DType.F32, ty.shape)) else err(s"centred weight of ${ty.dtype}")
     case Add(a, b) =>
       // a vector added to the last axis (a projection's bias) is the one broadcast the core knows
       if b.shape.rank == 1 && a.shape.rank >= 1 && a.shape.dims.last == b.shape.dims.head && a.dtype == b.dtype &&
