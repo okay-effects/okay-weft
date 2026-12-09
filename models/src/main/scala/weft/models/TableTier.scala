@@ -60,7 +60,8 @@ final class TableTier(files: Map[String, Located]) extends WeightSource:
     val groups = width / group
     val out = new Array[Double](idx.length * width)
     def at(s: Int, part: String) = files.getOrElse(s"$table.$s.$part", throw new NoSuchElementException(s"no $table.$s.$part"))
-    for (r, j) <- idx.zipWithIndex do
+    // the reads are small random ones on a disk that answers many at once: one task a row, in parallel
+    val work = (r: Int, j: Int) =>
       val s = r / shardRows
       val local = (r % shardRows).toLong
       val words = read(at(s, "weight"), local, width / 8 * 4).asIntBuffer
@@ -74,4 +75,5 @@ final class TableTier(files: Map[String, Located]) extends WeightSource:
         val bias = java.lang.Float.intBitsToFloat(biases.get(g).toInt << 16)
         out(j * width + k) = (q * scale + bias).toDouble
         k += 1
+    java.util.stream.IntStream.range(0, idx.length).parallel().forEach(j => work(idx(j), j))
     out.toVector
