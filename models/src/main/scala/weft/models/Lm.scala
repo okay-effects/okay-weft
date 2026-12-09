@@ -120,14 +120,31 @@ trait Lm:
       yield out
     for
       state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256, extra))(pure(_))
-      ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
-      r <- step[R](ids, state, pinned)
+      // a long prompt is fed in pieces (the state is a value that goes on from where it is): what a piece makes in
+      // between (an adapter's gathered matrices, attention's scores) is given back before the next, so the peak
+      // memory is a piece's, not the prompt's
+      fed <- Lm.pieces(rest).init.foldLeft(pure(state): State ! R) { (acc, piece) =>
+        for
+          st <- acc
+          pids <- Tensor.ids[R](Shape(1, piece.length), piece*)
+          r <- step[R](pids, st, pinned)
+          _ <- Tensor.sweep[R]((keep(r._2) ++ pinned)*)
+        yield r._2 }
+      last = Lm.pieces(rest).last
+      ids <- Tensor.ids[R](Shape(1, last.length), last*)
+      r <- step[R](ids, fed, pinned)
       _ = { checkpoint(r._2); pinned = extra ++ keep(r._2) }
       first <- chosen(r._1, r._2, 0)
       out <- loop(1, first, r._2, Vector.empty)
     yield out
 
 object Lm:
+  /** the most tokens of a prompt fed in one pass (`WEFT_PREFILL_CHUNK`, default 2048) */
+  def prefillChunk: Int = sys.env.get("WEFT_PREFILL_CHUNK").flatMap(_.toIntOption).filter(_ > 0).getOrElse(2048)
+
+  /** the prompt in pieces of at most `prefillChunk` (never none: the last one makes the first token) */
+  def pieces(rest: Vector[Int]): List[Vector[Int]] = rest.grouped(prefillChunk).toList
+
   /** GUESSES FROM THE TEXT ITSELF (prompt lookup): the most recent earlier place where the last `n` tokens stood, and
    * the up-to-`k` tokens that followed it there. The longest match first (`n` from 4 down to `least`). Nothing is
    * guessed when nothing matches — most prose; code, quotes and edits repeat their own context */
