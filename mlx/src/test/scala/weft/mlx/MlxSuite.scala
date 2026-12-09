@@ -411,3 +411,27 @@ class MlxSuite extends munit.FunSuite:
       o <- attendRows[App](qr, kb, vb, 0.35f, List(3, 5))
       r <- read[App](o)
     yield r
+
+  // SPEC §16.4: B sequences, one token each, a state each — the delta rule and the convolution over a batch
+  for (name, hk, hv, dk, dv) <- Seq(("generic kernel", 2, 4, 32, 16), ("packed kernel", 2, 4, 128, 16)) do
+    agree(s"gated delta rule over a batch of 3 sequences of one token, $name"):
+      val b0 = 3
+      for
+        q <- const[App](Shape(b0, 1, hk, dk), data(b0 * hk * dk, 31).map(_ * 0.3f)*)
+        k <- const[App](Shape(b0, 1, hk, dk), data(b0 * hk * dk, 32).map(_ * 0.3f)*)
+        v <- const[App](Shape(b0, 1, hv, dv), data(b0 * hv * dv, 33)*)
+        g <- const[App](Shape(b0, 1, hv), data(b0 * hv, 34).map(x => 0.5f + x * 0.4f)*)
+        b <- const[App](Shape(b0, 1, hv), data(b0 * hv, 35).map(x => 0.5f + x * 0.4f)*)
+        s <- const[App](Shape(b0, hv, dv, dk), data(b0 * hv * dv * dk, 36).map(_ * 0.1f)*)
+        ys <- deltaRule[App](q, k, v, g, b, s)
+        yy <- read[App](ys._1)
+        ss <- read[App](ys._2)
+      yield yy ++ ss
+
+  agree("conv1d over a batch: each sequence's window and its new token"):
+    for
+      x <- const[App](Shape(3, 4, 6), data(72, 37)*)
+      w <- const[App](Shape(6, 4, 1), data(24, 38)*)
+      c <- conv1d[App](x, w)
+      r <- read[App](c)
+    yield r

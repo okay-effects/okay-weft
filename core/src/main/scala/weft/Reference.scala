@@ -150,7 +150,9 @@ object Reference:
         val List(_, l, c) = sizes(tx, env): @unchecked
         val List(_, k, _) = sizes(tw, env): @unchecked
         val out = l - (k - 1) * dil
-        Vector.tabulate(out * c)(i => (0 until k).map(j => x((i / c + j * dil) * c + i % c) * w((i % c) * k + j)).sum)
+        Vector.tabulate(x.length / l * out)(i =>
+          val (bb, pos, ch) = (i / (out * c), (i / c) % out, i % c)
+          (0 until k).map(j => x((bb * l + pos + j * dil) * c + ch) * w(ch * k + j)).sum)
       case (Expr.SignedSqrt(_, floor), List(x)) =>
         x.map(v => math.signum(v) * math.sqrt(math.max(math.abs(v), floor.toDouble)))
       case (Expr.QRows(table, _, width, group, bits, shardRows), List(idx)) =>
@@ -236,25 +238,27 @@ object Reference:
   /** the gated delta rule by plain loops: (y [n, Hv, Dv], the state [Hv, Dv, Dk] after the last position) */
   private def delta(qs: List[Int], ks: List[Int], vs: List[Int], q: Vector[Double], k: Vector[Double],
       v: Vector[Double], g: Vector[Double], beta: Vector[Double], state0: Vector[Double]): (Vector[Double], Vector[Double]) =
-    val List(_, n, hk, dk) = qs: @unchecked
+    val List(bn, n, hk, dk) = qs: @unchecked
     val List(_, _, hv, dv) = vs: @unchecked
     val state = state0.toArray
-    val y = new Array[Double](n * hv * dv)
-    for t <- 0 until n; h <- 0 until hv do
+    val y = new Array[Double](bn * n * hv * dv)
+    // each of the bn sequences has its own state [Hv, Dv, Dk]
+    for bb <- 0 until bn; t <- 0 until n; h <- 0 until hv do
       val hkIdx = h / (hv / hk)
-      val kOff = (t * hk + hkIdx) * dk
-      val sOff = h * dv * dk
+      val kOff = ((bb * n + t) * hk + hkIdx) * dk
+      val sOff = (bb * hv + h) * dv * dk
+      val gOff = (bb * n + t) * hv + h
       for i <- 0 until dv do
         var mem = 0.0
         for j <- 0 until dk do
-          state(sOff + i * dk + j) *= g(t * hv + h)
+          state(sOff + i * dk + j) *= g(gOff)
           mem += state(sOff + i * dk + j) * k(kOff + j)
-        val delta = (v((t * hv + h) * dv + i) - mem) * beta(t * hv + h)
+        val delta = (v(gOff * dv + i) - mem) * beta(gOff)
         var out = 0.0
         for j <- 0 until dk do
           state(sOff + i * dk + j) += k(kOff + j) * delta
           out += state(sOff + i * dk + j) * q(kOff + j)
-        y((t * hv + h) * dv + i) = out
+        y(gOff * dv + i) = out
     (y.toVector, state.toVector)
 
   /** an elementwise op over two arrays of equal rank, a dimension of 1 repeated */

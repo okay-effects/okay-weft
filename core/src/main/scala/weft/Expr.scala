@@ -192,9 +192,9 @@ object Expr:
     case Cast(x, to) => if isFloat(x.dtype) && isFloat(to) then Right(Ty(to, x.shape)) else err(s"cast ${x.dtype} to $to")
     case Conv1d(x, w, dil) =>
       (ints(x.shape), ints(w.shape)) match
-        case (Some(List(1, l, c)), Some(List(c2, k, 1)))
+        case (Some(List(b, l, c)), Some(List(c2, k, 1)))
             if c == c2 && dil >= 1 && (k - 1) * dil < l && isFloat(x.dtype) && w.dtype == x.dtype =>
-          Right(Ty(x.dtype, Shape(1, l - (k - 1) * dil, c)))
+          Right(Ty(x.dtype, Shape(b, l - (k - 1) * dil, c)))
         case _ => err(s"conv1d: x ${x.ty}, w ${w.ty}, dilation $dil")
     case SignedSqrt(x, floor) =>
       if isFloat(x.dtype) && floor > 0 then Right(x.ty) else err(s"signed sqrt of ${x.ty}, floor $floor")
@@ -246,9 +246,9 @@ object Expr:
   /** the delta rule's types: (y, state) */
   private def delta(op: String, q: T, k: T, v: T, g: T, b: T, s: T): Either[ShapeError, (Ty, Ty)] =
     (ints(q.shape), ints(k.shape), ints(v.shape), ints(g.shape), ints(b.shape), ints(s.shape)) match
-      case (Some(List(1, n, hk, dk)), Some(List(1, n2, hk2, dk2)), Some(List(1, n3, hv, dv)), Some(List(1, n4, hv2)),
-          Some(List(1, n5, hv3)), Some(List(1, hv4, dv2, dk3)))
-          if n == n2 && n == n3 && n == n4 && n == n5 && hk == hk2 && dk == dk2 && dk == dk3 && hv == hv2 && hv == hv3 &&
+      case (Some(List(b, n, hk, dk)), Some(List(b2, n2, hk2, dk2)), Some(List(b3, n3, hv, dv)), Some(List(b4, n4, hv2)),
+          Some(List(b5, n5, hv3)), Some(List(b6, hv4, dv2, dk3)))
+          if b == b2 && b == b3 && b == b4 && b == b5 && b == b6 && n == n2 && n == n3 && n == n4 && n == n5 && hk == hk2 && dk == dk2 && dk == dk3 && hv == hv2 && hv == hv3 &&
             hv == hv4 && dv == dv2 && hv % hk == 0 && s.dtype == DType.F32 && q.dtype == k.dtype && q.dtype == v.dtype &&
             isFloat(q.dtype) =>
         Right((Ty(q.dtype, v.shape), s.ty))

@@ -210,14 +210,14 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private val deltaMemo = scala.collection.mutable.Map.empty[List[Int], Vector[Arr]]
   private def delta(in: List[T])(using Scope): Vector[Arr] = deltaMemo.getOrElseUpdate(in.map(_.id), {
     val List(q, k, v, g, b, s) = in: @unchecked
-    val List(_, n, hk, dk) = dims(q): @unchecked
+    val List(bn, n, hk, dk) = dims(q): @unchecked
     val List(_, _, hv, dv) = dims(v): @unchecked
     val t = arr(q).dtype
     val packed = dk == 128 && dv % 8 == 0
-    val stateShape = Seq(1, hv, dv, dk)
+    val stateShape = Seq(bn, hv, dv, dk)
     (if packed then DeltaKernels.packed else DeltaKernels.general)(
-      Seq(arr(q), arr(k), arr(v), arr(g), arr(b), arr(s), count(n)), Seq(Seq(1, n, hv, dv), stateShape),
-      Seq(t, Dtype.Float32), if packed then (32, dv / 8, hv) else (32, dv, hv), if packed then (32, 2, 1) else (32, 4, 1),
+      Seq(arr(q), arr(k), arr(v), arr(g), arr(b), arr(s), count(n)), Seq(Seq(bn, n, hv, dv), stateShape),
+      Seq(t, Dtype.Float32), if packed then (32, dv / 8, bn * hv) else (32, dv, bn * hv), if packed then (32, 2, 1) else (32, 4, 1),
       Seq("InT" -> t, "StT" -> Dtype.Float32, "Dk" -> dk, "Dv" -> dv, "Hk" -> hk, "Hv" -> hv))
   })
 
