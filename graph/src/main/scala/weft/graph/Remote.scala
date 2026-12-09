@@ -94,3 +94,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
     else
       val ss = vs.collect { case Value.Str(s) => s.trim.toLowerCase }
       if ss.isEmpty then Value.Absent else Value.Str(ss.groupBy(identity).maxBy(_._2.size)._1)
+
+object Chat:
+  /** a planner run by Weft (`weft/<repo>` at okay-mlx's gateway) is decoded under the plan grammar; others cannot be */
+  def grammarFor(model: String): Option[String] = if model.startsWith("weft/") then Some("plan") else None

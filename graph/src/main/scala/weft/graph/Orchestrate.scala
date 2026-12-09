@@ -77,7 +77,7 @@ object Run:
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val planner = new Chat(plannerEndpoint, plannerModel, sys.env.get("WEFT_PLAN_GRAMMAR").map(_ => "plan")); val exec = new Chat(execEndpoint, execModel)
+  val planner = new Chat(plannerEndpoint, plannerModel, Chat.grammarFor(plannerModel)); val exec = new Chat(execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
   val outPath = Path.of(out)

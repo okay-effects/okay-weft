@@ -16,7 +16,7 @@ object Ops:
       sys.env.getOrElse("WEFT_PLANNER_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp")))
     val e = exec.getOrElse((sys.env.getOrElse("WEFT_EXEC_URL", "http://127.0.0.1:8091"),
       sys.env.getOrElse("WEFT_EXEC_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")))
-    Models(new Chat(p._1, p._2), new Chat(e._1, e._2))
+    Models(new Chat(p._1, p._2, Chat.grammarFor(p._2)), new Chat(e._1, e._2))
 
   private def limitsOf(tokens: Option[Int]): Limits = tokens.fold(Planning.limits)(t => Planning.limits.copy(tokens = t))
 
