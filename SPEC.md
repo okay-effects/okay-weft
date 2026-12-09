@@ -841,3 +841,42 @@ remove it: a state that stays stacked while its membership stays the same (rebui
 leaves), and a KV that is appended to in chunks (a step rewrites the last chunk, not the whole buffer, as `PagedKv` does
 for a slow tier). Not written. `Qwen35`'s full-attention layers could use the same operations; its linear layers need
 a batched delta-rule kernel (the state is a sequence's own); not written, so `Qwen35.stepMany` is still §16's form.
+
+### 16.3 A stack that stays, and writes in place (implemented for `Decoder` and `Qwen35`; measured)
+
+Copying the stacked buffers every step (§16.2) cost ~1.5 GB of traffic a step at B = 8. Two facts removed it, both measured
+before use: MLX updates a slice of a buffer IN PLACE when the program lets go of its own handle on the old buffer (an
+update of a 67 MB buffer: 52 µs; a `where` over it, which always writes a new one: 512 µs); and a view of a buffer
+holds its data, which prevents that. So:
+
+- `WriteRows` CONSUMES its buffer: it writes row b at `pos(b)` for each row, one single-row update after another, and
+  the program must not read `dst` afterwards (the reference backend does not mind, an MLX one writes into it). A value
+  that is consumed is a value the program gave up: the one place the Tensor effect is not free of ownership.
+- The states `stepMany` returns are rows of ONE stack (`KvStack`, `HStack`): no buffers of their own, no views. The
+  next `stepMany` over the same sequences, in the same order, uses the stack as it is. A sequence that joins or leaves,
+  or a buffer that must grow, rebuilds it once (`own` takes each state's rows out as views, they are made equal in
+  capacity and stacked again). Any other use of a stacked state (`step`, `cut`) first takes its rows out.
+- The consequence, said plainly: the states of a `stepMany` are consumed by the next one. Keeping an older state to
+  fork from it is not possible for a stacked state (`Lm.cut` and a plain `step` of a state that was never stacked
+  are unaffected).
+
+### 16.4 Linear layers over a batch (implemented for `Qwen35`; measured)
+
+Qwen3.5/3.6's linear layers (Gated DeltaNet) have a state of their own per sequence: a convolution window and a delta
+state. Over B sequences of one token they are stacked [B, ...] like the keys: `Conv1d` and `DeltaRule`/`DeltaState`
+take a leading batch (the MLX kernels already index the batch: the grid is B·Hv), and the new window is a slice of the
+convolution's input. Agreement tests: reference against MLX for both, and (`BatchSuite`) four requests at once give the
+tokens each gives alone on Qwen3.5-0.8B (a hybrid).
+
+Measured, M4 Max, 96 tokens each, aggregate tok/s (× of B = 1):
+
+| model | B = 1 | B = 4 | B = 8 | B = 16 |
+|---|---|---|---|---|
+| Qwen3-4B-4bit (dense) | 85 | 253 (3.0×) | 289 (3.4×) | 315 (3.7×) |
+| Qwen3.5-4B-4bit (hybrid) | 72 | 208 (2.9×) | 268 (3.7×) | — |
+
+Before §16.2–16.4 the same Qwen3-4B gave 2.3× at B = 8. The aggregate flattens near 300 tok/s for a 4B at any B: the wall
+is no longer the memory (B = 16 reads 45 GB/s of weights) but the arithmetic of the 4-bit matmuls and the per-layer
+kernels; B = 2 and 3 are the worst fit for MLX's quantized matmul (a probe: M = 3–4 rows cost 2× the time of M = 1).
+Not measured here: Qwen3.6-35B-A3B (the machine's memory was full of other models; its experts also read the UNION of
+the batch's picks, §16).
