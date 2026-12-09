@@ -880,3 +880,144 @@ is no longer the memory (B = 16 reads 45 GB/s of weights) but the arithmetic of 
 kernels; B = 2 and 3 are the worst fit for MLX's quantized matmul (a probe: M = 3–4 rows cost 2× the time of M = 1).
 Not measured here: Qwen3.6-35B-A3B (the machine's memory was full of other models; its experts also read the UNION of
 the batch's picks, §16).
+
+## 17. The inference graph: a dataflow engine for models
+
+**Why.** A long chain of thought spends more and more of its tokens refining what it already tried, not exploring
+(LOrE, arXiv 2612.13552, calls it exploration contraction); an orchestrator that hands directions to executors with
+small contexts sustains exploration, but small models orchestrate badly unless trained for it. Spark's answer to a
+different scale is the same shape: a program says WHAT to compute over partitioned data, an engine decides how
+(batching, caching, recomputation). §17 is that engine for models: a model (the ORCHESTRATOR) writes and extends a
+graph of small model calls; the engine runs it with bounded contexts, in batches, and keeps every trace on disk.
+
+**The graph is data.** A `Plan` is a value (a DAG of `Node`s), not text and not a coroutine: it can be saved, shown,
+checked, cut, resumed, re-run from any node, and compared. This follows the architecture rule of the project: the
+data model is the effects, the implementations are handlers.
+
+### 17.1 Nodes and the structured context
+
+```
+Node(id, kind, goal, deps: List[Id], inputs: Refs, schema: Schema, budget: Tokens, how: How)
+Result(id, status, value, claims: List[Claim], uses: List[Id], trace: Ref, tokens: Int)
+```
+
+- `kind`: `Assume` (a hypothesis or condition to be taken as true), `Derive` (a step from its dependencies), `Check`
+  (verify a claim: by a model, or EXACTLY by a tool), `Merge` (combine several results), `Answer`.
+- `how`: `Model(role)` (a call of a model with a small context), `Tool(name)` (an exact engine: arithmetic, a table
+  query, a program run, a proof checker — no model), `Code` (a function over the results).
+- `Result.status`: `Proved | Refuted | Open | Failed`. `value` follows the node's schema (a number with a unit, a
+  record, a table, a choice among finite options — never free text where a form is possible). `claims` are what this
+  node asserts and depends on, each with the ids it rests on.
+- `trace` is a reference to the node's FULL reasoning on disk (§17.5); the graph carries only the result.
+
+**What an executor sees.** Not the whole graph: its node's goal, the results of its `deps` (and of the ancestors it
+needs, by path), and its schema. Nothing else, and never another executor's trace. The context is bounded by
+construction (`budget`), not by hope; a node that needs more is split by the planner.
+
+### 17.2 Operators (the Spark vocabulary)
+
+A plan is built with a few operators over `Dataset[A]` (a set of items: documents, rows, claims, subproblems):
+
+| operator | meaning |
+|---|---|
+| `map(goal)` | one executor per item, same instruction (one batch, the instruction's prefix shared) |
+| `filter(pred)` | keep items a model or a tool accepts |
+| `flatMap(goal)` | an item gives several (a problem splits into cases) |
+| `reduce(goal)` / `aggregate` | merge results by a structured rule, not by concatenation |
+| `groupBy(key)` / `join` | by a key a tool or a model computes |
+| `branch(k, goal)` | k DIFFERENT directions on one problem (what LOrE's orchestrator proposes) |
+| `check(claim)` | verify; a tool where one exists |
+| `persist` | keep the result and its trace |
+
+`branch` differs from `map`: its items are not data but alternative ways of attacking the same node, and the planner
+must make them distinct (§17.4).
+
+### 17.3 Effects and handlers
+
+The planner and the engine are programs over effects (§1); the work is done by handlers.
+
+- `Plan.Propose(goal, context) → Plan` and `Plan.Extend(plan, results) → Plan` — the orchestrator's words.
+- `Exec.Run(node, inputs) → Result` — one node; handlers: a local model (weft `Sessions`, §16), a remote one, a tool.
+- `Store.Put/Get/Recall(ref)` — results and traces; handlers: files on disk, memory.
+- `Clock/Budget.Spend(tokens)` — a cap on tokens, time and rounds for the whole plan.
+
+One line runs a plan: `Engine.run(plan)(using handlers)`.
+
+### 17.4 The engine
+
+- **Levels.** Nodes whose dependencies are done run together: one level is one batch for `Batcher`
+  (`stepMany`, measured 3.0–3.7× the aggregate speed at B = 4–16). A node of a level shares its instruction's prefix
+  with its siblings (§16 prefix reuse in batched mode — to be built, the first condition of this section).
+- **Validation and retry.** A result must satisfy the node's schema; if it does not, the node is retried (cap), then
+  `Failed`. A `Check` by a tool replaces a model's opinion with the tool's answer.
+- **The planner is bounded by the engine, not by trust.** The engine refuses a plan: whose `Answer` node is written
+  by the orchestrator itself, whose `branch` has two directions an embedding or an exact test finds equal, that exceeds
+  the budget, that has a cycle, or that stops before a minimum of rounds a task class requires. These are the failure
+  modes LOrE found in untrained orchestrators; here they are rules, so an untrained planner is limited and a trained
+  one is not held back.
+- **Adaptive.** After each level the orchestrator sees the structured results (never the traces) and may `Extend` the
+  plan: add nodes, cut open branches, rewrite a node whose result `Refuted` its assumption. A plan fixed in advance is
+  the special case where it never does.
+- **Recall.** An orchestrator that doubts a summary may `Recall(ref)`: the engine returns the stored trace of that one
+  node (counted in the budget). The summary is a cache of the trace, not a replacement.
+
+### 17.5 Storage
+
+`~/.cache/weft/graphs/<run>/`: `plan.json` (every version, with the results that caused each change), `nodes/<id>.json`
+(the Result), `nodes/<id>.trace` (the full reasoning, tokens and all). A trace is never re-read by a model unless
+recalled; it serves audit, recomputation of one node, training data (§17.7) and a deterministic re-run of the engine
+(not of the model — no replay of a model's sampling is claimed). Disk is a budget like tokens.
+
+### 17.6 Teaching a model to plan
+
+The planner writes the plan in the DSL of §17.1–2, decoded under its grammar (the form is guaranteed; the content is
+learned). Teaching follows okay-teach and okay-inlay: small models read and write finite forms.
+
+1. **The task set** (`okay-orchestra`): generated tasks with exact answers, in areas and levels
+   (programming, engineering, science, math, logic, business, data, economics), more added by direction as needed.
+2. **The baseline** is a single chain of thought, and a LOrE-like fixed harness with an untrained orchestrator.
+3. **The ceiling run**: a strong model (Qwen3.6-35B) plans, small ones (4B) execute; its plans and results are
+   recorded.
+4. **Distillation**: plans that reached the right answer under the budget, with their trace-derived corrections, teach
+   a small planner (LoRA; okay-teach). The reward is the checked answer, the tokens and the nodes spent, and — as in
+   LOrE — an exploration bonus for distinct, progressive branches early, removed later.
+5. **Held-out generators**: the evaluation uses generators and seeds the planner never trained on.
+
+### 17.7 The system plans its own learning
+
+Training is a graph too. `kind = Train` nodes (`how = Tool`) wrap the project's existing means (okay-teach's
+`Lesson`, okay-inlay's LoRA and forge); `Gen` nodes make data (a task generator or a strong model's plans),
+`Filter` keeps what a checker accepts, `Eval` runs the task set, `Promote` replaces the planner or an executor
+only if the held-out score rose. The orchestrator is given the score table (area × level × cost) and writes the NEXT
+training plan: where it is weak, which generator to widen, whether to distil from the strong model or to practise
+against exact checks. The loop `plan → run → score → plan a training → train → eval → promote` is the same engine.
+
+The limits are part of the design, not an afterthought: the training plan is data a person can read and cut before it
+runs; nodes are from a fixed list (no free code); every run has a budget of tokens, time and disk; the held-out
+evaluation is outside the planner's reach (it cannot write or see its generators' seeds); a `Promote` that lowers a
+held-out score anywhere is refused; every version of the planner, with the plan that made it, is kept.
+
+### 17.8 Stages
+
+1. The `okay-orchestra` task set and the single-chain baseline (done: 22 generators, 8 areas; baseline Qwen3.5-4B).
+2. The data model (`Plan`, `Node`, `Result`) and a sequential engine over a local model; `branch` and `map` run as a
+   batch; traces on disk. Tests on the reference backend with a scripted model.
+3. The ceiling run: 35B plans, 4B executes; compare with the baseline at equal tokens, per area and level.
+4. Prefix reuse in batched mode (§16), so a level of siblings reads its shared prefix once.
+5. A planner DSL grammar, distillation to a small planner, held-out evaluation.
+6. Training nodes and the loop of §17.7, under the limits above.
+
+### 17.9 Measures
+
+At equal total tokens (all nodes together), per area and level: accuracy against a single chain of thought; tokens and
+wall time (a level of B nodes runs as one batch); the share of nodes that were refuted, failed, retried; the largest
+context any node saw; the number of distinct branches. A result that does not beat the single chain on a class of
+tasks is reported as it is: the graph earns its place only where the work needs exploration (the harder levels).
+
+### 17.10 Open questions
+
+- How much structure a Result's `value` needs for the harder tasks (a proof, a program): a schema per task class, or a
+  reference to an artifact plus a tool's verdict.
+- Whether the planner and the executors should be one model (shared weights, different roles) on a machine of this
+  size: one resident model keeps memory in check (§16 and the big-model lock).
+- When recomputing one node from its trace is cheaper than recomputing from its inputs.
