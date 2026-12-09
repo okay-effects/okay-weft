@@ -6,7 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cp_file="$root/target/weft.classpath"
 if [ ! -s "$cp_file" ] || [ -n "$(find "$root/core/src" "$root/mlx/src" "$root/models/src" "$root/run/src" -newer "$cp_file" -name '*.scala' | head -1)" ]; then
-  (cd "$root" && sbt -batch "app/compile" "export app/runtime:fullClasspath" 2>/dev/null | tail -1 > "$cp_file.tmp" && mv "$cp_file.tmp" "$cp_file")
+  (cd "$root" && sbt -batch "appJVM/compile" "export appJVM/runtime:fullClasspath" 2>/dev/null | tail -1 > "$cp_file.tmp" && mv "$cp_file.tmp" "$cp_file")
 fi
 lib="${MLX_SCALA_LIB:-$root/../mlx-scala/native-lib/out/lib}"
 cmd="${1:-}"

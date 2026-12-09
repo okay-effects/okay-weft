@@ -267,3 +267,10 @@ Draft 0 of [SPEC.md](SPEC.md) is implemented as far as a real model on real hard
 
 Not yet: Qwen3.5/3.6 and Qwen4, unquantized models, the Workshop (versions, promote, rollback), policies (`Decide`),
 persistent caches on disk, the C ABI and kernels beyond MLX, the MCP door.
+
+## JVM and native
+
+Weft builds for both: `bin/weft` runs the JVM build (`appJVM`), `bin/weft-native` the Scala Native binary
+(`sbt appNative/nativeLink`; same code, shared sources, platform files in `.jvm/` and `.native/`). The HTTP door is
+a small socket server shared by both. A model's own program (a jar named in `config.json`) is a JVM class and runs on
+the JVM build only.

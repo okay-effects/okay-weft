@@ -1,0 +1,6 @@
+#!/bin/sh
+# the NATIVE build of Weft (Scala Native): built once with `sbt appNative/nativeLink`, then no JVM at start
+cd "$(dirname "$0")/.." || exit 1
+BIN=run/.native/target/scala-3.3.8/okay-weft-run
+[ -x "$BIN" ] || sbt -batch appNative/nativeLink || exit 1
+exec "$BIN" "$@"

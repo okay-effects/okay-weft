@@ -398,9 +398,7 @@ object LmFamily:
     Json.fromText(configText).field("okay_program") match
       case Some(p) =>
         val jar = java.nio.file.Path.of(p("jar").string)
-        val loader = java.net.URLClassLoader(Array(jar.toUri.toURL), getClass.getClassLoader)
-        loader.loadClass(p("class").string).getConstructor(classOf[String]).newInstance(configText)
-          .asInstanceOf[LmFamily]
+        Programs.load(jar, p("class").string, configText)
       case None => builtin(configText)
 
   /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's
