@@ -67,7 +67,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
         else Mlx.multiply(arr(a), arr(b))
       case Expr.Silu(x) => { val s = Mlx.silu(arr(x)); siluOf(table.length) = x.id; s }
-      case Expr.Relu(x) => Mlx.maximum(arr(x), Mlx.astype(Mlx.scalar(0f), dt(x.dtype)))
+      case Expr.Relu(x) => Mlx.maximum(arr(x), typed(0f, dt(x.dtype)))
       case Expr.Softmax(x) => Mlx.softmax(arr(x), -1)
       case Expr.RmsNorm(x, w, eps) => Mlx.rmsNorm(arr(x), arr(w), eps)
       case Expr.MatMul(a, b) => Mlx.matmul(arr(a), arr(b))
@@ -92,7 +92,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.astype(Mlx.slice(Mlx.argpartition(arr(x), e - k, -1), d.map(_ => 0).dropRight(1) :+ (e - k), d), Dtype.Int32)
       case Expr.TakeAlong(x, idx) => Mlx.takeAlong(arr(x), arr(idx), -1)
       case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) => gatherExperts(x, w, s, b, idx, group, bits)
-      case Expr.Scale(x, by) => Mlx.multiply(arr(x), Mlx.astype(Mlx.scalar(by), arr(x).dtype))
+      case Expr.Scale(x, by) => Mlx.multiply(arr(x), typed(by, arr(x).dtype))
       case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
       case Expr.Conv1d(x, w) => Mlx.conv1d(arr(x), arr(w), groups = dims(x).last)
       case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))
@@ -137,6 +137,16 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       val y = at(rows, Mlx.take(flat, order, 0), true)
       Mlx.reshape(Mlx.take(y, inverse, 0), 1, n, topk, 1, y.dim(-1))
 
+  /** a constant at an array's type, made and evaluated once for the run: an `astype` of a scalar a node is a kernel a node
+   * (mlx-scala's lesson) */
+  private val scalars = scala.collection.mutable.Map.empty[(Float, Dtype), Arr]
+  private def typed(v: Float, d: Dtype): Arr = scalars.getOrElseUpdate((v, d), {
+    val a = Mlx.astype(Mlx.scalar(v)(using store), d)(using store)
+    Mlx.evalAll(Seq(a))
+    a })
+  private val counts = scala.collection.mutable.Map.empty[Int, Arr]
+  private def count(n: Int): Arr = counts.getOrElseUpdate(n, { val a = Mlx.int(n)(using store); Mlx.evalAll(Seq(a)); a })
+
   /** the delta rule's kernel runs once for a node pair (y, state) of the same inputs: the outputs kept until the sweep */
   private val deltaMemo = scala.collection.mutable.Map.empty[List[Int], Vector[Arr]]
   private def delta(in: List[T])(using Scope): Vector[Arr] = deltaMemo.getOrElseUpdate(in.map(_.id), {
@@ -147,7 +157,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val packed = dk == 128 && dv % 8 == 0
     val stateShape = Seq(1, hv, dv, dk)
     (if packed then DeltaKernels.packed else DeltaKernels.general)(
-      Seq(arr(q), arr(k), arr(v), arr(g), arr(b), arr(s), Mlx.int(n)), Seq(Seq(1, n, hv, dv), stateShape),
+      Seq(arr(q), arr(k), arr(v), arr(g), arr(b), arr(s), count(n)), Seq(Seq(1, n, hv, dv), stateShape),
       Seq(t, Dtype.Float32), if packed then (32, dv / 8, hv) else (32, dv, hv), if packed then (32, 2, 1) else (32, 4, 1),
       Seq("InT" -> t, "StT" -> Dtype.Float32, "Dk" -> dk, "Dv" -> dv, "Hk" -> hk, "Hv" -> hv))
   })

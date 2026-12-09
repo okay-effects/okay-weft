@@ -229,6 +229,36 @@ class MlxSuite extends munit.FunSuite:
         d <- read[App](y)
       yield d
 
+  // gate, up [3, 64, 128] and down [3, 128, 64] experts: the whole expert MLP, as the Qwen3.5 MoE writes it
+  private val (gw, gs, gb) = Mlx.quantize(Mlx.floats(rnd(3 * 64 * 128, 50), 3, 64, 128), 64, 4)
+  private val (uw, us, ub) = Mlx.quantize(Mlx.floats(rnd(3 * 64 * 128, 51), 3, 64, 128), 64, 4)
+  private val (dw, ds, db) = Mlx.quantize(Mlx.floats(rnd(3 * 128 * 64, 52), 3, 128, 64), 64, 4)
+  Mlx.evalAll(Seq(gw, gs, gb, uw, us, ub, dw, ds, db))
+  private val mlxG = Map("gw" -> gw, "gs" -> gs, "gb" -> gb, "uw" -> uw, "us" -> us, "ub" -> ub, "dw" -> dw, "ds" -> ds,
+    "db" -> db)
+  private val refG = WeightSource.of(mlxG.map((k, v) => k -> asDoubles(v)))
+
+  for n <- Seq(2, 40) do
+    agree(s"the expert MLP (gate, up, silu·up, down) over $n tokens: ${if n * 2 < 64 then "as is" else "sorted domain"}",
+        mlxG, refG):
+      val picks = Vector.tabulate(n * 2)(i => (i * 7 + i / 2) % 3)
+      for
+        x <- const[App](Shape(1, n, 1, 1, 128), data(n * 128, 53)*)
+        i <- ids[App](Shape(1, n, 2), picks*)
+        w1 <- weight[App]("gw", ty(DType.U32, 3, 64, 16)); s1 <- weight[App]("gs", ty(DType.F32, 3, 64, 2))
+        b1 <- weight[App]("gb", ty(DType.F32, 3, 64, 2))
+        w2 <- weight[App]("uw", ty(DType.U32, 3, 64, 16)); s2 <- weight[App]("us", ty(DType.F32, 3, 64, 2))
+        b2 <- weight[App]("ub", ty(DType.F32, 3, 64, 2))
+        w3 <- weight[App]("dw", ty(DType.U32, 3, 128, 8)); s3 <- weight[App]("ds", ty(DType.F32, 3, 128, 1))
+        b3 <- weight[App]("db", ty(DType.F32, 3, 128, 1))
+        g <- gatherQMatMul[App](x, w1, s1, b1, i, 64, 4)
+        u <- gatherQMatMul[App](x, w2, s2, b2, i, 64, 4)
+        gs0 <- silu[App](g)
+        gu <- mul[App](gs0, u)
+        y <- gatherQMatMul[App](gu, w3, s3, b3, i, 64, 4)
+        d <- read[App](y)
+      yield d
+
   agree("routing: top-k by score, take along, normalize by the sum, broadcast multiply, sum"):
     for
       s <- const[App](Shape(1, 3, 6), data(18, 42).map(math.abs)*)
