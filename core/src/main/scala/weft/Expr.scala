@@ -56,12 +56,15 @@ enum Expr:
   /** x / y, broadcast as `Mul` */
   case Div(a: T, b: T)
   case Sum(x: T, axis: Int, keep: Boolean)
-  /** the `k` largest of the last axis: their indices, descending, a tie to the lower index first (I32) */
+  /** the `k` largest of the last axis: their indices (I32). The SET is exact; the ORDER is the backend's (the reference:
+   * descending, a tie to the lower index first; MLX: argpartition's, as mlx_lm routes) — a program must not depend on it
+   * but through floating-point summation order, which a mixture of experts does (bf16 noise, the same experts) */
   case TopK(x: T, k: Int)
   /** x [.., E] read at idx [.., k] along the last axis: [.., k] */
   case TakeAlong(x: T, idx: T)
   /** A MIXTURE OF EXPERTS' LAYER: for each token and each of its k experts, x · w[e]ᵀ over quantized expert weights
-   * w [E, N, K*bits/32], scales and biases [E, N, K/group]. x [1, n, 1, 1, K], idx [1, n, k] (I32) -> [1, n, k, 1, N] */
+   * w [E, N, K*bits/32], scales and biases [E, N, K/group]. x [1, n, j, 1, K] with j = 1 (one input for all k) or j = k
+   * (an input for each), idx [1, n, k] (I32) -> [1, n, k, 1, N] */
   case GatherQMatMul(x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)
   /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
   case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
@@ -110,9 +113,9 @@ object Expr:
       then Right(Ty(x.dtype, idx.shape)) else err(s"take along: ${x.ty}, ${idx.ty}")
     case GatherQMatMul(x, w, s, b, idx, group, bits) =>
       (ints(x.shape), ints(w.shape), ints(s.shape), ints(b.shape), ints(idx.shape)) match
-        case (Some(List(1, n, 1, 1, k)), Some(List(e, nn, kp)), Some(List(e2, nn2, g)), Some(List(e3, nn3, g2)),
+        case (Some(List(1, n, j, 1, k)), Some(List(e, nn, kp)), Some(List(e2, nn2, g)), Some(List(e3, nn3, g2)),
             Some(List(1, n2, topk)))
-            if w.dtype == DType.U32 && n == n2 && e == e2 && e == e3 && nn == nn2 && nn == nn3 && g == g2 &&
+            if (j == 1 || j == topk) && w.dtype == DType.U32 && n == n2 && e == e2 && e == e3 && nn == nn2 && nn == nn3 && g == g2 &&
               kp * 32 / bits == k && g * group == k && idx.dtype == DType.I32 && isFloat(x.dtype) =>
           Right(Ty(x.dtype, Shape(1, n, topk, 1, nn)))
         case _ => err(s"gather qmatmul: x ${x.shape}, w ${w.shape}, scales ${s.shape}, idx ${idx.shape}")

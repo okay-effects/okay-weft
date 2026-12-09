@@ -216,6 +216,19 @@ class MlxSuite extends munit.FunSuite:
         d <- read[App](y)
       yield d
 
+  for n <- Seq(2, 40) do
+    agree(s"experts' matmul, an input for each pick, $n tokens", mlxE, refE):
+      val picks = Vector.tabulate(n * 2)(i => (i * 5 + i / 2) % 3)
+      for
+        x <- const[App](Shape(1, n, 2, 1, 128), data(n * 2 * 128, 44)*)
+        i <- ids[App](Shape(1, n, 2), picks*)
+        w <- weight[App]("w", eshape._1)
+        s <- weight[App]("s", eshape._2)
+        b <- weight[App]("b", eshape._3)
+        y <- gatherQMatMul[App](x, w, s, b, i, 64, 4)
+        d <- read[App](y)
+      yield d
+
   agree("routing: top-k by score, take along, normalize by the sum, broadcast multiply, sum"):
     for
       s <- const[App](Shape(1, 3, 6), data(18, 42).map(math.abs)*)
@@ -223,13 +236,15 @@ class MlxSuite extends munit.FunSuite:
       picked <- takeAlong[App](s, top)
       total <- sum[App](picked, 2, keep = true)
       w <- div[App](picked, total)
-      y <- const[App](Shape(1, 3, 2, 4), data(24, 43)*)
+      t <- const[App](Shape(1, 3, 6), data(18, 43)*)
+      ty <- takeAlong[App](t, top)
+      y <- reshape[App](ty, Shape(1, 3, 2, 1))
       wb <- reshape[App](w, Shape(1, 3, 2, 1))
       m <- mul[App](y, wb)
       mix <- sum[App](m, 2)
       o1 <- read[App](mix)
       o2 <- readInts[App](top)
-    yield o1 ++ o2.map(_.toFloat)
+    yield o1 ++ o2.grouped(2).flatMap(_.sorted).map(_.toFloat)
 
   agree("a sweep keeps what the program asks for and the answer is the same"):
     for

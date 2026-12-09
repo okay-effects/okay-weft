@@ -34,7 +34,7 @@ object Sampling:
   val greedy: Sampling = Sampling()
 
 /** a quantized linear layer: packed weights, a scale and a bias per group; a Qwen2 projection has a bias too */
-final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None)
+final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None, group: Int = 0, bits: Int = 0)
 
 final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinear, o: QLinear,
     qNorm: Option[T], kNorm: Option[T],

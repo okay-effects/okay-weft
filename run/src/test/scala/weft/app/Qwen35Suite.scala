@@ -13,10 +13,12 @@ import java.nio.file.Files
 /** Qwen3.5 (hybrid: Gated DeltaNet and full attention) as the Weft program, against mlx-scala's own Qwen35 on the same
  * weights and prompt: the logits of the prompt, and 40 greedy tokens */
 class Qwen35Suite extends munit.FunSuite:
+  override val munitTimeout = scala.concurrent.duration.Duration(600, "s")
   type App[X] = (Tensor + Throws % ShapeError)[X]
   type Streaming[X] = (Tensor + Throws % ShapeError + Emit % Int)[X]
 
-  for repo <- Seq("mlx-community/Qwen3.5-0.8B-MLX-4bit", "mlx-community/Qwen3.5-4B-MLX-4bit") do
+  for repo <- Seq("mlx-community/Qwen3.5-0.8B-MLX-4bit", "mlx-community/Qwen3.5-4B-MLX-4bit",
+    "mlx-community/Qwen3.6-35B-A3B-4bit") do
     Models.snapshot(repo) match
       case None => test(s"$repo (not in the cache)")(println("skipped"))
       case Some(dir) =>

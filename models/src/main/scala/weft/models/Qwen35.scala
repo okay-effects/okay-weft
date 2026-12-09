@@ -9,7 +9,8 @@ import weft.*
 final case class Qwen35Config(
     hidden: Int, layers: Int, heads: Int, kvHeads: Int, headDim: Int, ropeDims: Int, ropeTheta: Float, eps: Float,
     interval: Int, linearKeyHeads: Int, linearValueHeads: Int, linearKeyDim: Int, linearValueDim: Int,
-    convKernel: Int, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, experts: Int):
+    convKernel: Int, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, experts: Int, expertsPerToken: Int, normTopK: Boolean,
+    quantized: Map[String, (Int, Int)]):
   def keyDim: Int = linearKeyHeads * linearKeyDim
   def valueDim: Int = linearValueHeads * linearValueDim
   def convDim: Int = keyDim * 2 + valueDim
@@ -33,7 +34,9 @@ object Qwen35Config:
       t("linear_num_key_heads").int, t("linear_num_value_heads").int, t("linear_key_head_dim").int,
       t("linear_value_head_dim").int, t.field("linear_conv_kernel_dim").map(_.int).getOrElse(4),
       q("group_size").int, q("bits").int, eos, t.field("tie_word_embeddings").forall(_.boolean),
-      t.field("num_experts").map(_.int).getOrElse(0))
+      t.field("num_experts").map(_.int).getOrElse(0), t.field("num_experts_per_tok").map(_.int).getOrElse(0),
+      t.field("norm_topk_prob").forall(_.boolean),
+      q.record.collect { case (k, o: Json.Obj) => k -> (o("group_size").int, o("bits").int) }.toMap)
 
 /** a layer's state: a full-attention layer's key and value buffers, or a linear layer's convolution window and delta
  * state (a few kilobytes a token cheaper: it does not grow with the text) */
@@ -49,8 +52,11 @@ final case class HybridState(layers: Vector[LayerState], len: Int, cap: Int)
 final case class LinearW(qkv: QLinear, z: QLinear, a: QLinear, b: QLinear, out: QLinear, conv: T, aLog: T, dtBias: T,
     norm: T)
 final case class FullW(q: QLinear, k: QLinear, v: QLinear, o: QLinear, qNorm: T, kNorm: T)
-final case class Block35(inNorm: T, postNorm: T, mixer: Either[LinearW, FullW], gate: QLinear, up: QLinear,
-    down: QLinear)
+final case class Dense35(gate: QLinear, up: QLinear, down: QLinear)
+/** a mixture of experts: the router, the experts (their weights stacked [E, N, K']), a shared expert and its gate */
+final case class Moe35(router: QLinear, gate: QLinear, up: QLinear, down: QLinear, sGate: QLinear, sUp: QLinear,
+    sDown: QLinear, sRouter: QLinear)
+final case class Block35(inNorm: T, postNorm: T, mixer: Either[LinearW, FullW], mlp: Either[Dense35, Moe35])
 
 /** QWEN3.5 AS A PROGRAM over the Tensor effect (SPEC §15): three layers in four linear attention (Gated DeltaNet: a
  * causal convolution, then the gated delta rule, a recurrence with a state that does not grow), the fourth full
@@ -102,7 +108,8 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
         Tensor.sweep[R](tensors(next)*).map(_ => next) }
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
-    Tensor.qmatmul[R](x, l.w, l.scales, l.biases, group, bits).flatMap(y =>
+    Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
+      .flatMap(y =>
       l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
 
   private def part[R[_]](x: T, n: Int, from: Int, to: Int, h: Int, d: Int)(
@@ -174,6 +181,42 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
       o <- lin[R](w.o, gated)
     yield (o, LayerState.Kv(kb, vb))
 
+  /** the MLP of a layer on the normed input [1, n, hidden] */
+  private def mlp[R[_]](m: Either[Dense35, Moe35], x: T, n: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    def swiglu(g: QLinear, u: QLinear, d: QLinear, in: T): T ! R =
+      for gg <- lin[R](g, in); uu <- lin[R](u, in); gs <- Tensor.silu[R](gg); gu <- Tensor.mul[R](gs, uu); o <- lin[R](d, gu)
+      yield o
+    m match
+      case Left(d) => swiglu(d.gate, d.up, d.down, x)
+      case Right(e) =>
+        val k = expertsPerToken
+        def experts(w: QLinear, in: T, idx: T): T ! R =
+          Tensor.gatherQMatMul[R](in, w.w, w.scales, w.biases, idx, if w.group == 0 then group else w.group,
+            if w.bits == 0 then bits else w.bits)
+        for
+          logits <- lin[R](e.router, x)
+          gates <- Tensor.softmax[R](logits)
+          inds <- Tensor.topK[R](gates, k)
+          s0 <- Tensor.takeAlong[R](gates, inds)
+          scores <- if normTopK then Tensor.sum[R](s0, 2, keep = true).flatMap(t => Tensor.div[R](s0, t)) else pure(s0)
+          xe <- Tensor.reshape[R](x, Shape(1, n, 1, 1, hidden))
+          g <- experts(e.gate, xe, inds)
+          u <- experts(e.up, xe, inds)
+          gs <- Tensor.silu[R](g)
+          gu <- Tensor.mul[R](gs, u)
+          y <- experts(e.down, gu, inds)
+          y4 <- Tensor.reshape[R](y, Shape(1, n, k, hidden))
+          sc <- Tensor.cast[R](scores, y.ty.dtype)
+          sc4 <- Tensor.reshape[R](sc, Shape(1, n, k, 1))
+          weighted <- Tensor.mul[R](y4, sc4)
+          mixed <- Tensor.sum[R](weighted, 2)
+          shared <- swiglu(e.sGate, e.sUp, e.sDown, x)
+          sg0 <- lin[R](e.sRouter, x)
+          sg <- Tensor.sigmoid[R](sg0)
+          gated <- Tensor.mul[R](sg, shared)
+          out <- Tensor.add[R](mixed, gated)
+        yield out
+
   private def block[R[_]](b: Block35, x: T, ls: LayerState, offset: Int, n: Int)(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState) ! R =
     for
@@ -184,11 +227,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
         case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
       h <- Tensor.add[R](x, mixed._1)
       m <- Tensor.rmsNorm[R](h, b.postNorm, eps)
-      g <- lin[R](b.gate, m)
-      u <- lin[R](b.up, m)
-      gs <- Tensor.silu[R](g)
-      gu <- Tensor.mul[R](gs, u)
-      d <- lin[R](b.down, gu)
+      d <- mlp[R](b.mlp, m, n)
       out <- Tensor.add[R](h, d)
     yield (out, mixed._2)
 
@@ -222,7 +261,18 @@ object Qwen35:
         case Some(ty) => Tensor.weight[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
     def lin(prefix: String): QLinear ! R =
-      for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c, None)
+      val (gs, bs) = cfg.quantized.getOrElse(prefix, (cfg.group, cfg.bits))
+      for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c, None, gs, bs)
+    def mlpOf(p: String): Either[Dense35, Moe35] ! R =
+      if cfg.experts == 0 then
+        for g <- lin(s"$p.mlp.gate_proj"); u <- lin(s"$p.mlp.up_proj"); d <- lin(s"$p.mlp.down_proj") yield Left(Dense35(g, u, d))
+      else
+        for
+          r <- lin(s"$p.mlp.gate"); g <- lin(s"$p.mlp.switch_mlp.gate_proj"); u <- lin(s"$p.mlp.switch_mlp.up_proj")
+          d <- lin(s"$p.mlp.switch_mlp.down_proj"); sg <- lin(s"$p.mlp.shared_expert.gate_proj")
+          su <- lin(s"$p.mlp.shared_expert.up_proj"); sd <- lin(s"$p.mlp.shared_expert.down_proj")
+          sr <- lin(s"$p.mlp.shared_expert_gate")
+        yield Right(Moe35(r, g, u, d, sg, su, sd, sr))
     def block(i: Int): Block35 ! R =
       val p = s"${P}layers.$i"
       val mixer: Either[LinearW, FullW] ! R =
@@ -242,8 +292,8 @@ object Qwen35:
       for
         inN <- w(s"$p.input_layernorm.weight"); postN <- w(s"$p.post_attention_layernorm.weight")
         m <- mixer
-        g <- lin(s"$p.mlp.gate_proj"); u <- lin(s"$p.mlp.up_proj"); d <- lin(s"$p.mlp.down_proj")
-      yield Block35(inN, postN, m, g, u, d)
+        mlp <- mlpOf(p)
+      yield Block35(inN, postN, m, mlp)
     for
       embed <- lin(s"${P}embed_tokens")
       norm <- w(s"${P}norm.weight")
@@ -259,12 +309,11 @@ trait LmFamily:
 
 object LmFamily:
   /** the families this program runs, by `model_type` */
-  val supported: Set[String] = DecoderConfig.families + "qwen3_5"
+  val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe"
   def parse(configText: String): LmFamily =
     val t = Json.fromText(configText)("model_type").string
-    if t == "qwen3_5" then
+    if t == "qwen3_5" || t == "qwen3_5_moe" then
       val c = Qwen35Config.parse(configText)
-      require(c.experts == 0, "Qwen3.5/3.6 with a mixture of experts is not implemented in Weft yet")
       new LmFamily:
         def eos = c.eos
         def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R = Qwen35.load[R](c, cat)

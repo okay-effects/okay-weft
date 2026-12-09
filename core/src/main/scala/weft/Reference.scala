@@ -41,7 +41,7 @@ object Reference:
         val k = sizes(ti, env).last
         Vector.tabulate(idx.length)(i => x((i / k) * e + idx(i).toInt))
       case (Expr.GatherQMatMul(tx, tw, _, _, ti, group, bits), List(x, w, s, b, idx)) =>
-        val List(_, n, _, _, kk) = sizes(tx, env): @unchecked
+        val List(_, n, jj, _, kk) = sizes(tx, env): @unchecked
         val List(e, nn, kp) = sizes(tw, env): @unchecked
         val topk = sizes(ti, env).last
         val gpr = kk / group
@@ -50,7 +50,8 @@ object Reference:
           val ex = idx(tok * topk + j).toInt
           val deq = dequant(w.slice(ex * nn * kp, (ex + 1) * nn * kp), s.slice(ex * nn * gpr, (ex + 1) * nn * gpr),
             b.slice(ex * nn * gpr, (ex + 1) * nn * gpr), nn, kk, group, bits)
-          (0 until kk).map(c => deq(r * kk + c) * x(tok * kk + c)).sum }
+          val xo = (tok * jj + (if jj == 1 then 0 else j)) * kk
+          (0 until kk).map(c => deq(r * kk + c) * x(xo + c)).sum }
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
       case (Expr.Relu(_), List(x)) => x.map(v => math.max(v, 0.0))
       case (Expr.Softmax(t), List(x)) =>

@@ -83,7 +83,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Sum(x, axis, keep) => Mlx.sum(arr(x), axis, keep)
       case Expr.TopK(x, k) =>
         val d = dims(x)
-        Mlx.astype(Mlx.slice(Mlx.argsort(Mlx.negative(arr(x)), -1), d.map(_ => 0), d.dropRight(1) :+ k), Dtype.Int32)
+        val e = d.last
+        Mlx.astype(Mlx.slice(Mlx.argpartition(arr(x), e - k, -1), d.map(_ => 0).dropRight(1) :+ (e - k), d), Dtype.Int32)
       case Expr.TakeAlong(x, idx) => Mlx.takeAlong(arr(x), arr(idx), -1)
       case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) => gatherExperts(x, w, s, b, idx, group, bits)
       case Expr.Scale(x, by) => Mlx.multiply(arr(x), Mlx.astype(Mlx.scalar(by), arr(x).dtype))
@@ -110,7 +111,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   /** the experts' matmul. A step's few picks go as they are; many rows (n·k ≥ 64, a prompt) go sorted by expert so each
    * expert's weights are read once (mlx_lm's `_gather_sort`), the same numbers */
   private def gatherExperts(x: T, w: T, s: T, b: T, idx: T, group: Int, bits: Int)(using Scope): Arr =
-    val List(_, n, _, _, kk) = dims(x): @unchecked
+    val List(_, n, jx, _, kk) = dims(x): @unchecked
     val topk = dims(idx).last
     val ids = Mlx.astype(arr(idx), Dtype.UInt32)
     def at(rows: Arr, i: Arr, sorted: Boolean) =
@@ -120,7 +121,9 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       val flat = Mlx.reshape(ids, n * topk)
       val order = Mlx.argsort(flat, 0)
       val inverse = Mlx.argsort(order, 0)
-      val rows = Mlx.take(Mlx.reshape(arr(x), n, 1, kk), Mlx.floorDivide(order, Mlx.astype(Mlx.int(topk), order.dtype)), 0)
+      val rows =
+        if jx == 1 then Mlx.take(Mlx.reshape(arr(x), n, 1, kk), Mlx.floorDivide(order, Mlx.astype(Mlx.int(topk), order.dtype)), 0)
+        else Mlx.take(Mlx.reshape(arr(x), n * topk, 1, kk), order, 0)
       val y = at(rows, Mlx.take(flat, order, 0), true)
       Mlx.reshape(Mlx.take(y, inverse, 0), 1, n, topk, 1, y.dim(-1))
 

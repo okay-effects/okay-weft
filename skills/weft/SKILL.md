@@ -12,7 +12,7 @@ handlers; everything is reached through the `weft` command or the MCP server `we
 
 Build once with `sbt app/compile`; then the launcher `bin/weft` (it caches the classpath).
 
-- `weft models` lists the runnable models of the local HuggingFace cache (4-bit Qwen3, Qwen2).
+- `weft models` lists the runnable models of the local HuggingFace cache (4-bit Qwen3, Qwen2, Qwen3.5, Qwen3.6 MoE).
 - `weft run <model> <prompt> [--max N] [--no-think]` answers one prompt.
 - `weft serve <model> [--port N]` starts an OpenAI-compatible server (`/v1/models`, `/v1/chat/completions`,
   streaming, tool calls, `temperature`/`top_p`/`top_k`/`seed`). Do not start a second one if it already runs.

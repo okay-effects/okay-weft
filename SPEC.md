@@ -733,3 +733,35 @@ this section.
    layout is a new `WeightSource`, not a change of the program.
 5. Check it against a reference: a smaller instance on the reference backend, or another implementation of the same
    model (mlx-scala for Qwen3).
+
+### 15.3 The Qwen family (implemented, measured)
+
+One interface (`Lm`: `fresh`, `step`, `keep`, `length`, `cut`) and one generation loop for every architecture; a family
+(`LmFamily`) reads `config.json` and loads its program. All run on the same `Tensor` effect and backends.
+
+| family | program | checked against mlx-scala (same weights, prompt) | decode vs mlx-scala (M4 Max) |
+|---|---|---|---|
+| Qwen3, Qwen2, Llama, Mistral | `Decoder` | Qwen3: logits identical; Qwen2: synthetic reference vs MLX | 0.78× (0.6B), 0.92× (4B) |
+| Qwen3.5 (0.8B, 2B, 4B) | `Qwen35`: Gated DeltaNet + full attention | logits identical (max diff 0.0) on 0.8B and 4B; 40 greedy tokens equal | 0.48× (0.8B), 1.01× (4B) |
+| Qwen3.6-35B-A3B (MoE) | `Qwen35` with `Moe35`: top-k routing, stacked experts, shared expert | logits identical (0.0), 40 greedy tokens equal | 0.53× (52.7 vs 98.9 tok/s) |
+| Qwen4 | not started | — | — |
+
+The operations they needed were added as kernels (reference, MLX, an agreement test each): `Sigmoid`, `Cast`, `Scale`,
+`Conv1d` (depthwise), `DecayGate`, `Normalize`, `SiluGate`, `DeltaRule`/`DeltaState` (Metal kernels, the packed one for
+Dk = 128), partial `Rope`, `Div`, `Sum`, `TopK`, `TakeAlong`, `GatherQMatMul` (sorted by expert when many rows), and a
+broadcasting `Mul`. `TopK`'s order is the backend's (§ `Expr.TopK`): with MLX's `argpartition` order the MoE logits equal
+mlx-scala's bit for bit; with a different order they differ by bf16 summation noise (1.8 on a 35B's logits) and the same
+tokens come out.
+
+What Weft does of the optimizations okay-mlx has, and what it does not, said plainly:
+
+| okay-mlx / mlx-scala | in Weft |
+|---|---|
+| fused SwiGLU, packed delta-rule kernel, sorted experts for prompts | yes (handler peephole, kernel, `GatherQMatMul`) |
+| prefix reuse in memory | yes: a KV cache is cut by its length; a hybrid state only when the new prompt contains the whole history (a recurrent state cannot go back) |
+| sampling (temperature, top-k, top-p, seed) | yes (`Sample`) |
+| prefix cache on disk, checkpoints every N tokens, 8-bit snapshots | no |
+| hot experts (an expert cache, read-ahead) | no — a `Pages`-like tier effect for expert weights is the design (§15.1), not written |
+| MTP drafts, repeat-lookup guesses (speculative decoding) | no |
+| batched decode (`stepMany`), LoRA adapters | no |
+| per-step overhead | open: the graph is rebuilt in Scala for each token (~1000–3000 nodes); a step's graph differs from the last only in offsets, so a compiled step replayed with new inputs is the fix; it is why the small models are at 0.5×, the large ones at ~1× or 0.5× (the MoE's many small nodes) |
