@@ -2,21 +2,15 @@ package weft.graph
 
 import okay.effects.json.Json
 
-import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
-import java.util.concurrent.CompletableFuture
 
 /** A MODEL BEHIND AN OPENAI-COMPATIBLE ENDPOINT (okay-mlx, `weft serve`): a question, the reply and the tokens it cost.
  * A reasoning block (`</think>`) is cut from the reply, its tokens still counted. */
 final class Chat(val endpoint: String, val model: String):
-  private val http = HttpClient.newHttpClient()
   def ask(system: String, user: String, maxTokens: Int): (String, Int) =
     val body = Json.obj("model" -> Json.str(model), "temperature" -> Json.num(0), "max_tokens" -> Json.num(maxTokens),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
         Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))).render
-    val resp = http.send(HttpRequest.newBuilder(URI.create(endpoint + "/v1/chat/completions"))
-      .header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-      HttpResponse.BodyHandlers.ofString()).body()
+    val resp = Post.json(endpoint + "/v1/chat/completions", body)
     val j = Json.fromText(resp)
     val text = j("choices").list.headOption.map(c => c("message")("content")).collect { case Json.Str(s) => s }.getOrElse("")
     val tokens = j("usage").field("completion_tokens").map(_.int).getOrElse(0)
@@ -30,8 +24,11 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
     "results given; be brief and careful. End with a line 'Answer: <value>' and nothing after it."
 
   def run(jobs: Vector[Job]): Vector[Result] =
-    val fs = jobs.map(j => CompletableFuture.supplyAsync(() => one(j)))
-    fs.map(_.join())
+    val out = new Array[Result](jobs.length)
+    val ts = jobs.indices.map { i => Thread(new Runnable { def run(): Unit = out(i) = one(jobs(i)) }) }
+    ts.foreach(_.start())
+    ts.foreach(_.join())
+    out.toVector
 
   private def nums(j: Job): Map[String, Double] =
     j.inputs.collect { case (id, Result(_, _, Value.Num(x), _, _, _)) => id.value -> x }
