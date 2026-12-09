@@ -14,7 +14,7 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay, llmBridge, graph).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay, llmBridge, graph, graphMcp).settings(publish / skip := true)
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
  * not depend on it, and it does not depend on okay-mlx */
@@ -41,7 +41,7 @@ lazy val models = project.in(file("models")).dependsOn(core)
 
 /** THE APP: `weft run` — a model directory, a prompt, tokens on the GPU. Tokenizer and chat template are mlx-scala's
  * (backend-independent code); the model itself is the Weft program of `models` on the MLX backend */
-lazy val app = project.in(file("run")).dependsOn(models, mlxBackend, graph)
+lazy val app = project.in(file("run")).dependsOn(models, mlxBackend, graphMcp)
   .settings(name := "okay-weft-run",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala-llm" % "0.1.0",
@@ -81,3 +81,10 @@ lazy val graph = project.in(file("graph")).dependsOn(core)
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
     libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-effects-json-value" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
+
+/** THE AGENT'S DOOR to the graph: MCP tools over stdio (`weft graph mcp`), on okay-mcp */
+lazy val graphMcp = project.in(file("graph-mcp")).dependsOn(graph)
+  .settings(name := "okay-weft-graph-mcp",
+    resolvers ++= Seq("okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+      "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven"),
+    libraryDependencies += "io.github.okay-effects" %% "okay-mcp" % "0.1.0")

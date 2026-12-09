@@ -1021,3 +1021,19 @@ tasks is reported as it is: the graph earns its place only where the work needs 
 - Whether the planner and the executors should be one model (shared weights, different roles) on a machine of this
   size: one resident model keeps memory in check (§16 and the big-model lock).
 - When recomputing one node from its trace is cheaper than recomputing from its inputs.
+
+### 17.11 The doors: command line and MCP
+
+The operations live once, in `Ops` (functions from values to JSON); the two doors are thin.
+- `weft graph solve|plan|run|show|runs` (`Cli`): JSON on stdout. Flags `--planner URL MODEL`, `--exec URL MODEL`, `--tokens N`;
+  defaults from `WEFT_PLANNER_URL/MODEL`, `WEFT_EXEC_URL/MODEL`.
+- `weft graph mcp` (`graph-mcp/`, on okay-mcp, stdio): `graph_info`, `graph_solve`, `graph_plan`, `graph_run`, `graph_status`,
+  `graph_recall`, `graph_runs`. `graph_solve` and `graph_run` start a run in the background and wait up to `wait_seconds` (60); a longer
+  run is followed with `graph_status`. The agent may be the orchestrator itself: it writes the plan and `graph_run`s it.
+- A run is a directory (§17.5) from its first moment: `status.json` (planning, running, done, failed), `result.json`.
+
+Executors also see the ORIGINAL PROBLEM, not only their node's goal (as in LOrE: problem, accumulated context, direction): a table or
+a long statement is not copied into goals. The context is still bounded: the problem, the goal, the dependencies' values.
+
+A plan's `calc` goals are parsed when the plan is checked (an expression over the node's own dependencies), so a plan that cannot
+run is refused with the reason, and the planner may correct it (one retry in `Planning.plan`).

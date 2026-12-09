@@ -14,7 +14,7 @@ cmd="${1:-}"
 case "$cmd" in
   bench) shift; main=weft.app.Bench ;;
   bench-batch) shift; main=weft.app.BatchBench ;;
-  graph) shift; main=weft.graph.Cli ;;
+  graph) shift; if [ "${1:-}" = mcp ]; then shift; main=weft.graph.mcp.Serve; else main=weft.graph.Cli; fi ;;
   *) main=weft.app.Main ;;
 esac
 exec java --enable-native-access=ALL-UNNAMED -Dokm.lib="$lib/libokm.dylib" -Xss16m -cp "$(cat "$cp_file")" "$main" "$@"

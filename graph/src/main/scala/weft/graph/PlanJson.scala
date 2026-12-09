@@ -65,6 +65,6 @@ object Render:
     "goal" -> str(n.goal), "deps" -> Arr(n.deps.map(d => str(d.value)).toVector), "schema" -> schema(n.schema),
     "how" -> str(how(n.how)), "budget" -> num(n.budget)))))
   /** a result without its trace (the trace is a file of its own) */
-  def result(r: Result): Json = obj("id" -> str(r.id.value), "status" -> str(r.status.toString), "value" -> value(r.value),
+  def result(r: Result): Obj = obj("id" -> str(r.id.value), "status" -> str(r.status.toString), "value" -> value(r.value),
     "claims" -> Arr(r.claims.map(c => obj("text" -> str(c.text), "rests" -> Arr(c.rests.map(i => str(i.value)).toVector))).toVector),
     "tokens" -> num(r.tokens))
