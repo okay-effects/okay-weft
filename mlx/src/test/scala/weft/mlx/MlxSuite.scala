@@ -113,6 +113,17 @@ class MlxSuite extends munit.FunSuite:
       o <- read[App](f)
     yield o
 
+
+  agree("block mask: a selection per query, its incomplete block, and a dense row"):
+    // 3 queries; 4 blocks of 2 tokens; 9 keys. Query 0 selects blocks 1 and 3, query 1 block 0, query 2 sees all its past
+    val picked = Seq(0f, 1f, 0f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+    for
+      p <- const[App](Shape(1, 3, 4), picked*)
+      b <- ids[App](Shape(3, 3), 9, 8, 1, 8, 8, 1, 6, 6, 0)
+      m <- blockMask[App](p, b, 2, 9)
+      o <- read[App](m)
+    yield o
+
   agree("depthwise causal convolution"):
     for
       x <- const[App](Shape(1, 9, 6), data(54, 16)*)

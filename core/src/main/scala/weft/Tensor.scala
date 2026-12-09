@@ -67,6 +67,8 @@ object Tensor:
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Rope(x, offset, base, dims, scale))
   def attentionMask[R[_]](q: T, k: T, v: T, scale: Float, mask: T)(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.AttentionMask(q, k, v, scale, mask))
+  def blockMask[R[_]](picked: T, bounds: T, ratio: Int, len: Int)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : T ! R = node[R](Expr.BlockMask(picked, bounds, ratio, len))
   def take[R[_]](x: T, idx: T, axis: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Take(x, idx, axis))
   def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))

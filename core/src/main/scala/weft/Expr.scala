@@ -81,6 +81,10 @@ enum Expr:
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   /** attention where the query at row i sees key j only when `mask` [1, 1, n, T] (F32) is above 0.5: the sparse selection's */
   case AttentionMask(q: T, k: T, v: T, scale: Float, mask: T)
+  /** THE SPARSE SELECTION'S MASK: for each of n queries, which of `len` keys it sees, as 0/1 [1, 1, n, len]. picked [1, n, B]
+   * (0/1) says which of the B blocks of `ratio` tokens a query selected; bounds [n, 3] (I32) its end (it sees tokens before
+   * it), where its incomplete last block starts (always seen) and whether it selects (1) or sees all its past (0) */
+  case BlockMask(picked: T, bounds: T, ratio: Int, len: Int)
   /** the entries of x at the positions `idx` (I32, a vector) along `axis`: the other axes as they are */
   case Take(x: T, idx: T, axis: Int)
   case ArgMax(x: T)                                            // over the last axis, I32
@@ -227,6 +231,11 @@ object Expr:
               q.dtype == v.dtype && mask.dtype == DType.F32 =>
           Right(q.ty)
         case _ => err(s"masked attention: q ${q.shape}, k ${k.shape}, v ${v.shape}, mask ${mask.ty}")
+    case BlockMask(picked, bounds, ratio, len) =>
+      (ints(picked.shape), ints(bounds.shape)) match
+        case (Some(List(1, n, b)), Some(List(n2, 3))) if n == n2 && b * ratio <= len && picked.dtype == DType.F32 &&
+            bounds.dtype == DType.I32 => Right(Ty(DType.F32, Shape(1, 1, n, len)))
+        case _ => err(s"block mask: picked ${picked.ty}, bounds ${bounds.ty}, ratio $ratio, $len keys")
     case Take(x, idx, axis) =>
       if idx.dtype == DType.I32 && idx.shape.rank == 1 && axis >= 0 && axis < x.shape.rank then
         Right(Ty(x.dtype, Shape(x.shape.dims.updated(axis, idx.shape.dims.head))))

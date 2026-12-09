@@ -204,6 +204,16 @@ object Reference:
           val ex = scores.map(sc => math.exp(sc - mx))
           val z = ex.sum
           ex.indices.map(s => ex(s) / z * v((kv * t + seen(s)) * d + j)).sum }
+      case (Expr.BlockMask(tp, _, ratio, len), List(picked, bounds)) =>
+        val List(_, n, b) = sizes(tp, env): @unchecked
+        Vector.tabulate(n * len) { i =>
+          val (j, t) = (i / len, i % len)
+          val (end, lo, sparse) = (bounds(j * 3), bounds(j * 3 + 1), bounds(j * 3 + 2))
+          val causal = t < end
+          val attend =
+            if sparse == 0.0 then causal
+            else (t < b * ratio && picked(j * b + t / ratio) > 0.5) || (causal && t >= lo)
+          if attend then 1.0 else 0.0 }
       case (Expr.Take(tx, _, axis), List(x, idx)) =>
         val ds = sizes(tx, env)
         val (outer, n, inner) = (ds.take(axis).product, ds(axis), ds.drop(axis + 1).product)

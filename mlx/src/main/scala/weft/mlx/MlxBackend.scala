@@ -93,6 +93,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.AttentionMask(q, k, v, scale, mask) =>
         Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, Mlx.greater(arr(mask), typed(0.5f, Dtype.Float32)))
       case Expr.Take(x, idx, axis) => Mlx.take(arr(x), arr(idx), axis)
+      case Expr.BlockMask(picked, bounds, ratio, len) => blockMask(arr(picked), arr(bounds), ratio, len, dims(picked)(1), dims(picked)(2))
       case Expr.Sigmoid(x) => Mlx.sigmoid(arr(x))
       case Expr.Div(a, b) => Mlx.divide(arr(a), arr(b))
       case Expr.Sum(x, axis, keep) => Mlx.sum(arr(x), axis, keep)
@@ -214,6 +215,22 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
           val choice = Mlx.reshape(Mlx.categorical(Mlx.multiply(kept, inv), -1), m, 1)
           Mlx.reshape(Mlx.takeAlong(ids, choice, -1), m)
     Mlx.reshape(Mlx.astype(out, Dtype.Int32), dimsOf(ty.shape)*)
+
+  /** the sparse selection's mask, built on the device from the compact host data (as mlx-scala's `sparseMask`) */
+  private def blockMask(picked: Arr, bounds: Arr, ratio: Int, len: Int, n: Int, b: Int)(using Scope): Arr =
+    val perToken = Mlx.reshape(Mlx.multiply(Mlx.expandDims(picked, -1), Mlx.floats(Array.fill(ratio)(1f), 1, 1, 1, ratio)),
+      1, n, b * ratio)
+    val selected = if len > b * ratio then Mlx.concatenate(Seq(perToken, Mlx.zeros(Seq(1, n, len - b * ratio), Dtype.Float32)), -1)
+      else perToken
+    def column(c: Int) = Mlx.reshape(Mlx.slice(bounds, Seq(0, c), Seq(n, c + 1)), 1, n, 1)
+    val tokens = Mlx.ints(Array.tabulate(len)(identity), 1, 1, len)
+    val one = Mlx.scalar(1f)
+    val causal = Mlx.astype(Mlx.greater(column(0), tokens), Dtype.Float32)
+    val inTail = Mlx.multiply(Mlx.subtract(one, Mlx.astype(Mlx.greater(column(1), tokens), Dtype.Float32)), causal)
+    val sparse = Mlx.astype(column(2), Dtype.Float32)
+    val sparseAttend = Mlx.astype(Mlx.greater(Mlx.add(selected, inTail), Mlx.scalar(0.5f)), Dtype.Float32)
+    val attend = Mlx.add(Mlx.multiply(Mlx.subtract(one, sparse), causal), Mlx.multiply(sparse, sparseAttend))
+    Mlx.reshape(Mlx.astype(Mlx.greater(attend, Mlx.scalar(0.5f)), Dtype.Float32), 1, 1, n, len)
 
   /** a weight of the files, its type checked against the one the program declared */
   private def weight(name: String, ty: Ty)(using Scope): Arr =
