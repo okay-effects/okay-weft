@@ -11,15 +11,16 @@ import java.util.concurrent.Executors
 
 /** THE MODEL SERVER: an OpenAI-compatible HTTP door (`/v1/models`, `/v1/chat/completions`, streaming by SSE) over
  * the Weft program, so any agent that speaks that API can use a model run by Weft. One model resident; a request for
- * another loads it and frees the first. Greedy decoding only (sampling parameters are accepted and ignored). */
-final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
-  private var engine: Engine | Null = null
+ * another loads it and frees the first. `batch`: requests run TOGETHER (SPEC §16, `BatchEngine`: the weights read once
+ * for all running requests, no prefix reuse); else one at a time with the conversation's prefix reused. */
+final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch: Boolean = false):
+  private var engine: Generator | Null = null
   private val server = HttpServer.create(InetSocketAddress(host, port), 0)
   server.setExecutor(Executors.newCachedThreadPool())
 
   def boundPort: Int = server.getAddress.getPort
 
-  private def engineFor(model: String): Engine = synchronized {
+  private def engineFor(model: String): Generator = synchronized {
     val e = engine
     val want = if model.isEmpty then initial else model
     if e != null && (e.name == want || want == initial && e.name == initial) then e
@@ -27,7 +28,7 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1"):
       if e != null then e.close()
       engine = null
       val dir = Main.resolve(want)
-      val loaded = Engine(want, dir)
+      val loaded = if batch then BatchEngine(want, dir) else Engine(want, dir)
       engine = loaded
       loaded
   }
@@ -133,9 +134,10 @@ object Serve:
     (re.replaceAllIn(text, "").trim, calls)
 
   def main(args: Array[String]): Unit =
-    val model = args.headOption.getOrElse(sys.error("usage: weft serve <model> [--port N] [--host H]"))
+    val model = args.headOption.getOrElse(sys.error("usage: weft serve <model> [--port N] [--host H] [--batch]"))
     def flag(n: String) = args.indexOf(n) match { case -1 => None; case i => args.lift(i + 1) }
-    val s = Serve(model, flag("--port").map(_.toInt).getOrElse(8080), flag("--host").getOrElse("127.0.0.1"))
+    val s = Serve(model, flag("--port").map(_.toInt).getOrElse(8080), flag("--host").getOrElse("127.0.0.1"),
+      args.contains("--batch"))
     s.start()
     System.err.println(s"[weft] serving $model on http://${flag("--host").getOrElse("127.0.0.1")}:${s.boundPort}/v1")
     Thread.currentThread.join()

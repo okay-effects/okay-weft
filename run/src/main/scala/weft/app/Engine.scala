@@ -13,7 +13,7 @@ import java.nio.file.{Files, Path}
 /** A MODEL LOADED FOR USE: its files on the MLX backend, its chat template. Generation is the Weft program of
  * `Decoder`; this is the host that builds the backend and chooses the handlers (SPEC §3.3). One generation at a time:
  * MLX's stream is one, and the backend is one resource. */
-final class Engine(val name: String, val dir: Path):
+final class Engine(val name: String, val dir: Path) extends Generator:
   val chat: Chat = Chat.load(dir)
   val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)

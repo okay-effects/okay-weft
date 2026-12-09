@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # weft: run a model (weft run <model> <prompt>), serve it (weft serve <model>), chat with it (weft chat [model]),
-# list the models in the HuggingFace cache (weft models), measure (weft bench <model>).
+# list the models in the HuggingFace cache (weft models), measure (weft bench <model>, weft bench-batch <model>).
 # The classpath is exported by sbt once and kept in target/weft.classpath (delete it after changing the code).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,6 +12,7 @@ lib="${MLX_SCALA_LIB:-$root/../mlx-scala/native-lib/out/lib}"
 cmd="${1:-}"
 case "$cmd" in
   bench) shift; main=weft.app.Bench ;;
+  bench-batch) shift; main=weft.app.BatchBench ;;
   *) main=weft.app.Main ;;
 esac
 exec java --enable-native-access=ALL-UNNAMED -Dokm.lib="$lib/libokm.dylib" -Xss16m -cp "$(cat "$cp_file")" "$main" "$@"
