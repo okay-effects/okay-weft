@@ -764,4 +764,4 @@ What Weft does of the optimizations okay-mlx has, and what it does not, said pla
 | hot experts (an expert cache, read-ahead) | no — a `Pages`-like tier effect for expert weights is the design (§15.1), not written |
 | MTP drafts, repeat-lookup guesses (speculative decoding) | no |
 | batched decode (`stepMany`), LoRA adapters | no |
-| per-step overhead | open: the graph is rebuilt in Scala for each token (~1000–3000 nodes); a step's graph differs from the last only in offsets, so a compiled step replayed with new inputs is the fix; it is why the small models are at 0.5×, the large ones at ~1× or 0.5× (the MoE's many small nodes) |
+| per-step overhead | open, and my first diagnosis was wrong: building the 2293 nodes of a 35B token in Scala costs ~2 ms of the 19 ms a token (`NullBench`: no backend); the rest is MLX dispatching each node. The fix is fewer nodes, not a replayed graph: fusing peepholes in the MLX handler (the experts' gate-up-down as one, norm and projection runs, `mx.compile` of the elementwise tails), as mlx-scala does by hand |
