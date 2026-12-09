@@ -8,7 +8,7 @@ import weft.*
 /** A decoder-only transformer's shape, from its config.json: the Qwen3, Qwen2, Llama and Mistral families */
 final case class DecoderConfig(
     hidden: Int, intermediate: Int, layers: Int, heads: Int, kvHeads: Int, headDim: Int, vocab: Int, ropeTheta: Float,
-    eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean)
+    eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, layerMap: Vector[Int] = Vector.empty)
 
 object DecoderConfig:
   val families = Set("qwen3", "qwen2", "llama", "mistral")
@@ -19,11 +19,15 @@ object DecoderConfig:
       sys.error("an unquantized model: this program reads MLX-quantized weights (quantization in config.json)"))
     val eos = j.field("eos_token_id").map(e => scala.util.Try(Set(e.int)).getOrElse(e.list.map(_.int).toSet))
     val heads = j("num_attention_heads").int
-    DecoderConfig(j("hidden_size").int, j("intermediate_size").int, j("num_hidden_layers").int,
+    // A LOOPED OR CUT MODEL (`okay_layer_map`, as mlx-scala's): application i runs the weights of layer map(i) of the
+    // files — a layer's weights serve several applications, each with its own cache; `layers` counts applications
+    val map = j.field("okay_layer_map").map(_.list.map(_.int)).getOrElse(Vector.empty)
+    DecoderConfig(j("hidden_size").int, j("intermediate_size").int,
+      if map.nonEmpty then map.size else j("num_hidden_layers").int,
       heads, j("num_key_value_heads").int, j.field("head_dim").map(_.int).getOrElse(j("hidden_size").int / heads),
       j("vocab_size").int,
       j("rope_theta").double.toFloat, j("rms_norm_eps").double.toFloat, q("group_size").int, q("bits").int,
-      eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean))
+      eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean), map)
 
 /** HOW A TOKEN IS CHOSEN: greedily (temperature 0), or drawn from softmax(logits / temperature) among the `topK`
  * likeliest (0: all) and of them the smallest set reaching `topP` (1: all). `seed` makes the run reproducible: step i
@@ -261,6 +265,8 @@ object Decoder:
       embed <- lin("model.embed_tokens")
       norm <- w("model.norm.weight")
       head <- if cfg.tiedHead then pure(embed) else lin("lm_head")
-      layers <- (0 until cfg.layers).foldLeft(pure(Vector.empty[Layer]): Vector[Layer] ! R)((acc, i) =>
-        acc.flatMap(v => layer(i).map(v :+ _)))
-    yield new Decoder(cfg, embed, norm, head, layers, embed.scales.dtype)
+      // each distinct layer of the files read once; an application is the layer its map names (itself without a map)
+      applications = if cfg.layerMap.isEmpty then (0 until cfg.layers).toVector else cfg.layerMap
+      read <- applications.distinct.foldLeft(pure(Map.empty[Int, Layer]): Map[Int, Layer] ! R)((acc, i) =>
+        acc.flatMap(m => layer(i).map(l => m + (i -> l))))
+    yield new Decoder(cfg, embed, norm, head, applications.map(read), embed.scales.dtype)

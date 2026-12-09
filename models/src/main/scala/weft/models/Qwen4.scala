@@ -131,8 +131,13 @@ object NGram:
 /** a PLE layer's state: the last tokens (the n-gram's context) and the short convolution's window */
 final case class PleState(tokens: Vector[Int], window: Option[T])
 
-/** Qwen4's state: the layers' (KV buffers, convolution windows and delta states, as Qwen3.5's) and each PLE layer's */
-final case class Qwen4State(base: HybridState, ple: Map[Int, PleState])
+/** a full layer's INDEXER state: the raw index key of every position [1, cap, d] (a buffer), and the keys of the
+ * complete blocks [1, 1, B, d] (the mean of a block's raw keys, normed, rotated), made when a context first needs them */
+final case class IndexState(raw: T, blocks: Option[T], count: Int)
+
+/** Qwen4's state: the layers' (KV buffers, convolution windows and delta states, as Qwen3.5's), each PLE layer's and
+ * each full layer's indexer */
+final case class Qwen4State(base: HybridState, ple: Map[Int, PleState], index: Map[Int, IndexState])
 
 /** a hyper-connection's weights: the streams' norm (1 + w), the mixing's two projections, the injection (the weights
  * the branch's output goes back into the streams with) */
@@ -162,13 +167,15 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
   private def tensors(st: HybridState): List[T] = st.layers.toList.flatMap {
     case LayerState.Kv(k, v) => List(k, v)
     case LayerState.Lin(c, d) => List(c, d) }
-  private def held(st: Qwen4State): List[T] = tensors(st.base) ++ st.ple.values.flatMap(_.window)
+  private def held(st: Qwen4State): List[T] =
+    tensors(st.base) ++ st.ple.values.flatMap(_.window) ++ st.index.values.flatMap(x => x.raw :: x.blocks.toList)
   def keep(st: Qwen4State): List[T] = held(st)
   def length(st: Qwen4State): Int = st.base.len
   /** recurrent states cannot go back: only to where they are */
   def cut(st: Qwen4State, len: Int): Option[Qwen4State] = if len == st.base.len then Some(st) else None
 
   private def kvTy(cap: Int) = Ty(dtype, Shape(1, kvHeads, cap, headDim))
+  private def rawTy(cap: Int) = Ty(dtype, Shape(1, cap, indexerHeadDim))
   def fresh[R[_]](capacity: Int, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): Qwen4State ! R =
     val cap = (capacity + 255) / 256 * 256
     seq[LayerState, R]((0 until layers).toVector.map { i =>
@@ -178,9 +185,11 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
         yield LayerState.Lin(c, d)
       else for k <- Tensor.zeros[R](kvTy(cap)); v <- Tensor.zeros[R](kvTy(cap)) yield LayerState.Kv(k, v) })
       .flatMap { ls =>
+      seq[(Int, IndexState), R]((0 until layers).filterNot(isLinear).toVector.map(i =>
+        Tensor.zeros[R](rawTy(cap)).map(r => i -> IndexState(r, None, 0)))).flatMap { ix =>
         val st = Qwen4State(HybridState(ls, 0, cap),
-          ples.keys.map(i => i -> PleState(Vector.fill(ngramSize - 1)(ngramEos), None)).toMap)
-        Tensor.sweep[R]((held(st) ++ extra)*).map(_ => st) }
+          ples.keys.map(i => i -> PleState(Vector.fill(ngramSize - 1)(ngramEos), None)).toMap, ix.toMap)
+        Tensor.sweep[R]((held(st) ++ extra)*).map(_ => st) } }
 
   /** room for `need` positions in the key buffers (256 at a time), what they hold copied over */
   private def ensure[R[_]](st: Qwen4State, need: Int, extra: List[T])(
@@ -195,11 +204,20 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
           kept <- Tensor.slice[R](old, List(0, 0, 0, 0), List(1, kvHeads, b.len, headDim))
           grown <- if b.len == 0 then pure(z) else Tensor.sliceUpdate[R](z, kept, List(0, 0, 0, 0))
         yield grown
-      seq[LayerState, R](b.layers.map {
-        case LayerState.Kv(k, v) => for k2 <- bigger(k); v2 <- bigger(v) yield LayerState.Kv(k2, v2)
-        case l => pure(l) }).flatMap { ls =>
-        val next = st.copy(base = HybridState(ls, b.len, cap))
-        Tensor.sweep[R]((held(next) ++ extra)*).map(_ => next) }
+      def biggerRaw(old: T): T ! R =
+        for
+          z <- Tensor.zeros[R](rawTy(cap))
+          kept <- Tensor.slice[R](old, List(0, 0, 0), List(1, b.len, indexerHeadDim))
+          grown <- if b.len == 0 then pure(z) else Tensor.sliceUpdate[R](z, kept, List(0, 0, 0))
+        yield grown
+      for
+        ls <- seq[LayerState, R](b.layers.map {
+          case LayerState.Kv(k, v) => for k2 <- bigger(k); v2 <- bigger(v) yield LayerState.Kv(k2, v2)
+          case l => pure(l) })
+        ix <- seq[(Int, IndexState), R](st.index.toVector.map((i, x) => biggerRaw(x.raw).map(r => i -> x.copy(raw = r))))
+        next = st.copy(base = HybridState(ls, b.len, cap), index = ix.toMap)
+        _ <- Tensor.sweep[R]((held(next) ++ extra)*)
+      yield next
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
@@ -297,10 +315,13 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     yield (out, LayerState.Lin(conv, state))
 
   /** the full-attention layer on xn [1, n, H] at `offset`: queries with an output gate, q and k normed per head,
-   * partial RoPE, attention over the cache (dense: the indexer selects only past 2048 tokens) */
-  private def full[R[_]](w: FullW4, xn: T, kv: LayerState.Kv, offset: Int, n: Int)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState.Kv) ! R =
+   * partial RoPE, attention over the cache — causal while the context's complete blocks (of `indexerCompress`
+   * tokens) number no more than the indexer's budget; past that, only the blocks the indexer scores highest and the
+   * tokens of the incomplete last block */
+  private def full[R[_]](w: FullW4, xn: T, kv: LayerState.Kv, ix: IndexState, offset: Int, n: Int)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState.Kv, IndexState) ! R =
     val scale = (1.0 / math.sqrt(headDim)).toFloat
+    val sparse = (offset + n) / indexerCompress > indexerBudget / indexerCompress
     for
       qx <- lin[R](w.q, xn)
       kx <- lin[R](w.k, xn)
@@ -322,13 +343,94 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       vb <- Tensor.sliceUpdate[R](kv.v, v, List(0, 0, offset, 0))
       keys <- Tensor.slice[R](kb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
       values <- Tensor.slice[R](vb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
-      a <- Tensor.attention[R](q, keys, values, scale, causal = n > 1)
+      // the indexer's raw key of every position, kept always: a long context's blocks are made from them
+      qkI <- lin[R](w.indexQk, xn)
+      qk4 <- Tensor.reshape[R](qkI, Shape(1, n, indexerHeads + indexerKvHeads, indexerHeadDim))
+      rawSl <- Tensor.slice[R](qk4, List(0, 0, indexerHeads, 0),
+        List(1, n, indexerHeads + indexerKvHeads, indexerHeadDim))
+      rawNew <- Tensor.reshape[R](rawSl, Shape(1, n, indexerHeadDim))
+      raw <- Tensor.sliceUpdate[R](ix.raw, rawNew, List(0, offset, 0))
+      ix1 = ix.copy(raw = raw)
+      r <- if !sparse then Tensor.attention[R](q, keys, values, scale, causal = n > 1).map((_, ix1))
+        else sparseAttention[R](w, q, keys, values, qk4, ix1, offset, n, scale)
+      (a, ix2) = r
       at <- Tensor.transpose[R](a, 0, 2, 1, 3)
       af <- Tensor.reshape[R](at, Shape(1, n, heads * headDim))
       sg <- Tensor.sigmoid[R](gate)
       gated <- Tensor.mul[R](af, sg)
       out <- lin[R](w.o, gated)
-    yield (out, LayerState.Kv(kb, vb))
+    yield (out, LayerState.Kv(kb, vb), ix2)
+
+  /** the keys of the complete blocks, made up to `complete` (the mean of a block's raw keys, normed, rotated at the
+   * block's first position) */
+  private def blockKeys[R[_]](w: FullW4, ix: IndexState, complete: Int)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    val (ratio, d) = (indexerCompress, indexerHeadDim)
+    ix.blocks match
+      case Some(b) if ix.count == complete => pure(b)
+      case old =>
+        val from = if old.isEmpty then 0 else ix.count
+        val m = complete - from
+        for
+          rawSlice <- Tensor.slice[R](ix.raw, List(0, from * ratio, 0), List(1, complete * ratio, d))
+          r4 <- Tensor.reshape[R](rawSlice, Shape(1, m, ratio, d))
+          rf <- Tensor.cast[R](r4, DType.F32)
+          s <- Tensor.sum[R](rf, 2)
+          mean <- Tensor.scale[R](s, 1f / ratio)
+          mc <- Tensor.cast[R](mean, dtype)
+          nm <- headNorm[R](mc, w.indexKNorm)
+          f4 <- Tensor.reshape[R](nm, Shape(1, 1, m, d))
+          fresh <- Tensor.rope[R](f4, from, ropeTheta, ropeDims, ratio.toFloat)
+          all <- old.fold(pure(fresh))(o => Tensor.concat[R](List(o, fresh), 2))
+        yield all
+
+  /** attention under the sparse selection: the indexer scores each complete block for each query (relu(q · block key)
+   * summed over its heads, over √d); the scores come to the host, which picks the `topk` best blocks of each query */
+  private def sparseAttention[R[_]](w: FullW4, q: T, keys: T, values: T, qk4: T, ix: IndexState, offset: Int, n: Int,
+      scale: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, IndexState) ! R =
+    val (ratio, d) = (indexerCompress, indexerHeadDim)
+    val len = offset + n
+    val complete = len / ratio
+    val topk = indexerBudget / ratio
+    for
+      blocks <- blockKeys[R](w, ix, complete)
+      qh <- Tensor.slice[R](qk4, List(0, 0, 0, 0), List(1, n, indexerHeads, d))
+      qn <- headNorm[R](qh, w.indexQNorm)
+      qt <- Tensor.transpose[R](qn, 0, 2, 1, 3)
+      qr <- Tensor.rope[R](qt, offset, ropeTheta, ropeDims)
+      qf <- Tensor.cast[R](qr, DType.F32)
+      q2 <- Tensor.reshape[R](qf, Shape(1, indexerHeads * n, d))
+      bf <- Tensor.cast[R](blocks, DType.F32)
+      b3 <- Tensor.reshape[R](bf, Shape(1, complete, d))
+      bt <- Tensor.transpose[R](b3, 0, 2, 1)
+      s0 <- Tensor.matmul[R](q2, bt)
+      sr <- Tensor.relu[R](s0)
+      s4 <- Tensor.reshape[R](sr, Shape(1, indexerHeads, n, complete))
+      total <- Tensor.sum[R](s4, 1)
+      root <- Tensor.const[R](Shape(1, 1, 1), math.sqrt(d).toFloat)
+      scores <- Tensor.div[R](total, root)
+      host <- Tensor.read[R](scores)
+      a <-
+        if n == 1 then
+          // a decode step: the tokens of the best blocks and of the incomplete last block, taken from the cache
+          val best = host.indices.sortBy(i => -host(i)).take(topk)
+          val positions = best.flatMap(b => (0 until ratio).map(b * ratio + _)) ++ (complete * ratio until len)
+          for
+            at <- Tensor.ids[R](Shape(positions.length), positions*)
+            ks <- Tensor.take[R](keys, at, 2)
+            vs <- Tensor.take[R](values, at, 2)
+            o <- Tensor.attention[R](q, ks, vs, scale, causal = false)
+          yield o
+        else
+          // a chunk: each query sees its selection and its incomplete last block, or all its past
+          val (picked, bounds) = Qwen4.selection(host, n, complete, offset, ratio, topk)
+          for
+            p <- Tensor.const[R](Shape(1, n, complete), picked*)
+            b <- Tensor.ids[R](Shape(n, 3), bounds*)
+            mask <- Tensor.blockMask[R](p, b, ratio, len)
+            o <- Tensor.attentionMask[R](q, keys, values, scale, mask)
+          yield o
+    yield (a, ix.copy(blocks = Some(blocks), count = complete))
 
   /** the mixture of experts on x [1, n, H]: routed (softmax, the k largest, renormalised), plus a gated shared expert */
   private def moe[R[_]](m: Moe4, x: T, n: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -405,7 +507,7 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
 
   /** one layer on the streams x [1, n, hc·H], its state moved on */
   private def block[R[_]](i: Int, x0: T, st: Qwen4State, ids: Vector[Int], n: Int)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState, Option[PleState]) ! R =
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState, Option[PleState], Option[IndexState]) ! R =
     val b = blocks(i)
     val offset = st.base.len
     for
@@ -417,42 +519,60 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       mg <- hyper[R](b.attnHyper, x, n)
       branch <- b.mixer match
         case Left(w) => st.base.layers(i) match
-          case l: LayerState.Lin => linear[R](w, mg._1, l, n).map((o, s) => (o, s: LayerState))
+          case l: LayerState.Lin => linear[R](w, mg._1, l, n).map((o, s) => (o, s: LayerState, None: Option[IndexState]))
           case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
         case Right(w) => st.base.layers(i) match
-          case kv: LayerState.Kv => full[R](w, mg._1, kv, offset, n).map((o, s) => (o, s: LayerState))
+          case kv: LayerState.Kv =>
+            full[R](w, mg._1, kv, st.index(i), offset, n).map((o, s, ix) => (o, s: LayerState, Some(ix): Option[IndexState]))
           case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
       a <- back[R](x, branch._1, mg._2.get, n)
       mg2 <- hyper[R](b.mlpHyper, a, n)
       m <- moe[R](b.moe, mg2._1, n)
       out <- back[R](a, m, mg2._2.get, n)
-    yield (out, branch._2, pr._2)
+    yield (out, branch._2, pr._2, branch._3)
 
-  def step[R[_]](ids: T, st0: Qwen4State, extra: List[T] = Nil)(
+  /** the tokens `hostIds` (one chunk) fed after the state's positions: the streams after the last layer [1, n, hc·H]
+   * and the state moved on */
+  private def chunkStreams[R[_]](hostIds: Vector[Int], st0: Qwen4State, extra: List[T])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R =
-    val n = ids.shape.dims(1).value.get.toInt
+    val n = hostIds.length
     val offset = st0.base.len
-    def layerLoop(i: Int, h: T, st: Qwen4State, hostIds: Vector[Int]): (T, Qwen4State) ! R =
+    def layerLoop(i: Int, h: T, st: Qwen4State): (T, Qwen4State) ! R =
       if i == layers then pure((h, st))
       else
-        block[R](i, h, st, hostIds, n).flatMap { (out, ls, pl) =>
+        block[R](i, h, st, hostIds, n).flatMap { (out, ls, pl, ix) =>
           val next = st.copy(base = st.base.copy(layers = st.base.layers.updated(i, ls)),
-            ple = pl.fold(st.ple)(p => st.ple.updated(i, p)))
-          Tensor.sweep[R]((out :: held(next) ++ extra)*).flatMap(_ => layerLoop(i + 1, out, next, hostIds)) }
+            ple = pl.fold(st.ple)(p => st.ple.updated(i, p)), index = ix.fold(st.index)(x => st.index.updated(i, x)))
+          Tensor.sweep[R]((out :: held(next) ++ extra)*).flatMap(_ => layerLoop(i + 1, out, next)) }
     for
-      hostIds <- Tensor.readInts[R](ids)
+      ids <- Tensor.ids[R](Shape(1, n), hostIds*)
       st <- ensure[R](st0, offset + n, ids :: extra)
       e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, if embed.group == 0 then group else embed.group,
         if embed.bits == 0 then bits else embed.bits)
       streams <- Tensor.concat[R](List.fill(hcCount)(e), 2)
       _ <- Tensor.sweep[R]((streams :: held(st) ++ extra)*)
-      r <- layerLoop(0, streams, st, hostIds)
+      r <- layerLoop(0, streams, st)
+    yield (r._1, r._2.copy(base = r._2.base.copy(len = offset + n)))
+
+  def step[R[_]](ids: T, st0: Qwen4State, extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R =
+    // a long prompt goes through in chunks: the sparse selection's mask is chunk × context
+    def feed(chunks: List[Vector[Int]], st: Qwen4State): (T, Qwen4State) ! R = chunks match
+      case Nil => Throws.raise[ShapeError, R](ShapeError("no tokens fed"))
+      case last :: Nil => chunkStreams[R](last, st, extra)
+      case c :: rest =>
+        chunkStreams[R](c, st, extra).flatMap((h, next) =>
+          Tensor.sweep[R]((held(next) ++ extra)*).flatMap(_ => feed(rest, next)))
+    for
+      hostIds <- Tensor.readInts[R](ids)
+      r <- feed(hostIds.grouped(Qwen4.chunk).toList, st0)
       (h, st1) = r
+      n = h.shape.dims(1).value.get.toInt
       last <- if n == 1 then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, streamDim))
       mixed <- hyper[R](mixer, last, 1)
       logits <- lin[R](head, mixed._1)
       _ <- Tensor.sweep[R]((logits :: held(st1) ++ extra)*)
-    yield (logits, st1.copy(base = st1.base.copy(len = offset + n)))
+    yield (logits, st1)
 
   /** B sequences, one token each: the meaning is B calls of `step` (the weights are not yet read once for all) */
   def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
@@ -552,3 +672,26 @@ object Qwen4:
    * not loaded: the tables stay on the disk (`TableTier`) */
   def loaded(name: String): Boolean =
     name.startsWith("language_model.") && !name.contains(".ngram_embedding.shards.")
+
+  /** a prompt is fed in chunks of this many tokens */
+  val chunk = 512
+
+  /** WHAT EACH QUERY OF A CHUNK SELECTS: from the indexer's scores [n][B] (flat) of the B complete blocks, for the n
+   * queries at positions offset.. — the blocks it selects [n][B] (0/1) and its bounds (end, where its incomplete last
+   * block starts, whether it selects at all: only when its complete blocks outnumber `topk`, else it sees all its
+   * past). A query selects the blocks scoring above its topk-th highest (ties all taken), among those it can see */
+  def selection(scores: Vector[Float], n: Int, blocks: Int, offset: Int, ratio: Int, topk: Int): (Vector[Float], Vector[Int]) =
+    val picked = Array.fill(n * blocks)(0f)
+    val bounds = Array.ofDim[Int](n * 3)
+    for j <- 0 until n do
+      val end = offset + j + 1
+      val visible = end / ratio
+      val sparse = visible > topk
+      bounds(j * 3) = end
+      bounds(j * 3 + 1) = visible * ratio
+      bounds(j * 3 + 2) = if sparse then 1 else 0
+      if sparse then
+        val row = Array.tabulate(blocks)(b => if b < visible then scores(j * blocks + b) else Float.NegativeInfinity)
+        val threshold = row.sorted.apply(blocks - topk)
+        for b <- 0 until blocks do if row(b) > threshold - 1e-6f then picked(j * blocks + b) = 1f
+    (picked.toVector, bounds.toVector)

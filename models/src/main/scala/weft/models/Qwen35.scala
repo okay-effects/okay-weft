@@ -383,7 +383,20 @@ trait LmFamily:
 object LmFamily:
   /** the families this program runs, by `model_type` */
   val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe" + "qwen4_moe"
+  /** the family a config.json names: a PROGRAM of the model's own (`okay_program`: {"jar", "class"} — a class
+   * extending `LmFamily` with a constructor of the config's text, made by `weft create program`) or a built-in one */
   def parse(configText: String): LmFamily =
+    Json.fromText(configText).field("okay_program") match
+      case Some(p) =>
+        val jar = java.nio.file.Path.of(p("jar").string)
+        val loader = java.net.URLClassLoader(Array(jar.toUri.toURL), getClass.getClassLoader)
+        loader.loadClass(p("class").string).getConstructor(classOf[String]).newInstance(configText)
+          .asInstanceOf[LmFamily]
+      case None => builtin(configText)
+
+  /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's
+   * ordinary meaning, with the program's changes around it) */
+  def builtin(configText: String): LmFamily =
     val t = Json.fromText(configText)("model_type").string
     if t == "qwen3_5" || t == "qwen3_5_moe" then
       val c = Qwen35Config.parse(configText)

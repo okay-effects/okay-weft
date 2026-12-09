@@ -62,4 +62,24 @@ class Qwen4Suite extends munit.FunSuite:
         val text = Chat.load(dir).tokenizer.decode(got)
         println("answer: " + text)
         assertEquals(text.trim, "17 × 23 equals 391.")
+
+      // a prompt of 12341 tokens: past 2048 the indexer selects blocks (the sparse path); the reference is mlx_vlm's
+      val longFile = Path.of(sys.props("user.home"), "work/my/okay-desk-private/qwen4/long_ref.json")
+      if Files.exists(longFile) then
+        test("Qwen4: a long prompt (12341 tokens, the indexer's sparse selection) agrees with the reference"):
+          val lr = Json.fromText(Files.readString(longFile))
+          val lids = lr("ids").list.map(_.int).toVector
+          val ltop = lr("top8").list.map(p => (p.list.head.int, p.list(1).double)).toVector
+          val lanswer = lr("answer").list.map(_.int).toVector
+          val b = backend()
+          val t0 = System.nanoTime()
+          val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+            _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](b)(
+            family.load[Streaming](cat).flatMap(_.generate[Streaming](lids, 8, family.eos))))) ) match
+            case Right(a) => a
+            case Left(e) => fail(e.message)
+          b.close()
+          println(f"long prompt + 8 tokens: ${(System.nanoTime() - t0) / 1e9}%.1f s")
+          println("weft: " + got.mkString(" ") + "  ref: " + lanswer.take(8).mkString(" "))
+          assertEquals(got.take(2), lanswer.take(2))
     case _ => test("Qwen4 (not in the cache)")(println("skipped"))

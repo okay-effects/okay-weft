@@ -34,7 +34,7 @@ object Main:
     if !Files.isDirectory(cache) then Vector.empty
     else
       val names = Files.list(cache).toArray.map(_.asInstanceOf[Path].getFileName.toString)
-      names.filter(n => n.startsWith("models--") && !n.startsWith("models--local--") && !n.contains("Embedding")).map(_.stripPrefix("models--")
+      names.filter(n => n.startsWith("models--") && !n.contains("Embedding")).map(_.stripPrefix("models--")
         .replaceFirst("--", "/")).sorted.toVector
 
   /** the models of the cache this program runs: a decoder family, quantized, its layers as the files hold them */
@@ -42,12 +42,14 @@ object Main:
     Models.snapshot(r).exists { d =>
       scala.util.Try {
         val j = Json.fromText(Files.readString(d.resolve("config.json")))
+        // a layer map is the Decoder families' (Qwen3, Qwen2, Llama, Mistral)
         LmFamily.supported(j("model_type").string) && j.field("quantization").isDefined &&
-          j.field("okay_layer_map").isEmpty }.getOrElse(false) } }
+          (j.field("okay_layer_map").isEmpty || DecoderConfig.families(j("model_type").string)) }.getOrElse(false) } }
 
   def main(args: Array[String]): Unit = args.toList match
     case "models" :: _ => runnable().foreach(println)
     case "serve" :: rest => Serve.main(rest.toArray)
+    case "create" :: rest => Create.main(rest.toArray)
     case "chat" :: rest => Shell.main(rest.toArray)
     case "run" :: model :: rest =>
       val max = flag(rest, "--max").map(_.toInt).getOrElse(256)
