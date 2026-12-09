@@ -22,9 +22,19 @@ enum Expr:
   case Ids(data: Vector[Int], shape: Shape)                    // I32: token ids
   case Zeros(ty: Ty)
   case Weight(name: String, ty: Ty)                            // a tensor of the model's files, by name
+  /** a norm weight as Qwen4 has it: 1 + w in float32, made once from the file's `ty` (a weight: never swept) */
+  case CentredWeight(name: String, ty: Ty)
+  /** rows `from` until `to` (axis 0) of a tensor of the files — a fused projection's part (Phi-3's qkv and gate-up); `full`
+   * is the type the file holds. Made once, like a weight (not swept) */
+  case WeightRows(name: String, full: Ty, from: Int, to: Int)
+  /** the tensors `names` of the files, each of type `one`, stacked along a new axis 0: [E, ..one] — the experts of a layer
+   * the files keep apart (`experts.0.gate_proj`, …). Made once, like a weight (not swept) */
+  case WeightStack(names: Vector[String], one: Ty)
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
   case Silu(x: T)
+  /** the tanh approximation of GELU (Gemma's activation): x · σ(2√(2/π)(x + 0.044715x³)) */
+  case GeluApprox(x: T)
   case Relu(x: T)
   case Softmax(x: T)                                           // over the last axis
   case RmsNorm(x: T, weight: T, eps: Float)                    // over the last axis; weight: [D]
@@ -74,8 +84,11 @@ enum Expr:
    * w [E, N, K*bits/32], scales and biases [E, N, K/group]. x [1, n, j, 1, K] with j = 1 (one input for all k) or j = k
    * (an input for each), idx [1, n, k] (I32) -> [1, n, k, 1, N] */
   case GatherQMatMul(x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)
-  /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
-  case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
+  /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are. `freqs` (dims/2 numbers; empty:
+   * base^(-2j/dims)) are the angle steps a position turns each pair by — Llama 3's scaled frequencies, Phi-3's
+   * long-rope factors — and `mscale` multiplies the rotation (Phi-3's attention factor) */
+  case Rope(x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f, freqs: Vector[Float] = Vector.empty,
+      mscale: Float = 1f)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   /** B ROWS, EACH ITS OWN POSITION (SPEC §16.2): RoPE of x [B, H, n, D] where row b begins at position `offsets(b)` */
   case RopeRows(x: T, offsets: List[Int], base: Float, dims: Int = 0)
@@ -84,6 +97,14 @@ enum Expr:
   /** attention of B rows, each over its own length: q [B, H, 1, D], k and v [B, Hkv, cap, D]; row b reads the first
    * `lens(b)` positions of its keys and values (GQA) */
   case AttendRows(q: T, k: T, v: T, scale: Float, lens: List[Int])
+  /** attention where the query at row i sees key j only when `mask` [1, 1, n, T] (F32) is above 0.5: the sparse selection's */
+  case AttentionMask(q: T, k: T, v: T, scale: Float, mask: T)
+  /** THE SPARSE SELECTION'S MASK: for each of n queries, which of `len` keys it sees, as 0/1 [1, 1, n, len]. picked [1, n, B]
+   * (0/1) says which of the B blocks of `ratio` tokens a query selected; bounds [n, 3] (I32) its end (it sees tokens before
+   * it), where its incomplete last block starts (always seen) and whether it selects (1) or sees all its past (0) */
+  case BlockMask(picked: T, bounds: T, ratio: Int, len: Int)
+  /** the entries of x at the positions `idx` (I32, a vector) along `axis`: the other axes as they are */
+  case Take(x: T, idx: T, axis: Int)
   case ArgMax(x: T)                                            // over the last axis, I32
   /** a token drawn from softmax(x / temperature) over the last axis, among the topK likeliest (0: all) and of them the
    * smallest set reaching topP (1: all): I32. The draw is a function of `seed`, so a run is reproducible. Its meaning
@@ -108,6 +129,13 @@ object Expr:
         case _ => err(s"ids of ${data.length} numbers are not of shape $shape")
     case Zeros(ty) => Right(ty)
     case Weight(_, ty) => Right(ty)
+    case WeightRows(_, full, from, to) =>
+      full.shape.dims.headOption.flatMap(_.value) match
+        case Some(rows) if 0 <= from && from < to && to <= rows => Right(Ty(full.dtype, Shape(Dim.lit(to - from) :: full.shape.dims.tail)))
+        case _ => err(s"rows $from until $to of ${full.shape}")
+    case WeightStack(names, one) =>
+      if names.nonEmpty then Right(Ty(one.dtype, Shape(Dim.lit(names.length) :: one.shape.dims))) else err("a stack of no tensors")
+    case CentredWeight(_, ty) => if isFloat(ty.dtype) then Right(Ty(DType.F32, ty.shape)) else err(s"centred weight of ${ty.dtype}")
     case Add(a, b) =>
       // a vector added to the last axis (a projection's bias) is the one broadcast the core knows
       if b.shape.rank == 1 && a.shape.rank >= 1 && a.shape.dims.last == b.shape.dims.head && a.dtype == b.dtype &&
@@ -135,6 +163,7 @@ object Expr:
           Right(Ty(x.dtype, Shape(1, n, topk, 1, nn)))
         case _ => err(s"gather qmatmul: x ${x.shape}, w ${w.shape}, scales ${s.shape}, idx ${idx.shape}")
     case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
+    case GeluApprox(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"gelu needs a float tensor, not ${x.dtype}")
     case Relu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"relu needs a float tensor, not ${x.dtype}")
     case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")
     case RmsNorm(x, w, _) =>
@@ -212,8 +241,10 @@ object Expr:
       else err(s"silu gate: ${g.ty}, ${x.ty}")
     case DeltaRule(q, k, v, g, b, s) => delta("delta rule", q, k, v, g, b, s).map((y, _) => y)
     case DeltaState(q, k, v, g, b, s) => delta("delta state", q, k, v, g, b, s).map((_, st) => st)
-    case Rope(x, _, _, dims) =>
-      if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
+    case Rope(x, _, _, dims, _, freqs, _) =>
+      val rd = if dims == 0 then x.shape.dims.last.value.getOrElse(0L).toInt else dims
+      if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) &&
+          (freqs.isEmpty || freqs.length * 2 == rd) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
     case Attention(q, k, v, _, _) =>
       (ints(q.shape), ints(k.shape), ints(v.shape)) match
         case (Some(List(1, h, _, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)))
@@ -237,6 +268,22 @@ object Expr:
             if b == b2 && b == b3 && b == lens.length && hk == hv && t == t2 && d == d2 && d == d3 && h % hk == 0 &&
               q.dtype == k.dtype && q.dtype == v.dtype && lens.forall(l => 1 <= l && l <= t) => Right(q.ty)
         case _ => err(s"attend rows: q ${q.shape}, k ${k.shape}, v ${v.shape}, lengths $lens")
+    case AttentionMask(q, k, v, _, mask) =>
+      (ints(q.shape), ints(k.shape), ints(v.shape), ints(mask.shape)) match
+        case (Some(List(1, h, n, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)), Some(List(1, 1, n2, t3)))
+            if hk == hv && t == t2 && t == t3 && n == n2 && d == d2 && d == d3 && h % hk == 0 && q.dtype == k.dtype &&
+              q.dtype == v.dtype && mask.dtype == DType.F32 =>
+          Right(q.ty)
+        case _ => err(s"masked attention: q ${q.shape}, k ${k.shape}, v ${v.shape}, mask ${mask.ty}")
+    case BlockMask(picked, bounds, ratio, len) =>
+      (ints(picked.shape), ints(bounds.shape)) match
+        case (Some(List(1, n, b)), Some(List(n2, 3))) if n == n2 && b * ratio <= len && picked.dtype == DType.F32 &&
+            bounds.dtype == DType.I32 => Right(Ty(DType.F32, Shape(1, 1, n, len)))
+        case _ => err(s"block mask: picked ${picked.ty}, bounds ${bounds.ty}, ratio $ratio, $len keys")
+    case Take(x, idx, axis) =>
+      if idx.dtype == DType.I32 && idx.shape.rank == 1 && axis >= 0 && axis < x.shape.rank then
+        Right(Ty(x.dtype, Shape(x.shape.dims.updated(axis, idx.shape.dims.head))))
+      else err(s"take of ${x.ty} by ${idx.ty} along axis $axis")
     case ArgMax(x) =>
       if x.shape.rank >= 1 then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1)))) else err("argmax of a scalar")
     case Sample(x, _, _, _, _) =>

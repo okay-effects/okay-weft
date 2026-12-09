@@ -1,13 +1,12 @@
 package weft.app
 
 import _root_.mlx.llm.Models
-import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import okay.effects.json.Json
 import weft.models.Sampling
 
-import java.net.InetSocketAddress
+import java.io.{BufferedInputStream, ByteArrayOutputStream, InputStream, OutputStream}
+import java.net.{InetAddress, ServerSocket, Socket}
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.Executors
 
 /** THE MODEL SERVER: an OpenAI-compatible HTTP door (`/v1/models`, `/v1/chat/completions`, streaming by SSE) over
  * the Weft program, so any agent that speaks that API can use a model run by Weft. One model resident; a request for
@@ -15,10 +14,9 @@ import java.util.concurrent.Executors
  * for all running requests, no prefix reuse); else one at a time with the conversation's prefix reused. */
 final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch: Boolean = false):
   private var engine: Generator | Null = null
-  private val server = HttpServer.create(InetSocketAddress(host, port), 0)
-  server.setExecutor(Executors.newCachedThreadPool())
+  private val server = Http(host, port)
 
-  def boundPort: Int = server.getAddress.getPort
+  def boundPort: Int = server.port
 
   private def engineFor(model: String): Generator = synchronized {
     val e = engine
@@ -27,30 +25,31 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
     else
       if e != null then e.close()
       engine = null
-      val dir = Main.resolve(want)
-      val loaded = if batch then BatchEngine(want, dir) else Engine(want, dir)
+      val (repo, adapter) = Main.withAdapter(want)
+      val dir = Main.resolve(repo)
+      val loaded = if batch then BatchEngine(want, dir) else Engine(want, dir, adapter)
       engine = loaded
       loaded
   }
 
-  private def send(x: HttpExchange, status: Int, body: String, contentType: String = "application/json"): Unit =
+  private def send(x: Http.Exchange, status: Int, body: String, contentType: String = "application/json"): Unit =
     val bytes = body.getBytes(StandardCharsets.UTF_8)
-    x.getResponseHeaders.add("Content-Type", contentType)
-    x.sendResponseHeaders(status, bytes.length)
-    x.getResponseBody.write(bytes)
+    x.header("Content-Type", contentType)
+    x.respond(status, bytes.length)
+    x.out.write(bytes)
     x.close()
 
-  private def error(x: HttpExchange, status: Int, message: String): Unit =
+  private def error(x: Http.Exchange, status: Int, message: String): Unit =
     send(x, status, Json.obj("error" -> Json.obj("message" -> Json.str(message), "type" -> Json.str("weft"))).render)
 
-  server.createContext("/v1/models", x =>
+  server.context("/v1/models", x =>
     val data = Main.runnable().map(r => Json.obj("id" -> Json.str(r.stripPrefix("mlx-community/")),
       "object" -> Json.str("model"), "owned_by" -> Json.str("weft")))
     send(x, 200, Json.obj("object" -> Json.str("list"), "data" -> Json.arr(data*)).render))
 
-  server.createContext("/v1/chat/completions", x =>
+  server.context("/v1/chat/completions", x =>
     try
-      val req = Json.fromText(String(x.getRequestBody.readAllBytes, StandardCharsets.UTF_8))
+      val req = Json.fromText(String(x.body, StandardCharsets.UTF_8))
       val model = req.field("model").map(_.string).getOrElse("")
       val messages = req("messages").list
       val tools = req.field("tools").map(_.list).getOrElse(Vector.empty)
@@ -71,10 +70,10 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
         Json.obj("id" -> Json.str(id), "object" -> Json.str("chat.completion.chunk"), "model" -> Json.str(e.name),
           "choices" -> Json.arr(Json.obj("index" -> Json.num(0), "delta" -> delta, "finish_reason" -> finish))).render
       if stream && tools.isEmpty then
-        x.getResponseHeaders.add("Content-Type", "text/event-stream")
-        x.getResponseHeaders.add("Cache-Control", "no-cache")
-        x.sendResponseHeaders(200, 0)
-        val out = x.getResponseBody
+        x.header("Content-Type", "text/event-stream")
+        x.header("Cache-Control", "no-cache")
+        x.respond(200, 0)
+        val out = x.out
         def event(s: String): Unit = { out.write(("data: " + s + "\n\n").getBytes(StandardCharsets.UTF_8)); out.flush() }
         event(chunk(Json.obj("role" -> Json.str("assistant"), "content" -> Json.str("")), Json.Null))
         val made = Vector.newBuilder[Int]
@@ -98,13 +97,13 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
           "content" -> (if content.isEmpty && calls.nonEmpty then Json.Null else Json.str(content))) ++
           (if calls.isEmpty then Vector.empty else Vector("tool_calls" -> Json.arr(calls*))))
         if stream then
-          x.getResponseHeaders.add("Content-Type", "text/event-stream")
-          x.sendResponseHeaders(200, 0)
+          x.header("Content-Type", "text/event-stream")
+          x.respond(200, 0)
           val delta = Json.Obj(message.fields :+ ("tool_calls" -> Json.arr(calls.zipWithIndex.map((c, i) =>
             Json.Obj(("index" -> Json.num(i)) +: c.record))*)) filterNot (_._1 == "tool_calls" && calls.isEmpty))
           val body = "data: " + chunk(delta, Json.Null) + "\n\ndata: " + chunk(Json.obj(), Json.str(finish)) +
             "\n\ndata: [DONE]\n\n"
-          x.getResponseBody.write(body.getBytes(StandardCharsets.UTF_8))
+          x.out.write(body.getBytes(StandardCharsets.UTF_8))
           x.close()
         else
           send(x, 200, Json.obj("id" -> Json.str(id), "object" -> Json.str("chat.completion"),
@@ -117,7 +116,7 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
 
   def start(): Unit = server.start()
   def stop(): Unit =
-    server.stop(0)
+    server.stop()
     val e = engine
     if e != null then e.close()
 

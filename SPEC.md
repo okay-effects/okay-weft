@@ -742,9 +742,11 @@ One interface (`Lm`: `fresh`, `step`, `keep`, `length`, `cut`) and one generatio
 | family | program | checked against mlx-scala (same weights, prompt) | decode vs mlx-scala (M4 Max) |
 |---|---|---|---|
 | Qwen3, Qwen2, Llama, Mistral | `Decoder` | Qwen3: logits identical; Qwen2: synthetic reference vs MLX | 0.78× (0.6B), 0.92× (4B) |
+| Llama-3.2, Phi-3.5, Gemma-3 (text) | `Decoder` (`RopeSpec`, `LayerKind`, fused rows, sandwich norms) | against **mlx_lm** (`LibrarySuite`): top tokens equal, logits within 0.02–0.10 (bf16), greedy equal; Gemma on a 1608-token prompt too | not measured |
+| OLMoE (and Qwen3-MoE, Mixtral by the same path) | `Decoder` with `MoeSpec`: router, top-k, `GatherQMatMul`, experts stacked by `WeightStack` | OLMoE against mlx_lm: logits within 0.10, greedy equal; Qwen3-MoE and Mixtral not run (no local weights) | not measured |
 | Qwen3.5 (0.8B, 2B, 4B) | `Qwen35`: Gated DeltaNet + full attention | logits identical (max diff 0.0) on 0.8B and 4B; 40 greedy tokens equal | 0.48× (0.8B), 1.01× (4B) |
 | Qwen3.6-35B-A3B (MoE) | `Qwen35` with `Moe35`: top-k routing, stacked experts, shared expert | logits identical (0.0), 40 greedy tokens equal | 0.53× (52.7 vs 98.9 tok/s) |
-| Qwen4 | not started | — | — |
+| Qwen4-35B-A3B | `Qwen4`: hyper-connections (4 streams), centred norms, PLE with the n-gram table read from disk (`QRows`, `TableTier`), indexer + sparse attention past 2048 tokens (`Take`, `BlockMask`, `AttentionMask`), MoE + shared expert | logits: top-2 equal, diff < 4 (bf16) on a 37-token prompt; a 12 341-token prompt (the sparse path) agrees with mlx_vlm's top choices; answer `17 × 23 equals 391.` | 1.3× (42–45 vs ~31 tok/s, 2026-12-09, async sweeps) |
 
 The operations they needed were added as kernels (reference, MLX, an agreement test each): `Sigmoid`, `Cast`, `Scale`,
 `Conv1d` (depthwise), `DecayGate`, `Normalize`, `SiluGate`, `DeltaRule`/`DeltaState` (Metal kernels, the packed one for
@@ -758,14 +760,22 @@ What Weft does of the optimizations okay-mlx has, and what it does not, said pla
 | okay-mlx / mlx-scala | in Weft |
 |---|---|
 | fused SwiGLU, packed delta-rule kernel, sorted experts for prompts | yes (handler peephole, kernel, `GatherQMatMul`) |
-| prefix reuse in memory | yes: a KV cache is cut by its length; a hybrid state only when the new prompt contains the whole history (a recurrent state cannot go back) |
+| prefix reuse in memory | yes: several conversations (LRU by tokens, `WEFT_PREFIX_TOKENS`), a state is cut by its length; a hybrid state goes back only to where it is, so each long prompt (> `WEFT_CHECKPOINT_FROM`) leaves a checkpoint state at its end and the next turn finds it even when the answer is written differently |
 | sampling (temperature, top-k, top-p, seed) | yes (`Sample`) |
-| prefix cache on disk, checkpoints every N tokens, 8-bit snapshots | no |
-| hot experts (an expert cache, read-ahead) | no — a `Pages`-like tier effect for expert weights is the design (§15.1), not written |
-| MTP drafts, repeat-lookup guesses (speculative decoding) | no |
+| prefix cache on disk | yes: `Tensor.save`/`load` (safetensors) and `Lm.snapshot`/`restore`; a prompt of ≥ `WEFT_DISK_FROM` (4096) tokens leaves its checkpoint in `~/.okay-weft/prefix/<model>/` (`WEFT_PREFIX_DIR`, budget `WEFT_PREFIX_DISK_GB`, default 8, 0 = off); a later engine or a restart finds it. A Qwen4 state is ~64 MB (the recurrent layers) + 24 KB a token. 8-bit snapshots: no |
+| hot experts (an expert cache) | yes: `ExpertTier` behind the backend (mlx-scala's `ExpertCache`), decode only (n·k < 64), `WEFT_EXPERT_SLOTS`; read-ahead no |
+| MTP drafts, repeat-lookup guesses (speculative decoding) | yes, greedy only, in `Lm.continue`: guesses from the text (`WEFT_GUESS`, default 8) or, when the text offers none, one token from the model's MTP head (`Lm.draft`, `WEFT_DRAFTS`, default 1; Qwen4: 67% accepted, decode +20%); the trunk verifies in one pass and the old state, a value, is the rollback. A multi-token pass rounds bf16 differently from a one-token pass: a near tie of the text may flip, as in any speculative decoder |
 | batched decode (`stepMany`) and continuous batching | yes, §16 |
-| LoRA adapters | no |
+| LoRA adapters | yes: `Adapter` (y = base(x) + (x·A)·B·scale on q, k, v, o, out, gate, up, down), the file's tensors are weights `lora.<layer>.<proj>.a/b`, a model named `<repo>+<adapter>` is resolved as okay-mlx does (`~/.okay-mlx/adapters/<adapter>/<org>--<name>.safetensors`); Qwen3-4B + tax-writer: logits identical to mlx-scala's (diff 0.0). Also the shared expert (`<layer>.shared.<proj>`), the routed experts (`<layer>.switch.<proj>`, A [E, in, r], B [E, r, out], one pair an expert, picked by the router's indices) and the fused projections of Phi (the keys of their parts: one adapter serves fused and unfused files; fused = unfused exactly, tested). No trainer writes the expert keys yet (mlx-scala's does q, k, v, o, out, gate, up, down of dense layers) |
 | per-step overhead | open, and my first diagnosis was wrong: building the 2293 nodes of a 35B token in Scala costs ~2 ms of the 19 ms a token (`NullBench`: no backend); the rest is MLX dispatching each node. The fix is fewer nodes, not a replayed graph: fusing peepholes in the MLX handler (the experts' gate-up-down as one, norm and projection runs, `mx.compile` of the elementwise tails), as mlx-scala does by hand |
+
+
+### 15.4 Measured, Qwen4 on the host (2026-12-09)
+
+Decode went 24 → 35 → 42–45 tok/s (mlx-scala 28–38 on the same machine, noisy) by two changes that sit below the model
+program: the n-gram table's 48 small random reads a token run in parallel (4–6.7 ms → 0.75 ms), and a sweep of a small step
+hands what it keeps to the GPU asynchronously (`MlxBackend`, `WEFT_ASYNC=0` off), so the GPU computes a layer while the host
+builds the next (host 10 ms + wait 17 ms → 20 ms, wait 1.4 ms). The step is now host-bound: MLX encoding ~2300 nodes.
 
 ## 16. Batched decode and continuous batching
 

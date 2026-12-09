@@ -21,6 +21,23 @@ trait Lm:
    * rows. Every state is kept alive through the sweeps of the others */
   def stepMany[R[_]](tokens: Vector[Int], sts: Vector[State])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[State]) ! R
+  /** `step`, with the logits of EVERY fed position [1, n, vocab] (to verify guesses of the next tokens). A model that
+   * cannot says so by `canVerify = false`, and the generation loop never guesses */
+  def canVerify: Boolean = false
+  def stepAll[R[_]](ids: T, st: State, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R =
+    Throws.raise[ShapeError, R](ShapeError("this model does not verify guesses"))
+  /** DRAFTS FROM THE MODEL ITSELF (a head that guesses the token after the next one): the up-to-`k` tokens likely to
+   * follow `next`, the token chosen after the state's positions and not yet fed, and the state with what the head read
+   * moved on. The model's own steps verify them; a model without a head guesses nothing */
+  def canDraft: Boolean = false
+  def draft[R[_]](st: State, next: Int, k: Int, extra: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (Vector[Int], State) ! R = pure((Vector.empty, st))
+  /** THE STATE ON THE DISK: the state as named tensors (only the positions it holds) and text, and back. A model that
+   * cannot says so (`None`); the host writes them (`Tensor.save`) and reads them (`Tensor.load`) */
+  def snapshot[R[_]](st: State)(using In[Tensor, R], In[Throws % ShapeError, R]): Option[(List[(String, T)], Map[String, String])] ! R =
+    pure(None)
+  def restore[R[_]](named: Map[String, T], meta: Map[String, String])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Option[State] ! R = pure(None)
   /** the tensors a sweep must keep for this state */
   def keep(st: State): List[T]
   /** the positions the state holds */
@@ -39,18 +56,21 @@ trait Lm:
    * turn that begins with the last turn's text does not compute again. The state after it is returned; it holds values
    * of the backend that ran it and lives until a sweep does not keep it. */
   def continue[R[_]](rest: Vector[Int], from: Option[State], max: Int, stop: Set[Int],
-      sampling: Sampling = Sampling.greedy)(
+      sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0, drafts: Int = 0, extra: List[T] = Nil,
+      checkpoint: State => Unit = _ => ())(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], State) ! R =
     require(rest.nonEmpty, "at least one token is fed to get the next one")
+    var pinned: List[T] = extra
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
     def chosen(logits: T, st: State, i: Int): Int ! R =
       for
         a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
           else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
-        _ <- Tensor.sweep[R]((a :: keep(st))*)
+        _ <- Tensor.sweep[R]((a :: keep(st) ++ pinned)*)
         t <- Tensor.readInts[R](a)
       yield t.head
     // a stop token ends the text: it is neither sent nor kept
+    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify
     def loop(count: Int, token: Int, st: State, acc: Vector[Int]): (Vector[Int], State) ! R =
       if stop.contains(token) then pure((acc, st))
       else
@@ -58,16 +78,67 @@ trait Lm:
           val kept = acc :+ token
           if count >= max then pure((kept, st))
           else
+            // GUESSES (greedy only): what followed the last time these tokens stood in the text, taken as the next tokens
+            val guesses =
+              if !speculating then Vector.empty
+              else Lm.lookup(history ++ rest ++ kept, math.min(guess, max - count - 1)).takeWhile(!stop.contains(_))
+            def plain(st1: State): (Vector[Int], State) ! R =
+              for
+                ids <- Tensor.ids[R](Shape(1, 1), token)
+                r <- step[R](ids, st1, pinned)
+                t <- chosen(r._1, r._2, count)
+                out <- loop(count + 1, t, r._2, kept)
+              yield out
+            if guesses.nonEmpty then verify(count, token, guesses, st, kept)
+            else if speculating && drafts > 0 && canDraft && max - count - 1 > 0 then
+              // nothing in the text to guess from: the model's own head guesses
+              draft[R](st, token, math.min(drafts, max - count - 1), pinned).flatMap { (g, st1) =>
+                val gs = g.takeWhile(!stop.contains(_))
+                if gs.isEmpty then plain(st1) else verify(count, token, gs, st1, kept) }
+            else plain(st) }
+    // the token and its guesses fed in one pass; the model's own choice at each position says how many guesses were right.
+    // A state is a value: the old one is still there to feed again just the right ones when some were wrong
+    def verify(count: Int, token: Int, guesses: Vector[Int], st: State, kept: Vector[Int]): (Vector[Int], State) ! R =
+      for
+        ids <- Tensor.ids[R](Shape(1, 1 + guesses.length), (token +: guesses)*)
+        r <- stepAll[R](ids, st, keep(st) ++ pinned)
+        pred <- Tensor.argmax[R](r._1)
+        _ <- Tensor.sweep[R]((pred :: keep(r._2) ++ keep(st) ++ pinned)*)
+        p <- Tensor.readInts[R](pred)
+        right = guesses.zip(p).takeWhile(_ == _).length
+        accepted = guesses.take(right)
+        _ = if sys.env.contains("WEFT_TRACE") then println(s"verify: guessed ${guesses.length} right $right")
+        next <-
+          if right == guesses.length then pure(r._2)
+          else
             for
-              ids <- Tensor.ids[R](Shape(1, 1), token)
-              r <- step[R](ids, st)
-              t <- chosen(r._1, r._2, count)
-              out <- loop(count + 1, t, r._2, kept)
-            yield out }
+              again <- Tensor.ids[R](Shape(1, 1 + right), (token +: accepted)*)
+              s2 <- step[R](again, st, pinned)
+            yield s2._2
+        _ <- accepted.foldLeft(pure(()): Unit ! R)((a, t) => a.flatMap(_ => emit(t)))
+        out <- loop(count + right + 1, p(right), next, kept ++ accepted)
+      yield out
     for
-      state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256))(pure(_))
+      state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256, extra))(pure(_))
       ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
-      r <- step[R](ids, state)
+      r <- step[R](ids, state, pinned)
+      _ = { checkpoint(r._2); pinned = extra ++ keep(r._2) }
       first <- chosen(r._1, r._2, 0)
       out <- loop(1, first, r._2, Vector.empty)
     yield out
+
+object Lm:
+  /** GUESSES FROM THE TEXT ITSELF (prompt lookup): the most recent earlier place where the last `n` tokens stood, and
+   * the up-to-`k` tokens that followed it there. The longest match first (`n` from 4 down to `least`). Nothing is
+   * guessed when nothing matches — most prose; code, quotes and edits repeat their own context */
+  def lookup(text: Vector[Int], k: Int, least: Int = 3): Vector[Int] =
+    if k <= 0 then Vector.empty
+    else
+      val len = text.length
+      (4 to least by -1).iterator.map { n =>
+        if len <= n then Vector.empty
+        else
+          val tail = text.takeRight(n)
+          val at = (len - n - 1 to 0 by -1).find(i => text.slice(i, i + n) == tail)
+          at.fold(Vector.empty[Int])(i => text.slice(i + n, math.min(i + n + k, len)))
+      }.find(_.nonEmpty).getOrElse(Vector.empty)

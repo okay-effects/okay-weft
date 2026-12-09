@@ -18,7 +18,7 @@ object Bench:
   def weftDecode(dir: java.nio.file.Path, prompt: Vector[Int], n: Int): (Double, Double) =
     val cfg = LmFamily.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
-    val backend = MlxBackend.fromDirectory(dir)
+    val backend = Open.backend(dir, cfg)
     var first = 0L
     var last = 0L
     var count = 0
@@ -28,7 +28,7 @@ object Bench:
       if first == 0L then first = last
       pure(())
     }(Tensor.handler[Row, Rest, Vector[Int]](backend)(
-      cfg.load[Row](cat).flatMap(_.generate[Row](prompt, n, Set.empty)))))).left.foreach(e => sys.error(e.message))
+      cfg.load[Row](cat).flatMap(_.continue[Row](prompt, None, n, Set.empty, guess = Engine.guesses, drafts = Engine.drafts).map(_._1)))))).left.foreach(e => sys.error(e.message))
     backend.close()
     ((first - t0) / 1e6, (count - 1) / ((last - first) / 1e9))
 

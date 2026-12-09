@@ -17,7 +17,8 @@ import scala.jdk.CollectionConverters.*
  * Weights are arrays of files, loaded once and never freed by a sweep; a declared weight type that does not match
  * its file's is refused at the first ask, naming both. */
 final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20,
-    tier: WeightSource = WeightSource.none, hold: _root_.mlx.llm.BigModel.Hold | Null = null)
+    tier: WeightSource = WeightSource.none, experts: ExpertTier = ExpertTier.none,
+    hold: _root_.mlx.llm.BigModel.Hold | Null = null)
     extends Backend:
   Mlx.init()
   private var frame = new Scope
@@ -25,6 +26,12 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private val store = new Scope
   private val stored = scala.collection.mutable.Set.empty[Int]
   /** the Silu nodes, by id, to the id of their input: `silu(g) * u` is one fused kernel (MLX's swiglu) */
+  /** the centred norm weights, made once (1 + w in float32) */
+  private val centred = scala.collection.mutable.Map.empty[String, Arr]
+  /** the rows of fused weights, cut once */
+  private val rowsOf = scala.collection.mutable.Map.empty[(String, Int, Int), Arr]
+  /** stacked experts, made once */
+  private val stacks = scala.collection.mutable.Map.empty[Vector[String], Arr]
   private val siluOf = scala.collection.mutable.Map.empty[Int, Int]
   private val table = ArrayBuffer.empty[Arr | Null]
   /** the ids a sweep may free or keep: not the weights' */
@@ -32,6 +39,11 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private var pending = 0L
   /** WEFT_PROFILE=1: the time each kind of node spends in MLX's graph building (not in the GPU), printed at close */
   private val profile = sys.env.contains("WEFT_PROFILE")
+  /** a sweep of a small step hands what it keeps to the GPU at once (async), so the GPU computes a layer while the host builds the next: WEFT_ASYNC=0 turns it off */
+  private val asyncSweeps = !sys.env.get("WEFT_ASYNC").contains("0")
+  /** (CPU ms since the last read, GPU wait ms, rank of what was read) of every read: where a token's time goes */
+  private val timeline = scala.collection.mutable.ArrayBuffer.empty[(Double, Double, Int)]
+  private var lastRead = System.nanoTime()
   private val spent = scala.collection.mutable.Map.empty[String, Long]
   private val calls = scala.collection.mutable.Map.empty[String, Int]
 
@@ -55,6 +67,22 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     case null => throw new IllegalStateException(s"node ${t.id} was swept: the program did not keep it")
     case a => a.nn
 
+  /** RoPE with the angle steps given (no fused kernel takes them): rotate-half over the first `rd` dims as the
+   * composition x1·cos − x2·sin, x2·cos + x1·sin with the tables of this step's positions built on the host */
+  private def ropeFreqs(x: Arr, d: List[Int], offset: Int, rd: Int, pscale: Float, freqs: Vector[Float], mscale: Float)(
+      using Scope): Arr =
+    val List(_, h, n, dim) = d: @unchecked
+    val half = rd / 2
+    val angles = Array.tabulate(n * half)(i => (offset + i / half) * pscale * freqs(i % half).toDouble)
+    val cos = Mlx.astype(Mlx.floats(angles.map(a => (math.cos(a) * mscale).toFloat), 1, 1, n, half), x.dtype)
+    val sin = Mlx.astype(Mlx.floats(angles.map(a => (math.sin(a) * mscale).toFloat), 1, 1, n, half), x.dtype)
+    val x1 = Mlx.slice(x, List(0, 0, 0, 0), List(1, h, n, half))
+    val x2 = Mlx.slice(x, List(0, 0, 0, half), List(1, h, n, rd))
+    val r1 = Mlx.subtract(Mlx.multiply(x1, cos), Mlx.multiply(x2, sin))
+    val r2 = Mlx.add(Mlx.multiply(x2, cos), Mlx.multiply(x1, sin))
+    if rd == dim then Mlx.concatenate(List(r1, r2), 3)
+    else Mlx.concatenate(List(r1, r2, Mlx.slice(x, List(0, 0, 0, rd), List(1, h, n, dim))), 3)
+
   def node(e: Expr, ty: Ty): T =
     given Scope = frame
     val t0 = if profile then System.nanoTime() else 0L
@@ -62,12 +90,31 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Const(data, shape) => Mlx.floats(data.toArray, dimsOf(shape)*)
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
-      case Expr.Weight(name, t) => weight(name, t)
+      case Expr.Weight(name, t) => { names(table.length) = name; weight(name, t) }
+      case Expr.WeightStack(names, one) => stacks.getOrElseUpdate(names, {
+        given Scope = weightScope
+        val d = dimsOf(one.shape).toList
+        Mlx.concatenate(names.map(n => Mlx.reshape(weight(n, one), (1 :: d)*)).toList, 0).eval()
+      })
+      case Expr.WeightRows(name, full, from, to) => rowsOf.getOrElseUpdate((name, from, to), {
+        given Scope = weightScope
+        val d = dimsOf(full.shape).toList
+        Mlx.slice(weight(name, full), from :: d.tail.map(_ => 0), to :: d.tail).eval()
+      })
+      case Expr.CentredWeight(name, t) => centred.getOrElseUpdate(name, {
+        given Scope = weightScope
+        Mlx.add(Mlx.astype(weight(name, t), Dtype.Float32), Mlx.scalar(1f)).eval()
+      })
       case Expr.Add(a, b) => Mlx.add(arr(a), arr(b))
       case Expr.Mul(a, b) =>
         if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
         else Mlx.multiply(arr(a), arr(b))
       case Expr.Silu(x) => { val s = Mlx.silu(arr(x)); siluOf(table.length) = x.id; s }
+      case Expr.GeluApprox(x) =>
+        val v = arr(x)
+        val cube = Mlx.multiply(Mlx.multiply(v, v), v)
+        val inner = Mlx.multiply(Mlx.add(v, Mlx.multiply(cube, typed(0.044715f, v.dtype))), typed(1.5957691216f, v.dtype))
+        Mlx.multiply(v, Mlx.sigmoid(inner))
       case Expr.Relu(x) => Mlx.maximum(arr(x), typed(0f, dt(x.dtype)))
       case Expr.Softmax(x) => Mlx.softmax(arr(x), -1)
       case Expr.RmsNorm(x, w, eps) => Mlx.rmsNorm(arr(x), arr(w), eps)
@@ -83,7 +130,13 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Concat(xs, axis) => Mlx.concatenate(xs.map(arr), axis)
       case Expr.SliceUpdate(dst, up, start) =>
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
-      case Expr.Rope(x, offset, base, rd) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, offset)
+      case Expr.Rope(x, offset, base, rd, sc, freqs, ms) =>
+        if freqs.isEmpty then Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, sc, offset)
+        else ropeFreqs(arr(x), dims(x), offset, if rd == 0 then dims(x).last else rd, sc, freqs, ms)
+      case Expr.AttentionMask(q, k, v, scale, mask) =>
+        Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, Mlx.greater(arr(mask), typed(0.5f, Dtype.Float32)))
+      case Expr.Take(x, idx, axis) => Mlx.take(arr(x), arr(idx), axis)
+      case Expr.BlockMask(picked, bounds, ratio, len) => blockMask(arr(picked), arr(bounds), ratio, len, dims(picked)(1), dims(picked)(2))
       case Expr.Sigmoid(x) => Mlx.sigmoid(arr(x))
       case Expr.Div(a, b) => Mlx.divide(arr(a), arr(b))
       case Expr.Sum(x, axis, keep) => Mlx.sum(arr(x), axis, keep)
@@ -92,7 +145,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         val e = d.last
         Mlx.astype(Mlx.slice(Mlx.argpartition(arr(x), e - k, -1), d.map(_ => 0).dropRight(1) :+ (e - k), d), Dtype.Int32)
       case Expr.TakeAlong(x, idx) => Mlx.takeAlong(arr(x), arr(idx), -1)
-      case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) => gatherExperts(x, w, s, b, idx, group, bits)
+      case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) =>
+        hotExperts(x, w, idx, group, bits).getOrElse(gatherExperts(x, w, s, b, idx, group, bits))
       case Expr.Scale(x, by) => Mlx.multiply(arr(x), typed(by, arr(x).dtype))
       case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
       case Expr.Conv1d(x, w, dil) => Mlx.conv1d(arr(x), arr(w), dilation = dil, groups = dims(x).last)
@@ -103,9 +157,17 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.where(Mlx.greater(v, zero), Mlx.sqrt(Mlx.maximum(v, f)),
           Mlx.where(Mlx.greater(zero, v), Mlx.negative(Mlx.sqrt(Mlx.maximum(Mlx.negative(v), f))), zero))
       case Expr.QRows(table, idx, width, group, bits, shardRows) =>
+        val a0 = System.nanoTime()
         val ids = arr(idx).toInts
-        val data = tier.rows(table, ids.toVector, width, group, bits, shardRows).map(_.toFloat).toArray
-        Mlx.astype(Mlx.floats(data, dims(idx) :+ width: _*), Dtype.BFloat16)
+        val a1 = System.nanoTime()
+        val rows = tier.rows(table, ids.toVector, width, group, bits, shardRows)
+        val a2 = System.nanoTime()
+        val data = rows.map(_.toFloat).toArray
+        val made = Mlx.astype(Mlx.floats(data, dims(idx) :+ width: _*), Dtype.BFloat16)
+        if profile then
+          for (k, v) <- Seq("(rows: ids)" -> (a1 - a0), "(rows: tier read)" -> (a2 - a1), "(rows: upload)" -> (System.nanoTime() - a2)) do
+            spent(k) = spent.getOrElse(k, 0L) + v; calls(k) = calls.getOrElse(k, 0) + 1
+        made
       case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))
       case Expr.Normalize(x, eps) => Mlx.rmsNorm(arr(x), Mlx.none, eps)
       case Expr.SiluGate(h, g, x) => Mlx.preciseSwiglu(arr(h), arr(g), arr(x))
@@ -124,7 +186,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     table += out
     val id = table.length - 1
     e match
-      case Expr.Weight(_, _) =>
+      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) | Expr.WeightStack(_, _) =>
       case _ =>
         live += id
         // a view (a slice, a reshape, a transpose) allocates nothing: counting a cache's slice every layer made a long
@@ -133,6 +195,27 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
           case Expr.Slice(_, _, _) | Expr.Reshape(_, _) | Expr.Transpose(_, _) =>
           case _ => pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
     T(id, ty)
+
+  /** the weights' names by node id: which tensor a node is (a hot layer is recognised by its weights) */
+  private val names = scala.collection.mutable.Map.empty[Int, String]
+  private val expertName = """(.*\.switch_mlp)\.(gate_proj|up_proj|down_proj)\.weight""".r
+  /** the slots of a layer's picks, by the node of the picks: the layer's three matmuls share one read */
+  private val slotMemo = scala.collection.mutable.Map.empty[Int, Option[(Vector[Arr], Arr)]]
+
+  /** a decode step's picks on the hot experts: the picks come to the host (the router waits), the missing experts are
+   * read in, the matmul runs on the slot buffers with the ids mapped to their slots */
+  private def hotExperts(x: T, w: T, idx: T, group: Int, bits: Int)(using Scope): Option[Arr] =
+    val List(_, n, _, _, _) = dims(x): @unchecked
+    val topk = dims(idx).last
+    names.get(w.id) match
+      case Some(expertName(prefix, proj)) if experts.active && n * topk < 64 =>
+        val resident = slotMemo.getOrElseUpdate(idx.id,
+          experts.resident(prefix, arr(idx).toInts).map((bufs, slots) =>
+            (bufs, Mlx.astype(Mlx.ints(slots, 1, n, topk)(using store), Dtype.UInt32)(using store))))
+        resident.map { (bufs, slotIds) =>
+          val at = 3 * List("gate_proj", "up_proj", "down_proj").indexOf(proj)
+          Mlx.gatherQmm(arr(x), bufs(at), bufs(at + 1), bufs(at + 2), slotIds, transpose = true, group, bits, false) }
+      case _ => None
 
   /** the experts' matmul. A step's few picks go as they are; many rows (n·k ≥ 64, a prompt) go sorted by expert so each
    * expert's weights are read once (mlx_lm's `_gather_sort`), the same numbers */
@@ -254,6 +337,22 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
           Mlx.reshape(Mlx.takeAlong(ids, choice, -1), m)
     Mlx.reshape(Mlx.astype(out, Dtype.Int32), dimsOf(ty.shape)*)
 
+  /** the sparse selection's mask, built on the device from the compact host data (as mlx-scala's `sparseMask`) */
+  private def blockMask(picked: Arr, bounds: Arr, ratio: Int, len: Int, n: Int, b: Int)(using Scope): Arr =
+    val perToken = Mlx.reshape(Mlx.multiply(Mlx.expandDims(picked, -1), Mlx.floats(Array.fill(ratio)(1f), 1, 1, 1, ratio)),
+      1, n, b * ratio)
+    val selected = if len > b * ratio then Mlx.concatenate(Seq(perToken, Mlx.zeros(Seq(1, n, len - b * ratio), Dtype.Float32)), -1)
+      else perToken
+    def column(c: Int) = Mlx.reshape(Mlx.slice(bounds, Seq(0, c), Seq(n, c + 1)), 1, n, 1)
+    val tokens = Mlx.ints(Array.tabulate(len)(identity), 1, 1, len)
+    val one = Mlx.scalar(1f)
+    val causal = Mlx.astype(Mlx.greater(column(0), tokens), Dtype.Float32)
+    val inTail = Mlx.multiply(Mlx.subtract(one, Mlx.astype(Mlx.greater(column(1), tokens), Dtype.Float32)), causal)
+    val sparse = Mlx.astype(column(2), Dtype.Float32)
+    val sparseAttend = Mlx.astype(Mlx.greater(Mlx.add(selected, inTail), Mlx.scalar(0.5f)), Dtype.Float32)
+    val attend = Mlx.add(Mlx.multiply(Mlx.subtract(one, sparse), causal), Mlx.multiply(sparse, sparseAttend))
+    Mlx.reshape(Mlx.astype(Mlx.greater(attend, Mlx.scalar(0.5f)), Dtype.Float32), 1, 1, n, len)
+
   /** a weight of the files, its type checked against the one the program declared */
   private def weight(name: String, ty: Ty)(using Scope): Arr =
     val a = weights.getOrElse(name, throw new NoSuchElementException(s"no weight $name in the model's files"))
@@ -273,7 +372,27 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val r0 = if profile then System.nanoTime() else 0L
     val r =     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Int32)).toInts.toVector
     if profile then { spent("(readInts = GPU wait)") = spent.getOrElse("(readInts = GPU wait)", 0L) + System.nanoTime() - r0; calls("(readInts = GPU wait)") = calls.getOrElse("(readInts = GPU wait)", 0) + 1 }
+    if profile then
+      val now = System.nanoTime()
+      timeline += (((r0 - lastRead) / 1e6, (now - r0) / 1e6, t.shape.rank))
+      lastRead = now
     r
+
+  override def save(path: String, named: List[(String, T)]): Unit =
+    val arrays = named.map((n, t) => n -> Mlx.contiguous(arr(t))(using frame))
+    Mlx.evalAll(arrays.map(_._2))
+    Mlx.saveSafetensors(path, arrays)
+
+  override def load(path: String): List[(String, T)] =
+    given Scope = frame
+    Mlx.loadSafetensors(path).toList.sortBy(_._1).map { (name, a) =>
+      val ty = Ty(dtOf(a.dtype).getOrElse(sys.error(s"$path: $name has a type Weft does not use (${a.dtype})")),
+        Shape(a.shape.map(d => Dim.lit(d.toLong)).toList))
+      table += a
+      val id = table.length - 1
+      live += id
+      name -> T(id, ty)
+    }
 
   def sweep(keep: List[T]): Unit =
     val s0 = if profile then System.nanoTime() else 0L
@@ -284,6 +403,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val newlyKept = live.filter(keepIds.contains)
     if pending > evalAbove then
       Mlx.evalAll((newlyKept ++ stored.toList).map(i => table(i).nn).toList)
+    else if asyncSweeps then newlyKept.foreach(i => table(i).nn.evalAsync())
     // kept before and not now: freed; kept now and new: moved to the store; everything else of the frame: freed
     stored.filterNot(keepIds.contains).toList.foreach { i =>
       store.release(table(i).nn)
@@ -292,13 +412,16 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     newlyKept.foreach { i => table(i).nn.moveTo(store); stored += i }
     live.foreach(i => if !keepIds.contains(i) then { table(i) = null; siluOf -= i })
     deltaMemo.clear()
+    slotMemo.clear()
     live.clear()
     pending = 0L
     frame.close()
     frame = new Scope
 
   def close(): Unit =
+    if profile then System.err.println("[timeline] (cpu ms, wait ms, rank): " + timeline.takeRight(12).map((c, w, r) => f"$c%.1f/$w%.1f/$r").mkString("  "))
     if profile then spent.toList.sortBy(-_._2).take(14).foreach((k, v) => System.err.println(f"[profile] $k%-16s ${calls(k)}%7d nodes ${v / 1e6}%8.1f ms ${v / 1e3 / calls(k)}%6.1f us each"))
+    experts.close()
     frame.close()
     store.close()
     weightScope.close()

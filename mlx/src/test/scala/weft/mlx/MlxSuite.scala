@@ -81,6 +81,63 @@ class MlxSuite extends munit.FunSuite:
       o <- read[App](r)
     yield o
 
+
+  agree("rope with the positions scaled"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 30)*)
+      r <- rope[App](x, 3, 10000f, 4, 4f)
+      o <- read[App](r)
+    yield o
+
+  agree("rope with its own angle steps and a factor (Llama 3's, Phi-3's)"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 32)*)
+      r <- rope[App](x, 3, 10000f, 0, 1f, Vector(1.0f, 0.3f, 0.05f, 0.001f), 1.2f)
+      o <- read[App](r)
+    yield o
+
+  agree("partial rope with its own angle steps"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 33)*)
+      r <- rope[App](x, 7, 10000f, 4, 1f, Vector(0.9f, 0.02f))
+      o <- read[App](r)
+    yield o
+
+  agree("take along an axis"):
+    for
+      x <- const[App](Shape(1, 2, 6, 4), data(48, 31)*)
+      i <- ids[App](Shape(3), 5, 0, 2)
+      t <- take[App](x, i, 2)
+      o <- read[App](t)
+    yield o
+
+  agree("attention under a mask: each query sees what its row allows"):
+    val (n, t) = (3, 7)
+    val mask = for q <- 0 until n; s <- 0 until t yield if (s + q) % 3 == 0 || s == t - 1 then 1f else 0f
+    for
+      q <- const[App](Shape(1, 4, n, 8), data(96, 32)*)
+      k <- const[App](Shape(1, 2, t, 8), data(112, 33)*)
+      v <- const[App](Shape(1, 2, t, 8), data(112, 34)*)
+      m <- const[App](Shape(1, 1, n, t), mask*)
+      qq <- cast[App](q, DType.BF16)
+      kk <- cast[App](k, DType.BF16)
+      vv <- cast[App](v, DType.BF16)
+      a <- attentionMask[App](qq, kk, vv, 0.35f, m)
+      f <- cast[App](a, DType.F32)
+      o <- read[App](f)
+    yield o
+
+
+  agree("block mask: a selection per query, its incomplete block, and a dense row"):
+    // 3 queries; 4 blocks of 2 tokens; 9 keys. Query 0 selects blocks 1 and 3, query 1 block 0, query 2 sees all its past
+    val picked = Seq(0f, 1f, 0f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+    for
+      p <- const[App](Shape(1, 3, 4), picked*)
+      b <- ids[App](Shape(3, 3), 9, 8, 1, 8, 8, 1, 6, 6, 0)
+      m <- blockMask[App](p, b, 2, 9)
+      o <- read[App](m)
+    yield o
+
   agree("depthwise causal convolution"):
     for
       x <- const[App](Shape(1, 9, 6), data(54, 16)*)
@@ -202,6 +259,12 @@ class MlxSuite extends munit.FunSuite:
   private val mlxW = Map("w" -> qw, "s" -> qs, "b" -> qb)
   private val refW = WeightSource.of(mlxW.map((k, v) => k -> asDoubles(v)))
   private val qshape = (ty(DType.U32, 6, 16), ty(DType.F32, 6, 2), ty(DType.F32, 6, 2))
+
+  agree("rows of a weight (a fused projection's part): the reference's slice and the backend's", mlxW, refW):
+    for
+      w <- weightRows[App]("s", Ty(DType.F32, Shape(6, 2)), 2, 5)
+      o <- read[App](w)
+    yield o
 
   agree("a quantized product (4 bits, group 64)", mlxW, refW):
     for

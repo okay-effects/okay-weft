@@ -28,6 +28,11 @@ object Reference:
       case (Expr.Ids(data, _), _) => data.map(_.toDouble)
       case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
+      case (Expr.WeightStack(names, one), _) => names.flatMap(n => weights.load(n, one))
+      case (Expr.WeightRows(name, full, from, to), _) =>
+        val per = full.shape.bind(env).concrete.get.drop(1).product.toInt
+        weights.load(name, full).slice(from * per, to * per)
+      case (Expr.CentredWeight(name, ty), _) => weights.load(name, ty).map(_ + 1.0)
       case (Expr.Add(_, _), List(a, b)) =>
         if b.length == a.length then a.zip(b).map(_ + _) else a.indices.map(i => a(i) + b(i % b.length)).toVector
       case (Expr.Mul(ta, tb), List(a, b)) => bcast(sizes(ta, env), sizes(tb, env), a, b)(_ * _)
@@ -55,6 +60,8 @@ object Reference:
             b.slice(ex * nn * gpr, (ex + 1) * nn * gpr), nn, kk, group, bits)
           val xo = (tok * jj + (if jj == 1 then 0 else j)) * kk
           (0 until kk).map(c => deq(r * kk + c) * x(xo + c)).sum }
+      case (Expr.GeluApprox(_), List(x)) =>
+        x.map(v => v * (1.0 / (1.0 + math.exp(-2 * math.sqrt(2 / math.Pi) * (v + 0.044715 * v * v * v)))))
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
       case (Expr.Relu(_), List(x)) => x.map(v => math.max(v, 0.0))
       case (Expr.Softmax(t), List(x)) =>
@@ -129,7 +136,7 @@ object Reference:
           val idx = ust.zip(us).map((s, d) => (i / s) % d)
           out(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) = up(i) }
         out.toVector
-      case (Expr.Rope(tx, offset, base, dims), List(x)) =>
+      case (Expr.Rope(tx, offset, base, dims, pscale, freqs, mscale), List(x)) =>
         val List(_, h, n, d) = sizes(tx, env): @unchecked
         val rd = if dims == 0 then d else dims
         val half = rd / 2
@@ -139,8 +146,9 @@ object Reference:
           if j >= rd then x(i)
           else
             val jj = j % half
-            val theta = (offset + pos) * math.pow(base.toDouble, -2.0 * jj / rd)
-            val (c, s) = (math.cos(theta), math.sin(theta))
+            val step = if freqs.isEmpty then math.pow(base.toDouble, -2.0 * jj / rd) else freqs(jj).toDouble
+            val theta = (offset + pos) * pscale * step
+            val (c, s) = (math.cos(theta) * mscale, math.sin(theta) * mscale)
             val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
             if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
       case (Expr.Scale(_, by), List(x)) => x.map(_ * by)
@@ -225,6 +233,39 @@ object Reference:
           val ex = scores.map(sc => math.exp(sc - mx))
           val z = ex.sum
           ex.indices.map(s => ex(s) / z * v((kv * t + s) * d + j)).sum }
+      case (Expr.AttentionMask(tq, tk, _, scale, _), List(q, k, v, mask)) =>
+        val List(_, h, n, d) = sizes(tq, env): @unchecked
+        val List(_, hk, t, _) = sizes(tk, env): @unchecked
+        val group = h / hk
+        Vector.tabulate(h * n * d) { i =>
+          val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
+          val kv = hd / group
+          val seen = (0 until t).filter(s => mask(pos * t + s) > 0.5)
+          val scores = seen.map { s =>
+            var acc = 0.0
+            var c = 0
+            while c < d do { acc += q((hd * n + pos) * d + c) * k((kv * t + s) * d + c); c += 1 }
+            acc * scale }
+          val mx = scores.max
+          val ex = scores.map(sc => math.exp(sc - mx))
+          val z = ex.sum
+          ex.indices.map(s => ex(s) / z * v((kv * t + seen(s)) * d + j)).sum }
+      case (Expr.BlockMask(tp, _, ratio, len), List(picked, bounds)) =>
+        val List(_, n, b) = sizes(tp, env): @unchecked
+        Vector.tabulate(n * len) { i =>
+          val (j, t) = (i / len, i % len)
+          val (end, lo, sparse) = (bounds(j * 3), bounds(j * 3 + 1), bounds(j * 3 + 2))
+          val causal = t < end
+          val attend =
+            if sparse == 0.0 then causal
+            else (t < b * ratio && picked(j * b + t / ratio) > 0.5) || (causal && t >= lo)
+          if attend then 1.0 else 0.0 }
+      case (Expr.Take(tx, _, axis), List(x, idx)) =>
+        val ds = sizes(tx, env)
+        val (outer, n, inner) = (ds.take(axis).product, ds(axis), ds.drop(axis + 1).product)
+        Vector.tabulate(outer * idx.length * inner) { o =>
+          val (a, rest) = (o / (idx.length * inner), o % (idx.length * inner))
+          x((a * n + idx(rest / inner).toInt) * inner + rest % inner) }
       case (Expr.ArgMax(tx), List(x)) =>
         val d = sizes(tx, env).last
         rows(x, d).map(row => row.indexOf(row.max).toDouble)

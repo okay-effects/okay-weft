@@ -12,6 +12,8 @@ enum Tensor[X]:
   case Read(t: T) extends Tensor[Vector[Float]]
   case ReadInts(t: T) extends Tensor[Vector[Int]]
   case Sweep(keep: List[T]) extends Tensor[Unit]
+  case Save(path: String, named: List[(String, T)]) extends Tensor[Unit]
+  case Load(path: String) extends Tensor[List[(String, T)]]
 
 /** what computes a program's tensors. A backend is a resource: built by the host at the entry point, never by a
  * program. A value `sweep` did not keep is dead: asking a backend for it is a mistake of the program. */
@@ -20,6 +22,9 @@ trait Backend:
   def read(t: T): Vector[Float]
   def readInts(t: T): Vector[Int]
   def sweep(keep: List[T]): Unit
+  /** the values into a file, by name; a file's tensors as values (a state kept on the disk) */
+  def save(path: String, named: List[(String, T)]): Unit = throw new UnsupportedOperationException("this backend does not save tensors")
+  def load(path: String): List[(String, T)] = throw new UnsupportedOperationException("this backend does not load tensors")
 
 /** the words of the effect: each checks the shape rule of its operation before it asks, so the effect only ever
  * carries well-typed nodes and a program that does not fit is refused (`Throws % ShapeError`), not run */
@@ -38,8 +43,18 @@ object Tensor:
   def zeros[R[_]](ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Zeros(ty))
   def weight[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Weight(name, ty))
+  /** the tensors `names` stacked along a new axis 0 (a layer's experts the files keep apart) */
+  def weightStack[R[_]](names: Vector[String], one: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.WeightStack(names, one))
+  /** rows `from` until `to` of a weight (a fused projection's part) */
+  def weightRows[R[_]](name: String, full: Ty, from: Int, to: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.WeightRows(name, full, from, to))
+  /** a norm weight as Qwen4 has it: 1 + w in float32 (`Expr.CentredWeight`) */
+  def centred[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.CentredWeight(name, ty))
   def add[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Add(a, b))
   def mul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Mul(a, b))
+  def gelu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.GeluApprox(x))
   def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))
   def relu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Relu(x))
   def softmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Softmax(x))
@@ -60,8 +75,15 @@ object Tensor:
     node[R](Expr.Concat(xs, axis))
   def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
-  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
-    node[R](Expr.Rope(x, offset, base, dims))
+  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f, freqs: Vector[Float] = Vector.empty,
+      mscale: Float = 1f)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Rope(x, offset, base, dims, scale, freqs, mscale))
+  def attentionMask[R[_]](q: T, k: T, v: T, scale: Float, mask: T)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : T ! R = node[R](Expr.AttentionMask(q, k, v, scale, mask))
+  def blockMask[R[_]](picked: T, bounds: T, ratio: Int, len: Int)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : T ! R = node[R](Expr.BlockMask(picked, bounds, ratio, len))
+  def take[R[_]](x: T, idx: T, axis: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Take(x, idx, axis))
   def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))
   def scale[R[_]](x: T, by: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Scale(x, by))
   def div[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Div(a, b))
@@ -112,6 +134,9 @@ object Tensor:
   def readInts[R[_]](t: T)(using In[Tensor, R]): Vector[Int] ! R = perform[Tensor](ReadInts(t))
   /** the program needs these values from now on and no others (from the nodes it made before this) */
   def sweep[R[_]](keep: T*)(using In[Tensor, R]): Unit ! R = perform[Tensor](Sweep(keep.toList))
+  /** the values to a file (safetensors), and back: a state kept on the disk comes back as values the program can use */
+  def save[R[_]](path: String, named: List[(String, T)])(using In[Tensor, R]): Unit ! R = perform[Tensor](Save(path, named))
+  def load[R[_]](path: String)(using In[Tensor, R]): List[(String, T)] ! R = perform[Tensor](Load(path))
 
   /** THE HANDLER OF A BACKEND: every operation answered by `b`, in place */
   def handler[R[_], Rest[_], A](b: Backend)(p: A ! R)(using Split[Tensor, R, Rest]): A ! Rest =
@@ -120,7 +145,9 @@ object Tensor:
         case Node(e, ty) => b.node(e, ty)
         case Read(t) => b.read(t)
         case ReadInts(t) => b.readInts(t)
-        case Sweep(keep) => b.sweep(keep)))
+        case Sweep(keep) => b.sweep(keep)
+        case Save(path, named) => b.save(path, named)
+        case Load(path) => b.load(path)))
 
   /** THE REFERENCE HANDLER (SPEC §9): `ReferenceBackend` over the weights given */
   def reference[R[_], Rest[_], A](dims: Map[String, Long] = Map.empty, weights: WeightSource = WeightSource.none)(

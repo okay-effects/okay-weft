@@ -122,7 +122,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
       .flatMap(y =>
-      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
+      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b))).flatMap(y => Adapter[R](l, x, y))
 
   private def part[R[_]](x: T, n: Int, from: Int, to: Int, h: Int, d: Int)(
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -234,7 +234,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
         val k = expertsPerToken
         def experts(w: QLinear, in: T, idx: T): T ! R =
           Tensor.gatherQMatMul[R](in, w.w, w.scales, w.biases, idx, if w.group == 0 then group else w.group,
-            if w.bits == 0 then bits else w.bits)
+            if w.bits == 0 then bits else w.bits).flatMap(y => Adapter.experts[R](w, in, idx, y))
         for
           logits <- lin[R](e.router, x)
           gates <- Tensor.softmax[R](logits)
@@ -482,7 +482,8 @@ object Qwen35:
       cat.ty(name) match
         case Some(ty) => Tensor.weight[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
-    def lin(prefix: String): QLinear ! R =
+    def lin(prefix: String): QLinear ! R = linBase(prefix).flatMap(l => Adapter.attach[R](cat, prefix, l))
+    def linBase(prefix: String): QLinear ! R =
       val (gs, bs) = cfg.quantized.getOrElse(prefix, (cfg.group, cfg.bits))
       for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c, None, gs, bs)
     def mlpOf(p: String): Either[Dense35, Moe35] ! R =
@@ -527,18 +528,49 @@ object Qwen35:
 /** A MODEL FAMILY: reads its config.json, knows its stop tokens, and loads its program over a catalog of weights */
 trait LmFamily:
   def eos: Set[Int]
+  /** the tensors of the files the program reads (the others are not loaded: a vision tower, a table on the disk) */
+  def loads(name: String): Boolean = true
+  /** what serves the rows of the tables that stay on the disk, from the files of `dir` */
+  def tier(dir: java.nio.file.Path): WeightSource = WeightSource.none
   def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R
 
 object LmFamily:
   /** the families this program runs, by `model_type` */
-  val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe"
+  val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe" + "qwen4_moe"
+
+  /** THE MODEL LIBRARY: each `model_type` the standard library runs, and what program runs it */
+  val library: Vector[(String, String)] = Vector(
+    "qwen3" -> "Decoder: GQA, q/k norm", "qwen2" -> "Decoder: GQA, biases", "llama" -> "Decoder: rope scaling llama3",
+    "mistral" -> "Decoder", "phi3" -> "Decoder: fused qkv/gate_up, longrope", "gemma3_text" -> "Decoder: sliding windows, sandwich norms, gelu",
+    "olmoe" -> "Decoder + MoE: full-width q/k norm, 64 experts", "qwen3_moe" -> "Decoder + MoE (shared path with olmoe)",
+    "mixtral" -> "Decoder + MoE (shared path with olmoe)", "qwen3_5" -> "Qwen35: Gated DeltaNet + attention",
+    "qwen3_5_moe" -> "Qwen35 + Moe35", "qwen4_moe" -> "Qwen4")
+  /** the family a config.json names: a PROGRAM of the model's own (`okay_program`: {"jar", "class"} — a class
+   * extending `LmFamily` with a constructor of the config's text, made by `weft create program`) or a built-in one */
   def parse(configText: String): LmFamily =
+    Json.fromText(configText).field("okay_program") match
+      case Some(p) =>
+        val jar = java.nio.file.Path.of(p("jar").string)
+        Programs.load(jar, p("class").string, configText)
+      case None => builtin(configText)
+
+  /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's
+   * ordinary meaning, with the program's changes around it) */
+  def builtin(configText: String): LmFamily =
     val t = Json.fromText(configText)("model_type").string
     if t == "qwen3_5" || t == "qwen3_5_moe" then
       val c = Qwen35Config.parse(configText)
       new LmFamily:
         def eos = c.eos
         def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R = Qwen35.load[R](c, cat)
+    else if t == "qwen4_moe" then
+      val c = Qwen4Config.parse(configText)
+      new LmFamily:
+        def eos = c.eos
+        def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R = Qwen4.load[R](c, cat)
+        override def loads(name: String): Boolean = Qwen4.loaded(name)
+        override def tier(dir: java.nio.file.Path): WeightSource =
+          TableTier(Located.ofDirectory(dir).filter((k, _) => k.contains(".ngram_embedding.shards.")))
     else
       val c = DecoderConfig.parse(configText)
       new LmFamily:
