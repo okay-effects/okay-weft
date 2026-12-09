@@ -68,7 +68,9 @@ class Qwen4Suite extends munit.FunSuite:
       if Files.exists(longFile) then
         test("Qwen4: a long prompt (12341 tokens, the indexer's sparse selection) agrees with the reference"):
           val lr = Json.fromText(Files.readString(longFile))
-          val lids = lr("ids").list.map(_.int).toVector
+          val full = lr("ids").list.map(_.int).toVector
+          val cut = sys.env.get("WEFT_LONG_TOKENS").map(_.toInt)
+          val lids = cut.fold(full)(full.take)
           val ltop = lr("top8").list.map(p => (p.list.head.int, p.list(1).double)).toVector
           val lanswer = lr("answer").list.map(_.int).toVector
           val b = backend()
@@ -81,5 +83,5 @@ class Qwen4Suite extends munit.FunSuite:
           b.close()
           println(f"long prompt + 8 tokens: ${(System.nanoTime() - t0) / 1e9}%.1f s")
           println("weft: " + got.mkString(" ") + "  ref: " + lanswer.take(8).mkString(" "))
-          assertEquals(got.take(2), lanswer.take(2))
+          if cut.isEmpty then assertEquals(got.take(2), lanswer.take(2))
     case _ => test("Qwen4 (not in the cache)")(println("skipped"))

@@ -38,6 +38,9 @@ object Tensor:
   def zeros[R[_]](ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Zeros(ty))
   def weight[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Weight(name, ty))
+  /** the tensors `names` stacked along a new axis 0 (a layer's experts the files keep apart) */
+  def weightStack[R[_]](names: Vector[String], one: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.WeightStack(names, one))
   /** rows `from` until `to` of a weight (a fused projection's part) */
   def weightRows[R[_]](name: String, full: Ty, from: Int, to: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.WeightRows(name, full, from, to))
@@ -46,6 +49,7 @@ object Tensor:
     node[R](Expr.CentredWeight(name, ty))
   def add[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Add(a, b))
   def mul[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Mul(a, b))
+  def gelu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.GeluApprox(x))
   def silu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Silu(x))
   def relu[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Relu(x))
   def softmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Softmax(x))

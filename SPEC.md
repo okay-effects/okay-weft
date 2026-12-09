@@ -742,6 +742,8 @@ One interface (`Lm`: `fresh`, `step`, `keep`, `length`, `cut`) and one generatio
 | family | program | checked against mlx-scala (same weights, prompt) | decode vs mlx-scala (M4 Max) |
 |---|---|---|---|
 | Qwen3, Qwen2, Llama, Mistral | `Decoder` | Qwen3: logits identical; Qwen2: synthetic reference vs MLX | 0.78× (0.6B), 0.92× (4B) |
+| Llama-3.2, Phi-3.5, Gemma-3 (text) | `Decoder` (`RopeSpec`, `LayerKind`, fused rows, sandwich norms) | against **mlx_lm** (`LibrarySuite`): top tokens equal, logits within 0.02–0.10 (bf16), greedy equal; Gemma on a 1608-token prompt too | not measured |
+| OLMoE (and Qwen3-MoE, Mixtral by the same path) | `Decoder` with `MoeSpec`: router, top-k, `GatherQMatMul`, experts stacked by `WeightStack` | OLMoE against mlx_lm: logits within 0.10, greedy equal; Qwen3-MoE and Mixtral not run (no local weights) | not measured |
 | Qwen3.5 (0.8B, 2B, 4B) | `Qwen35`: Gated DeltaNet + full attention | logits identical (max diff 0.0) on 0.8B and 4B; 40 greedy tokens equal | 0.48× (0.8B), 1.01× (4B) |
 | Qwen3.6-35B-A3B (MoE) | `Qwen35` with `Moe35`: top-k routing, stacked experts, shared expert | logits identical (0.0), 40 greedy tokens equal | 0.53× (52.7 vs 98.9 tok/s) |
 | Qwen4 | not started | — | — |

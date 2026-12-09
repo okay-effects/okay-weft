@@ -383,6 +383,14 @@ trait LmFamily:
 object LmFamily:
   /** the families this program runs, by `model_type` */
   val supported: Set[String] = DecoderConfig.families + "qwen3_5" + "qwen3_5_moe" + "qwen4_moe"
+
+  /** THE MODEL LIBRARY: each `model_type` the standard library runs, and what program runs it */
+  val library: Vector[(String, String)] = Vector(
+    "qwen3" -> "Decoder: GQA, q/k norm", "qwen2" -> "Decoder: GQA, biases", "llama" -> "Decoder: rope scaling llama3",
+    "mistral" -> "Decoder", "phi3" -> "Decoder: fused qkv/gate_up, longrope", "gemma3_text" -> "Decoder: sliding windows, sandwich norms, gelu",
+    "olmoe" -> "Decoder + MoE: full-width q/k norm, 64 experts", "qwen3_moe" -> "Decoder + MoE (shared path with olmoe)",
+    "mixtral" -> "Decoder + MoE (shared path with olmoe)", "qwen3_5" -> "Qwen35: Gated DeltaNet + attention",
+    "qwen3_5_moe" -> "Qwen35 + Moe35", "qwen4_moe" -> "Qwen4")
   /** the family a config.json names: a PROGRAM of the model's own (`okay_program`: {"jar", "class"} — a class
    * extending `LmFamily` with a constructor of the config's text, made by `weft create program`) or a built-in one */
   def parse(configText: String): LmFamily =

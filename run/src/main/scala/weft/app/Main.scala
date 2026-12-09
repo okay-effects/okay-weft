@@ -48,6 +48,7 @@ object Main:
 
   def main(args: Array[String]): Unit = args.toList match
     case "models" :: _ => runnable().foreach(println)
+    case "families" :: _ => LmFamily.library.foreach((t, what) => println(f"$t%-12s $what"))
     case "serve" :: rest => Serve.main(rest.toArray)
     case "create" :: rest => Create.main(rest.toArray)
     case "chat" :: rest => Shell.main(rest.toArray)

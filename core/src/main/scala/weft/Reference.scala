@@ -28,6 +28,7 @@ object Reference:
       case (Expr.Ids(data, _), _) => data.map(_.toDouble)
       case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
+      case (Expr.WeightStack(names, one), _) => names.flatMap(n => weights.load(n, one))
       case (Expr.WeightRows(name, full, from, to), _) =>
         val per = full.shape.bind(env).concrete.get.drop(1).product.toInt
         weights.load(name, full).slice(from * per, to * per)
@@ -59,6 +60,8 @@ object Reference:
             b.slice(ex * nn * gpr, (ex + 1) * nn * gpr), nn, kk, group, bits)
           val xo = (tok * jj + (if jj == 1 then 0 else j)) * kk
           (0 until kk).map(c => deq(r * kk + c) * x(xo + c)).sum }
+      case (Expr.GeluApprox(_), List(x)) =>
+        x.map(v => v * (1.0 / (1.0 + math.exp(-2 * math.sqrt(2 / math.Pi) * (v + 0.044715 * v * v * v)))))
       case (Expr.Silu(_), List(x)) => x.map(v => v / (1.0 + math.exp(-v)))
       case (Expr.Relu(_), List(x)) => x.map(v => math.max(v, 0.0))
       case (Expr.Softmax(t), List(x)) =>

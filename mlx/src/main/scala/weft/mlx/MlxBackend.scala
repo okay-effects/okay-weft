@@ -29,6 +29,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private val centred = scala.collection.mutable.Map.empty[String, Arr]
   /** the rows of fused weights, cut once */
   private val rowsOf = scala.collection.mutable.Map.empty[(String, Int, Int), Arr]
+  /** stacked experts, made once */
+  private val stacks = scala.collection.mutable.Map.empty[Vector[String], Arr]
   private val siluOf = scala.collection.mutable.Map.empty[Int, Int]
   private val table = ArrayBuffer.empty[Arr | Null]
   /** the ids a sweep may free or keep: not the weights' */
@@ -83,6 +85,11 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
       case Expr.Weight(name, t) => weight(name, t)
+      case Expr.WeightStack(names, one) => stacks.getOrElseUpdate(names, {
+        given Scope = weightScope
+        val d = dimsOf(one.shape).toList
+        Mlx.concatenate(names.map(n => Mlx.reshape(weight(n, one), (1 :: d)*)).toList, 0).eval()
+      })
       case Expr.WeightRows(name, full, from, to) => rowsOf.getOrElseUpdate((name, from, to), {
         given Scope = weightScope
         val d = dimsOf(full.shape).toList
@@ -97,6 +104,11 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         if siluOf.contains(a.id) then Mlx.swiglu(arr(T(siluOf(a.id), a.ty)), arr(b))
         else Mlx.multiply(arr(a), arr(b))
       case Expr.Silu(x) => { val s = Mlx.silu(arr(x)); siluOf(table.length) = x.id; s }
+      case Expr.GeluApprox(x) =>
+        val v = arr(x)
+        val cube = Mlx.multiply(Mlx.multiply(v, v), v)
+        val inner = Mlx.multiply(Mlx.add(v, Mlx.multiply(cube, typed(0.044715f, v.dtype))), typed(1.5957691216f, v.dtype))
+        Mlx.multiply(v, Mlx.sigmoid(inner))
       case Expr.Relu(x) => Mlx.maximum(arr(x), typed(0f, dt(x.dtype)))
       case Expr.Softmax(x) => Mlx.softmax(arr(x), -1)
       case Expr.RmsNorm(x, w, eps) => Mlx.rmsNorm(arr(x), arr(w), eps)
@@ -154,7 +166,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     table += out
     val id = table.length - 1
     e match
-      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) =>
+      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) | Expr.WeightStack(_, _) =>
       case _ =>
         live += id
         // a view (a slice, a reshape, a transpose) allocates nothing: counting a cache's slice every layer made a long

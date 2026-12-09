@@ -39,7 +39,8 @@ class LibrarySuite extends munit.FunSuite:
       val cat = Catalog.fromDirectory(dir)
       def backend() = MlxBackend.fromDirectory(dir, family.loads, family.tier(dir))
 
-      test(s"$repo: logits after the prompt agree with mlx_lm"):
+      val tag = file.getFileName.toString.stripPrefix("ref-").stripSuffix(".json")
+      test(s"$repo [$tag]: logits after the prompt agree with mlx_lm"):
         val b = backend()
         val got = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](b)(
           family.load[App](cat).flatMap(m =>
@@ -59,7 +60,7 @@ class LibrarySuite extends munit.FunSuite:
         assertEquals(order.take(2).map(_._2), top8.take(2).map(_._1))
         assert(diffs.max < 1.0, s"logits differ by ${diffs.max}")
 
-      test(s"$repo: greedy tokens equal mlx_lm's"):
+      test(s"$repo [$tag]: greedy tokens equal mlx_lm's"):
         val b = backend()
         val got = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
           _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](b)(

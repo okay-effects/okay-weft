@@ -27,9 +27,14 @@ enum Expr:
   /** rows `from` until `to` (axis 0) of a tensor of the files — a fused projection's part (Phi-3's qkv and gate-up); `full`
    * is the type the file holds. Made once, like a weight (not swept) */
   case WeightRows(name: String, full: Ty, from: Int, to: Int)
+  /** the tensors `names` of the files, each of type `one`, stacked along a new axis 0: [E, ..one] — the experts of a layer
+   * the files keep apart (`experts.0.gate_proj`, …). Made once, like a weight (not swept) */
+  case WeightStack(names: Vector[String], one: Ty)
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
   case Silu(x: T)
+  /** the tanh approximation of GELU (Gemma's activation): x · σ(2√(2/π)(x + 0.044715x³)) */
+  case GeluApprox(x: T)
   case Relu(x: T)
   case Softmax(x: T)                                           // over the last axis
   case RmsNorm(x: T, weight: T, eps: Float)                    // over the last axis; weight: [D]
@@ -121,6 +126,8 @@ object Expr:
       full.shape.dims.headOption.flatMap(_.value) match
         case Some(rows) if 0 <= from && from < to && to <= rows => Right(Ty(full.dtype, Shape(Dim.lit(to - from) :: full.shape.dims.tail)))
         case _ => err(s"rows $from until $to of ${full.shape}")
+    case WeightStack(names, one) =>
+      if names.nonEmpty then Right(Ty(one.dtype, Shape(Dim.lit(names.length) :: one.shape.dims))) else err("a stack of no tensors")
     case CentredWeight(_, ty) => if isFloat(ty.dtype) then Right(Ty(DType.F32, ty.shape)) else err(s"centred weight of ${ty.dtype}")
     case Add(a, b) =>
       // a vector added to the last axis (a projection's bias) is the one broadcast the core knows
@@ -149,6 +156,7 @@ object Expr:
           Right(Ty(x.dtype, Shape(1, n, topk, 1, nn)))
         case _ => err(s"gather qmatmul: x ${x.shape}, w ${w.shape}, scales ${s.shape}, idx ${idx.shape}")
     case Silu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"silu needs a float tensor, not ${x.dtype}")
+    case GeluApprox(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"gelu needs a float tensor, not ${x.dtype}")
     case Relu(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"relu needs a float tensor, not ${x.dtype}")
     case Softmax(x) => if isFloat(x.dtype) && x.shape.rank >= 1 then Right(x.ty) else err(s"softmax of ${x.ty}")
     case RmsNorm(x, w, _) =>
