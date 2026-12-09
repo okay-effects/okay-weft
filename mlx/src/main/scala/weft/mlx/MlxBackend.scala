@@ -17,7 +17,7 @@ import scala.jdk.CollectionConverters.*
  * Weights are arrays of files, loaded once and never freed by a sweep; a declared weight type that does not match
  * its file's is refused at the first ask, naming both. */
 final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20,
-    tier: WeightSource = WeightSource.none)
+    tier: WeightSource = WeightSource.none, experts: ExpertTier = ExpertTier.none)
     extends Backend:
   Mlx.init()
   private var frame = new Scope
@@ -84,7 +84,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Const(data, shape) => Mlx.floats(data.toArray, dimsOf(shape)*)
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
-      case Expr.Weight(name, t) => weight(name, t)
+      case Expr.Weight(name, t) => { names(table.length) = name; weight(name, t) }
       case Expr.WeightStack(names, one) => stacks.getOrElseUpdate(names, {
         given Scope = weightScope
         val d = dimsOf(one.shape).toList
@@ -139,7 +139,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         val e = d.last
         Mlx.astype(Mlx.slice(Mlx.argpartition(arr(x), e - k, -1), d.map(_ => 0).dropRight(1) :+ (e - k), d), Dtype.Int32)
       case Expr.TakeAlong(x, idx) => Mlx.takeAlong(arr(x), arr(idx), -1)
-      case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) => gatherExperts(x, w, s, b, idx, group, bits)
+      case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) =>
+        hotExperts(x, w, idx, group, bits).getOrElse(gatherExperts(x, w, s, b, idx, group, bits))
       case Expr.Scale(x, by) => Mlx.multiply(arr(x), typed(by, arr(x).dtype))
       case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
       case Expr.Conv1d(x, w, dil) => Mlx.conv1d(arr(x), arr(w), dilation = dil, groups = dims(x).last)
@@ -175,6 +176,27 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
           case Expr.Slice(_, _, _) | Expr.Reshape(_, _) | Expr.Transpose(_, _) =>
           case _ => pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
     T(id, ty)
+
+  /** the weights' names by node id: which tensor a node is (a hot layer is recognised by its weights) */
+  private val names = scala.collection.mutable.Map.empty[Int, String]
+  private val expertName = """(.*\.switch_mlp)\.(gate_proj|up_proj|down_proj)\.weight""".r
+  /** the slots of a layer's picks, by the node of the picks: the layer's three matmuls share one read */
+  private val slotMemo = scala.collection.mutable.Map.empty[Int, Option[(Vector[Arr], Arr)]]
+
+  /** a decode step's picks on the hot experts: the picks come to the host (the router waits), the missing experts are
+   * read in, the matmul runs on the slot buffers with the ids mapped to their slots */
+  private def hotExperts(x: T, w: T, idx: T, group: Int, bits: Int)(using Scope): Option[Arr] =
+    val List(_, n, _, _, _) = dims(x): @unchecked
+    val topk = dims(idx).last
+    names.get(w.id) match
+      case Some(expertName(prefix, proj)) if n * topk < 64 =>
+        val resident = slotMemo.getOrElseUpdate(idx.id,
+          experts.resident(prefix, arr(idx).toInts).map((bufs, slots) =>
+            (bufs, Mlx.astype(Mlx.ints(slots, 1, n, topk)(using store), Dtype.UInt32)(using store))))
+        resident.map { (bufs, slotIds) =>
+          val at = 3 * List("gate_proj", "up_proj", "down_proj").indexOf(proj)
+          Mlx.gatherQmm(arr(x), bufs(at), bufs(at + 1), bufs(at + 2), slotIds, transpose = true, group, bits, false) }
+      case _ => None
 
   /** the experts' matmul. A step's few picks go as they are; many rows (n·k ≥ 64, a prompt) go sorted by expert so each
    * expert's weights are read once (mlx_lm's `_gather_sort`), the same numbers */
@@ -307,6 +329,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     newlyKept.foreach { i => table(i).nn.moveTo(store); stored += i }
     live.foreach(i => if !keepIds.contains(i) then { table(i) = null; siluOf -= i })
     deltaMemo.clear()
+    slotMemo.clear()
     live.clear()
     pending = 0L
     frame.close()
@@ -314,6 +337,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
 
   def close(): Unit =
     if profile then spent.toList.sortBy(-_._2).take(14).foreach((k, v) => System.err.println(f"[profile] $k%-16s ${calls(k)}%7d nodes ${v / 1e6}%8.1f ms ${v / 1e3 / calls(k)}%6.1f us each"))
+    experts.close()
     frame.close()
     store.close()
     weightScope.close()
