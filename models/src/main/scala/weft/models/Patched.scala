@@ -10,18 +10,56 @@ import weft.*
  *   `eos`      the stop tokens, replacing the family's
  *   `add_eos`  stop tokens added to the family's
  *   `logit_scale`  every logit multiplied by it (> 0 sharpens, < 1 flattens a draw; greedy picks are unchanged)
+ *   `logit_softcap`  c: the logits become c·tanh(logit / c) (after the scale): none above c in size
+ *   `token_bias`  {"<token id>": number}: added to those tokens' logits (last): −20 forbids a token, +3 favours it
  * The family it changes is the config's `model_type` (`LmFamily.builtin`). */
-final case class Patch(eos: Option[Set[Int]], addEos: Set[Int], logitScale: Option[Float]):
-  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty
+final case class Patch(eos: Option[Set[Int]], addEos: Set[Int], logitScale: Option[Float],
+    softcap: Option[Float] = None, bias: Map[Int, Float] = Map.empty):
+  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty && softcap.isEmpty && bias.isEmpty
+  /** whether the logits are changed (else the model is the family's own) */
+  def changesLogits: Boolean = logitScale.isDefined || softcap.isDefined || bias.nonEmpty
 
 object Patch:
   def parse(j: Json): Patch =
     def ints(k: String) = j.field(k).map(_.list.map(_.int).toSet)
     val scale = j.field("logit_scale").map(_.double.toFloat)
     require(scale.forall(s => s > 0f && s.isFinite), "logit_scale is a number above 0")
-    val unknown = j.record.map(_._1).filterNot(Set("eos", "add_eos", "logit_scale"))
-    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale — not ${unknown.mkString(", ")}")
-    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale)
+    val cap = j.field("logit_softcap").map(_.double.toFloat)
+    require(cap.forall(c => c > 0f && c.isFinite), "logit_softcap is a number above 0")
+    val bias = j.field("token_bias").map(_.record.map((k, v) =>
+      k.toIntOption.filter(_ >= 0).getOrElse(throw IllegalArgumentException(s"token_bias names token ids, not $k")) ->
+        v.double.toFloat).toMap).getOrElse(Map.empty)
+    val unknown = j.record.map(_._1).filterNot(Set("eos", "add_eos", "logit_scale", "logit_softcap", "token_bias"))
+    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale, logit_softcap, token_bias — not ${unknown.mkString(", ")}")
+    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale, cap, bias)
+
+  /** the patch's changes to the logits `x` [.., vocab]: scale, then the soft cap (c·tanh(x/c) = 2c·σ(2x/c) − c), then the bias */
+  def logits[R[_]](p: Patch, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    val vocab = x.shape.dims.last.value.get.toInt
+    for
+      a <- p.logitScale.fold(pure(x): T ! R)(s => Tensor.scale[R](x, s))
+      b <- p.softcap.fold(pure(a): T ! R) { c =>
+        // tanh(u) = σ(2u) − σ(−2u); no op adds a constant, and `Add` wants equal types
+        for
+          s1 <- Tensor.scale[R](a, 2f / c)
+          g1 <- Tensor.sigmoid[R](s1)
+          t1 <- Tensor.scale[R](g1, c)
+          s2 <- Tensor.scale[R](a, -2f / c)
+          g2 <- Tensor.sigmoid[R](s2)
+          t2 <- Tensor.scale[R](g2, -c)
+          y <- Tensor.add[R](t1, t2)
+        yield y }
+      c <- if p.bias.isEmpty then pure(b) else
+        val row = Array.fill(vocab)(0f)
+        p.bias.foreach((t, v) => if t < vocab then row(t) = v)
+        val rows = x.shape.dims(x.shape.rank - 2).value.get.toInt
+        for
+          k <- Tensor.const[R](Shape(1, 1, vocab), row*)
+          kc <- Tensor.cast[R](k, x.dtype)
+          full <- if rows == 1 then pure(kc) else Tensor.concat[R](List.fill(rows)(kc), 1)
+          y <- Tensor.add[R](b, full)
+        yield y
+    yield c
 
   /** `base` with the patch applied */
   def apply(base: LmFamily, p: Patch): LmFamily =
@@ -31,20 +69,20 @@ object Patch:
       override def loads(name: String) = base.loads(name)
       override def tier(dir: java.nio.file.Path) = base.tier(dir)
       def load[R[_]](cat: Catalog)(using In[Tensor, R], In[Throws % ShapeError, R]): Lm ! R =
-        base.load[R](cat).map(inner => p.logitScale.fold(inner)(s => Scaled(inner, s)))
+        base.load[R](cat).map(inner => if p.changesLogits then Adjusted(inner, p) else inner)
 
-/** an `Lm` whose logits are multiplied by `by`; everything else is the inner model's */
-final class Scaled(val inner: Lm, by: Float) extends Lm:
+/** an `Lm` whose logits the patch changes (`Patch.logits`); everything else is the inner model's */
+final class Adjusted(val inner: Lm, patch: Patch) extends Lm:
   type State = inner.State
   private def scaled[R[_]](r: (T, inner.State))(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R =
-    Tensor.scale[R](r._1, by).map(_ -> r._2)
+    Patch.logits[R](patch, r._1).map(_ -> r._2)
   def fresh[R[_]](capacity: Int, extra: List[T])(using In[Tensor, R], In[Throws % ShapeError, R]): State ! R =
     inner.fresh[R](capacity, extra)
   def step[R[_]](ids: T, st: State, extra: List[T])(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R =
     inner.step[R](ids, st, extra).flatMap(scaled[R])
   def stepMany[R[_]](tokens: Vector[Int], sts: Vector[State])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[State]) ! R =
-    inner.stepMany[R](tokens, sts).flatMap(r => Tensor.scale[R](r._1, by).map(_ -> r._2))
+    inner.stepMany[R](tokens, sts).flatMap(r => Patch.logits[R](patch, r._1).map(_ -> r._2))
   override def canVerify: Boolean = inner.canVerify
   override def stepAll[R[_]](ids: T, st: State, extra: List[T])(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R =
     inner.stepAll[R](ids, st, extra).flatMap(scaled[R])
