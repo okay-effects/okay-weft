@@ -108,6 +108,30 @@ class Qwen4Suite extends munit.FunSuite:
         println("TEXT plain: " + tk.decode(plain) + "\nTEXT three: " + tk.decode(three))
         assert(same(one) >= 3 && same(three) >= 3)
 
+      test("Qwen4: a state written to the disk and read back continues exactly as the one in memory"):
+        val chat = Chat.load(dir)
+        val p = chat.ask("Name two rivers in Europe and one in Asia.", Map("enable_thinking" -> false)).toVector
+        val path = Files.createTempFile("weft-state", ".safetensors").toString
+        val b = backend()
+        val (a, c) = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), (Vector[Int], Vector[Int])](
+          _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), (Vector[Int], Vector[Int])](b)(
+          for
+            lm <- family.load[Streaming](cat)
+            r <- lm.continue[Streaming](p, None, 4, Set.empty, drafts = 1)
+            snap <- lm.snapshot[Streaming](r._2)
+            _ <- Tensor.save[Streaming](path, snap.get._1)
+            loaded <- Tensor.load[Streaming](path)
+            st2 <- lm.restore[Streaming](loaded.toMap, snap.get._2)
+            x <- lm.continue[Streaming](Vector(p.last), Some(r._2), 12, Set.empty, extra = lm.keep(st2.get))
+            y <- lm.continue[Streaming](Vector(p.last), st2, 12, Set.empty)
+          yield (x._1, y._1))))) match
+          case Right(v) => v
+          case Left(e) => fail(e.message)
+        b.close()
+        println(s"disk state: ${Files.size(Path.of(path)) / 1024} KB for ${p.length + 4} positions")
+        Files.delete(Path.of(path))
+        assertEquals(c, a)
+
       test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
         val chat = Chat.load(dir)
         val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3

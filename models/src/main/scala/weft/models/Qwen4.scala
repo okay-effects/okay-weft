@@ -618,6 +618,79 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
 
   /** THE DRAFT LAYER (MTP): the tokens likely to follow `next` (the token chosen after the state's positions, not yet
    * fed), up to `k`, and the state with the draft layer moved on over the tail. Guesses only: the trunk verifies */
+  override def canDraft: Boolean = draftW.isDefined
+
+  // ---- THE STATE ON THE DISK: the keys and values of the positions held (not the buffers' spare room), the recurrent
+  // states, each layer's indexer keys, the PLE windows, the unread tail and the draft layer's own state, by name
+  private def seqL[A, R[_]](xs: List[List[A] ! R]): List[A] ! R =
+    xs.foldLeft(pure(List.empty[A]): List[A] ! R)((acc, x) => acc.flatMap(v => x.map(v ++ _)))
+
+  override def snapshot[R[_]](st: Qwen4State)(using In[Tensor, R], In[Throws % ShapeError, R]):
+      Option[(List[(String, T)], Map[String, String])] ! R =
+    if st.base.len == 0 then pure(None) else snap[R](st, "").map(Some(_))
+
+  private def snap[R[_]](st: Qwen4State, p: String)(using In[Tensor, R], In[Throws % ShapeError, R]):
+      (List[(String, T)], Map[String, String]) ! R =
+    val len = st.base.len
+    val layerParts = st.base.layers.toList.zipWithIndex.map {
+      case (LayerState.Kv(k, v), i) =>
+        for a <- Tensor.slice[R](k, List(0, 0, 0, 0), List(1, kvHeads, len, headDim))
+            b <- Tensor.slice[R](v, List(0, 0, 0, 0), List(1, kvHeads, len, headDim))
+        yield List(s"${p}l$i.k" -> a, s"${p}l$i.v" -> b)
+      case (LayerState.Lin(c, d), i) => pure(List(s"${p}l$i.conv" -> c, s"${p}l$i.delta" -> d)): List[(String, T)] ! R }
+    val indexParts = st.index.toList.map { (i, x) =>
+      Tensor.slice[R](x.raw, List(0, 0, 0), List(1, len, indexerHeadDim)).map(r =>
+        List(s"${p}x$i.raw" -> r) ++ x.blocks.map(b => s"${p}x$i.blocks" -> b)) }
+    val pleParts = st.ple.toList.map((i, x) => pure(x.window.toList.map(w => s"${p}p$i.window" -> w)): List[(String, T)] ! R)
+    val tailParts = List(pure(st.tail.toList.map(t => s"${p}tail" -> t.streams)): List[(String, T)] ! R)
+    val own = Map(s"${p}len" -> len.toString) ++
+      st.index.map((i, x) => s"${p}x$i.count" -> x.count.toString) ++
+      st.ple.map((i, x) => s"${p}p$i.tokens" -> x.tokens.mkString(",")) ++
+      st.tail.map(t => s"${p}tail.ids" -> t.ids.mkString(","))
+    val drafts: (List[(String, T)], Map[String, String]) ! R = st.draft.filter(_.base.len > 0) match
+      case Some(d) => snap[R](d, "d.")
+      case None => pure((Nil, Map.empty))
+    for
+      a <- seqL[(String, T), R](layerParts ++ indexParts ++ pleParts ++ tailParts)
+      d <- drafts
+    yield (a ++ d._1, own ++ d._2)
+
+  override def restore[R[_]](named: Map[String, T], meta: Map[String, String])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Option[Qwen4State] ! R =
+    if !meta.contains("len") then pure(None) else rest[R](named, meta, "").map(Some(_))
+
+  private def ints(s: String): Vector[Int] = if s.isEmpty then Vector.empty else s.split(',').map(_.toInt).toVector
+
+  private def rest[R[_]](named: Map[String, T], meta: Map[String, String], p: String)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Qwen4State ! R =
+    val len = meta(s"${p}len").toInt
+    val cap = (len + 255) / 256 * 256 + 256
+    val n = if p.isEmpty then layers else 1
+    def grown(part: T, ty: Ty, offset: List[Int]): T ! R =
+      Tensor.zeros[R](ty).flatMap(z => Tensor.sliceUpdate[R](z, part, offset))
+    val ls = (0 until n).toList.map { i =>
+      if named.contains(s"${p}l$i.k") then
+        for k <- grown(named(s"${p}l$i.k"), kvTy(cap), List(0, 0, 0, 0))
+            v <- grown(named(s"${p}l$i.v"), kvTy(cap), List(0, 0, 0, 0))
+        yield (LayerState.Kv(k, v): LayerState)
+      else pure(LayerState.Lin(named(s"${p}l$i.conv"), named(s"${p}l$i.delta")): LayerState) }
+    val ix = (0 until n).filter(i => named.contains(s"${p}x$i.raw")).toList.map { i =>
+      grown(named(s"${p}x$i.raw"), rawTy(cap), List(0, 0, 0)).map(r =>
+        i -> IndexState(r, named.get(s"${p}x$i.blocks"), meta(s"${p}x$i.count").toInt)) }
+    val pl = ples.keys.toList.map(i => i -> PleState(ints(meta.getOrElse(s"${p}p$i.tokens", "")), named.get(s"${p}p$i.window")))
+    val tail = named.get(s"${p}tail").map(t => Tail(t, ints(meta(s"${p}tail.ids"))))
+    val draft: Option[Qwen4State] ! R =
+      if p.nonEmpty || draftW.isEmpty then pure(None)
+      else if meta.contains("d.len") then rest[R](named, meta, "d.").map(Some(_))
+      else
+        for k <- Tensor.zeros[R](kvTy(256)); v <- Tensor.zeros[R](kvTy(256)); r <- Tensor.zeros[R](rawTy(256))
+        yield Some(Qwen4State(HybridState(Vector(LayerState.Kv(k, v)), 0, 256), Map.empty, Map(0 -> IndexState(r, None, 0))))
+    for
+      a <- seq[LayerState, R](ls.toVector)
+      b <- seq[(Int, IndexState), R](ix.toVector)
+      d <- draft
+    yield Qwen4State(HybridState(a, len, cap), pl.toMap, b.toMap, tail, d)
+
   override def draft[R[_]](st: Qwen4State, next: Int, k: Int, extra: List[T])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (Vector[Int], Qwen4State) ! R =
     (draftW, st.tail, st.draft) match

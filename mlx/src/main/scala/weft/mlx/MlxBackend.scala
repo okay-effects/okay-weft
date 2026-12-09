@@ -329,6 +329,22 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       lastRead = now
     r
 
+  override def save(path: String, named: List[(String, T)]): Unit =
+    val arrays = named.map((n, t) => n -> Mlx.contiguous(arr(t))(using frame))
+    Mlx.evalAll(arrays.map(_._2))
+    Mlx.saveSafetensors(path, arrays)
+
+  override def load(path: String): List[(String, T)] =
+    given Scope = frame
+    Mlx.loadSafetensors(path).toList.sortBy(_._1).map { (name, a) =>
+      val ty = Ty(dtOf(a.dtype).getOrElse(sys.error(s"$path: $name has a type Weft does not use (${a.dtype})")),
+        Shape(a.shape.map(d => Dim.lit(d.toLong)).toList))
+      table += a
+      val id = table.length - 1
+      live += id
+      name -> T(id, ty)
+    }
+
   def sweep(keep: List[T]): Unit =
     val s0 = if profile then System.nanoTime() else 0L
     try sweep0(keep) finally if profile then { spent("(sweep)") = spent.getOrElse("(sweep)", 0L) + System.nanoTime() - s0; calls("(sweep)") = calls.getOrElse("(sweep)", 0) + 1 }

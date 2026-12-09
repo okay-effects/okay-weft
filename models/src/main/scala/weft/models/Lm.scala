@@ -32,6 +32,12 @@ trait Lm:
   def canDraft: Boolean = false
   def draft[R[_]](st: State, next: Int, k: Int, extra: List[T])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (Vector[Int], State) ! R = pure((Vector.empty, st))
+  /** THE STATE ON THE DISK: the state as named tensors (only the positions it holds) and text, and back. A model that
+   * cannot says so (`None`); the host writes them (`Tensor.save`) and reads them (`Tensor.load`) */
+  def snapshot[R[_]](st: State)(using In[Tensor, R], In[Throws % ShapeError, R]): Option[(List[(String, T)], Map[String, String])] ! R =
+    pure(None)
+  def restore[R[_]](named: Map[String, T], meta: Map[String, String])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Option[State] ! R = pure(None)
   /** the tensors a sweep must keep for this state */
   def keep(st: State): List[T]
   /** the positions the state holds */
