@@ -41,7 +41,7 @@ lazy val models = project.in(file("models")).dependsOn(core)
 
 /** THE APP: `weft run` — a model directory, a prompt, tokens on the GPU. Tokenizer and chat template are mlx-scala's
  * (backend-independent code); the model itself is the Weft program of `models` on the MLX backend */
-lazy val app = project.in(file("run")).dependsOn(models, mlxBackend)
+lazy val app = project.in(file("run")).dependsOn(models, mlxBackend, graph)
   .settings(name := "okay-weft-run",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala-llm" % "0.1.0",

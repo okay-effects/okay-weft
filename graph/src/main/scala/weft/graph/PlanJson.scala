@@ -46,3 +46,25 @@ object PlanJson:
       case "text" :: _ => Schema.Text
       case "choice" :: rest => Schema.Choice(if options.nonEmpty then options else rest.flatMap(_.split(",")).map(_.trim).toList)
       case _ => throw new IllegalArgumentException(s"unknown schema `$t`")
+
+object Render:
+  import okay.effects.json.Json.*
+  private def schema(s: Schema): Json = s match
+    case Schema.Number(u) => obj("type" -> str("number"), "unit" -> str(u))
+    case Schema.Choice(os) => obj("type" -> str("choice"), "options" -> Arr(os.map(str).toVector))
+    case Schema.Text => obj("type" -> str("text"))
+  private def how(h: How): String = h match
+    case How.Model(r) => if r == "orchestrator" then "orchestrator" else "model"
+    case How.Tool(t) => t
+    case How.Code(c) => c
+  def value(v: Value): Json = v match
+    case Value.Num(x) => num(x)
+    case Value.Str(s) => str(s)
+    case Value.Absent => Null
+  def plan(p: Plan): Json = obj("nodes" -> Arr(p.nodes.map(n => obj("id" -> str(n.id.value), "kind" -> str(n.kind.toString.toLowerCase),
+    "goal" -> str(n.goal), "deps" -> Arr(n.deps.map(d => str(d.value)).toVector), "schema" -> schema(n.schema),
+    "how" -> str(how(n.how)), "budget" -> num(n.budget)))))
+  /** a result without its trace (the trace is a file of its own) */
+  def result(r: Result): Json = obj("id" -> str(r.id.value), "status" -> str(r.status.toString), "value" -> value(r.value),
+    "claims" -> Arr(r.claims.map(c => obj("text" -> str(c.text), "rests" -> Arr(c.rests.map(i => str(i.value)).toVector))).toVector),
+    "tokens" -> num(r.tokens))

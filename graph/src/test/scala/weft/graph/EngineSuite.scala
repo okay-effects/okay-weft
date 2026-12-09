@@ -100,3 +100,20 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(go(plan, ex, limits = Limits(tokens = 450))._1.ending, Ending.OutOfTokens)
     assertEquals(go(plan, ex, limits = Limits(rounds = 2))._1.ending, Ending.OutOfRounds)
   }
+
+  test("a calc node must be an expression over its own dependencies: refused before it runs") {
+    val (ex, _) = scripted(j => ok(j.node, 1))
+    def why(goal: String) = go(Plan(Vector(node("x", Kind.Derive), node("c", Kind.Derive, List("x"), how = How.Tool("calc")).copy(goal = goal),
+      node("a", Kind.Answer, List("c"), how = How.Code("pick")))), ex)._1.ending
+    assertEquals(why("$x * 2 + 1"), Ending.Answered)
+    assert(why("the formula for the average").isInstanceOf[Ending.Rejected])
+    assert(why("$y + 1").isInstanceOf[Ending.Rejected])   // y is not a dependency
+  }
+
+  test("Calc: precedence, powers, functions, the value of an earlier node") {
+    assertEquals(Calc.eval("2 + 3 * 4 ^ 2 / 8", Map.empty), Right(8.0))
+    assertEquals(Calc.eval("-($a - 1) * sqrt(16)", Map("a" -> 3.0)), Right(-8.0))
+    assertEquals(Calc.eval("max(2, ln(1) + 5) + min(1, 2)", Map.empty), Right(6.0))
+    assert(Calc.eval("1 +", Map.empty).isLeft)
+    assert(Calc.eval("$nope", Map.empty).isLeft)
+  }

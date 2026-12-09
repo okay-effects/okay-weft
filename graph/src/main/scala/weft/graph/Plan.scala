@@ -54,6 +54,7 @@ enum Violation:
   case OrchestratorAnswers(node: Id)
   case TooFewLevels(have: Int, need: Int)
   case NoAnswer
+  case BadExpression(node: Id, why: String)
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
@@ -81,4 +82,7 @@ final case class Plan(nodes: Vector[Node]):
     val none = if answers.isEmpty then List(Violation.NoAnswer) else Nil
     val shallow = if cyclic.isEmpty && unknown.isEmpty && levels.size < limits.minLevels
       then List(Violation.TooFewLevels(levels.size, limits.minLevels)) else Nil
-    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow
+    // a calc node is an expression over its dependencies: parsed now, so a plan that cannot run is refused before it does
+    val exprs = nodes.filter(_.how == How.Tool("calc")).flatMap { n =>
+      Calc.eval(n.goal, n.deps.map(_.value -> 1.0).toMap).left.toOption.map(w => Violation.BadExpression(n.id, w)) }
+    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs
