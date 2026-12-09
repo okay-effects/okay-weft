@@ -63,6 +63,28 @@ class Qwen4Suite extends munit.FunSuite:
         println("answer: " + text)
         assertEquals(text.trim, "17 × 23 equals 391.")
 
+      test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
+        val chat = Chat.load(dir)
+        val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3
+        val p = chat.ask("Repeat this text exactly, twice:\n\n" + text, Map("enable_thinking" -> false)).toVector
+        def generate(guess: Int): (Vector[Int], Double) =
+          val b = backend()
+          val t0 = System.nanoTime()
+          val out = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+            _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](b)(
+            family.load[Streaming](cat).flatMap(_.continue[Streaming](p, None, 120, family.eos, guess = guess)
+              .map(_._1)))))) match
+            case Right(a) => a
+            case Left(e) => fail(e.message)
+          val s = (System.nanoTime() - t0) / 1e9
+          b.close()
+          (out, s)
+        generate(0) // warms the pages
+        val (plain, t0) = generate(0)
+        val (guessed, t1) = generate(8)
+        println(f"plain: $t0%.1f s, guessing: $t1%.1f s, ${plain.length} tokens")
+        assertEquals(guessed, plain)
+
       // a prompt of 12341 tokens: past 2048 the indexer selects blocks (the sparse path); the reference is mlx_vlm's
       val longFile = Path.of(sys.props("user.home"), "work/my/okay-desk-private/qwen4/long_ref.json")
       if Files.exists(longFile) then

@@ -46,7 +46,7 @@ final class Engine(val name: String, val dir: Path) extends Generator:
         if common == 0 then None else kept.flatMap((_, s) => lm.cut(s.asInstanceOf[lm.State], common))
       val used = if from.isDefined then common else 0
       usedPositions = used
-      lm.continue[Row](prompt.drop(used), from, max, stops, sampling).map((tokens, st) => (tokens, st: Any, lm.length(st)))
+      lm.continue[Row](prompt.drop(used), from, max, stops, sampling, history = prompt.take(used), guess = Engine.guesses).map((tokens, st) => (tokens, st: Any, lm.length(st)))
     run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], Any, Int)](t => { onToken(t); pure(()) })(
       Tensor.handler[Row, Rest, (Vector[Int], Any, Int)](backend)(family.load[Row](catalog).flatMap(go))))) match
       case Right((tokens, st, len)) =>
@@ -61,3 +61,7 @@ final class Engine(val name: String, val dir: Path) extends Generator:
   def close(): Unit =
     backend.close()
     Mlx.clearCache()
+
+object Engine:
+  /** the most tokens a step guesses from the text itself (prompt lookup; greedy only): WEFT_GUESS, default 8, 0 = none */
+  def guesses: Int = sys.env.get("WEFT_GUESS").flatMap(_.toIntOption).getOrElse(8)

@@ -555,7 +555,16 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     yield (r._1, r._2.copy(base = r._2.base.copy(len = offset + n)))
 
   def step[R[_]](ids: T, st0: Qwen4State, extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R = run[R](ids, st0, extra, all = false)
+
+  override def canVerify: Boolean = true
+  override def stepAll[R[_]](ids: T, st0: Qwen4State, extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R = run[R](ids, st0, extra, all = true)
+
+  /** the logits of the last fed position [1, 1, vocab], or (`all`) of every one [1, n, vocab] */
+  private def run[R[_]](ids: T, st0: Qwen4State, extra: List[T], all: Boolean)(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R =
+    require(!all || ids.shape.dims(1).value.exists(_ <= Qwen4.chunk), "guesses are verified within one chunk")
     // a long prompt goes through in chunks: the sparse selection's mask is chunk × context
     def feed(chunks: List[Vector[Int]], st: Qwen4State): (T, Qwen4State) ! R = chunks match
       case Nil => Throws.raise[ShapeError, R](ShapeError("no tokens fed"))
@@ -568,8 +577,8 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       r <- feed(hostIds.grouped(Qwen4.chunk).toList, st0)
       (h, st1) = r
       n = h.shape.dims(1).value.get.toInt
-      last <- if n == 1 then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, streamDim))
-      mixed <- hyper[R](mixer, last, 1)
+      last <- if n == 1 || all then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, streamDim))
+      mixed <- hyper[R](mixer, last, if all then n else 1)
       logits <- lin[R](head, mixed._1)
       _ <- Tensor.sweep[R]((logits :: held(st1) ++ extra)*)
     yield (logits, st1)
