@@ -16,7 +16,8 @@ import scala.jdk.CollectionConverters.*
  *
  * Weights are arrays of files, loaded once and never freed by a sweep; a declared weight type that does not match
  * its file's is refused at the first ask, naming both. */
-final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20)
+final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20,
+    tier: WeightSource = WeightSource.none)
     extends Backend:
   Mlx.init()
   private var frame = new Scope
@@ -94,7 +95,17 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.GatherQMatMul(x, w, s, b, idx, group, bits) => gatherExperts(x, w, s, b, idx, group, bits)
       case Expr.Scale(x, by) => Mlx.multiply(arr(x), typed(by, arr(x).dtype))
       case Expr.Cast(x, to) => Mlx.astype(arr(x), dt(to))
-      case Expr.Conv1d(x, w) => Mlx.conv1d(arr(x), arr(w), groups = dims(x).last)
+      case Expr.Conv1d(x, w, dil) => Mlx.conv1d(arr(x), arr(w), dilation = dil, groups = dims(x).last)
+      case Expr.SignedSqrt(x, floor) =>
+        val v = arr(x)
+        val zero = Mlx.multiply(v, typed(0f, v.dtype))
+        val f = typed(floor, v.dtype)
+        Mlx.where(Mlx.greater(v, zero), Mlx.sqrt(Mlx.maximum(v, f)),
+          Mlx.where(Mlx.greater(zero, v), Mlx.negative(Mlx.sqrt(Mlx.maximum(Mlx.negative(v), f))), zero))
+      case Expr.QRows(table, idx, width, group, bits, shardRows) =>
+        val ids = arr(idx).toInts
+        val data = tier.rows(table, ids.toVector, width, group, bits, shardRows).map(_.toFloat).toArray
+        Mlx.astype(Mlx.floats(data, dims(idx) :+ width: _*), Dtype.BFloat16)
       case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))
       case Expr.Normalize(x, eps) => Mlx.rmsNorm(arr(x), Mlx.none, eps)
       case Expr.SiluGate(h, g, x) => Mlx.preciseSwiglu(arr(h), arr(g), arr(x))
@@ -245,11 +256,13 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     weightScope.close()
 
 object MlxBackend:
-  /** the tensors of a model directory (all its .safetensors files), loaded and computed */
-  def fromDirectory(dir: Path): MlxBackend =
+  /** the tensors of a model directory (its .safetensors files), loaded and computed. `keep`: the tensors loaded (a table that stays on the disk is not); `tier`: what serves the rows of the others */
+  def fromDirectory(dir: Path, keep: String => Boolean = _ => true, tier: WeightSource = WeightSource.none): MlxBackend =
     Mlx.init()
     val scope = new Scope
     val files = Files.list(dir).iterator.asScala.filter(_.getFileName.toString.endsWith(".safetensors")).toVector.sorted
     require(files.nonEmpty, s"$dir has no .safetensors files")
     val all = files.flatMap(f => Mlx.loadSafetensors(f.toString)(using scope)).toMap
-    MlxBackend(all, scope)
+    val (loaded, left) = all.partition((k, _) => keep(k))
+    left.values.foreach(scope.release)
+    MlxBackend(loaded, scope, tier = tier)

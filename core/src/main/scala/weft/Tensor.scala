@@ -73,7 +73,14 @@ object Tensor:
   def gatherQMatMul[R[_]](x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)(
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.GatherQMatMul(x, w, scales, biases, idx, group, bits))
   def cast[R[_]](x: T, to: DType)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Cast(x, to))
-  def conv1d[R[_]](x: T, w: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Conv1d(x, w))
+  def conv1d[R[_]](x: T, w: T, dilation: Int = 1)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Conv1d(x, w, dilation))
+  def signedSqrt[R[_]](x: T, floor: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.SignedSqrt(x, floor))
+  /** rows of a table that stays on its tier, dequantized: [idx.., width] bf16 (`Expr.QRows`) */
+  def qRows[R[_]](table: String, idx: T, width: Int, group: Int, bits: Int, shardRows: Int)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.QRows(table, idx, width, group, bits, shardRows))
   def decayGate[R[_]](aLog: T, a: T, dtBias: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.DecayGate(aLog, a, dtBias))
   def normalize[R[_]](x: T, eps: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =

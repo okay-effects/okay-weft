@@ -3,6 +3,9 @@ package weft
 /** where the reference handler gets the tensors of a model's files, by name (checked against the declared type) */
 trait WeightSource:
   def load(name: String, ty: Ty): Vector[Double]
+  /** rows of a quantized table kept on its tier, dequantized (`Expr.QRows`): only the rows asked for are read */
+  def rows(table: String, idx: Vector[Int], width: Int, group: Int, bits: Int, shardRows: Int): Vector[Double] =
+    throw new NoSuchElementException(s"no tier for the table $table")
 
 object WeightSource:
   val none: WeightSource = (name, _) => throw new NoSuchElementException(s"no weights given, asked for $name")
@@ -143,10 +146,15 @@ object Reference:
       case (Expr.Scale(_, by), List(x)) => x.map(_ * by)
       case (Expr.Sigmoid(_), List(x)) => x.map(v => 1.0 / (1.0 + math.exp(-v)))
       case (Expr.Cast(_, _), List(x)) => x
-      case (Expr.Conv1d(tx, tw), List(x, w)) =>
+      case (Expr.Conv1d(tx, tw, dil), List(x, w)) =>
         val List(_, l, c) = sizes(tx, env): @unchecked
         val List(_, k, _) = sizes(tw, env): @unchecked
-        Vector.tabulate((l - k + 1) * c)(i => (0 until k).map(j => x((i / c + j) * c + i % c) * w((i % c) * k + j)).sum)
+        val out = l - (k - 1) * dil
+        Vector.tabulate(out * c)(i => (0 until k).map(j => x((i / c + j * dil) * c + i % c) * w((i % c) * k + j)).sum)
+      case (Expr.SignedSqrt(_, floor), List(x)) =>
+        x.map(v => math.signum(v) * math.sqrt(math.max(math.abs(v), floor.toDouble)))
+      case (Expr.QRows(table, _, width, group, bits, shardRows), List(idx)) =>
+        weights.rows(table, idx.map(_.toInt), width, group, bits, shardRows)
       case (Expr.DecayGate(_, ta, _), List(al, a, dt)) =>
         val h = sizes(ta, env).last
         a.indices.map { i =>

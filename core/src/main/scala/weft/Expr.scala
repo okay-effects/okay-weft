@@ -40,8 +40,16 @@ enum Expr:
   /** x times a constant, the constant taken at x's type (as a Python float is to MLX) */
   case Scale(x: T, by: Float)
   case Cast(x: T, to: DType)                                   // values converted; the reference keeps its doubles
-  /** depthwise, valid: x [1, L, C], w [C, K, 1] -> [1, L-K+1, C] (a causal convolution over a left context) */
-  case Conv1d(x: T, w: T)
+  /** depthwise, valid: x [1, L, C], w [C, K, 1] -> [1, L-(K-1)*dilation, C] (a causal convolution over a left context;
+   * taps `dilation` positions apart) */
+  case Conv1d(x: T, w: T, dilation: Int = 1)
+  /** sign(x) * sqrt(max(|x|, floor)): a signed square root that is never zero off zero (0 stays 0) */
+  case SignedSqrt(x: T, floor: Float)
+  /** ROWS OF A QUANTIZED TABLE THAT STAYS ON ITS TIER (the disk): the table `table` is `shards` pieces of `shardRows`
+   * rows (`table.s.weight|scales|biases`); `idx` (I32) names rows of the whole; each row of `width` values, dequantized
+   * (affine, `group`, `bits`), comes back as bf16 [idx.., width]. Only the named rows are read: the table is never
+   * loaded. The tier is the backend's (a `RowSource`) */
+  case QRows(table: String, idx: T, width: Int, group: Int, bits: Int, shardRows: Int)
   /** Gated DeltaNet's decay: exp(-exp(aLog) * softplus(a + dtBias)) in float32; aLog, dtBias [H], a [.., H] */
   case DecayGate(aLog: T, a: T, dtBias: T)
   /** x over its last axis divided by its root mean square (no weight) */
@@ -175,11 +183,18 @@ object Expr:
     case Scale(x, _) => if isFloat(x.dtype) then Right(x.ty) else err(s"scale needs a float tensor, not ${x.dtype}")
     case Sigmoid(x) => if isFloat(x.dtype) then Right(x.ty) else err(s"sigmoid needs a float tensor, not ${x.dtype}")
     case Cast(x, to) => if isFloat(x.dtype) && isFloat(to) then Right(Ty(to, x.shape)) else err(s"cast ${x.dtype} to $to")
-    case Conv1d(x, w) =>
+    case Conv1d(x, w, dil) =>
       (ints(x.shape), ints(w.shape)) match
-        case (Some(List(1, l, c)), Some(List(c2, k, 1))) if c == c2 && k <= l && isFloat(x.dtype) && w.dtype == x.dtype =>
-          Right(Ty(x.dtype, Shape(1, l - k + 1, c)))
-        case _ => err(s"conv1d: x ${x.ty}, w ${w.ty}")
+        case (Some(List(1, l, c)), Some(List(c2, k, 1)))
+            if c == c2 && dil >= 1 && (k - 1) * dil < l && isFloat(x.dtype) && w.dtype == x.dtype =>
+          Right(Ty(x.dtype, Shape(1, l - (k - 1) * dil, c)))
+        case _ => err(s"conv1d: x ${x.ty}, w ${w.ty}, dilation $dil")
+    case SignedSqrt(x, floor) =>
+      if isFloat(x.dtype) && floor > 0 then Right(x.ty) else err(s"signed sqrt of ${x.ty}, floor $floor")
+    case QRows(_, idx, width, group, bits, shardRows) =>
+      if idx.dtype == DType.I32 && width > 0 && group > 0 && width % group == 0 && width * bits % 32 == 0 && shardRows > 0
+      then Right(Ty(DType.BF16, Shape(idx.shape.dims :+ Dim.lit(width.toLong))))
+      else err(s"rows of a table: ${idx.ty}, width $width, group $group, $bits bits")
     case DecayGate(al, a, dt) =>
       (al.shape.dims, dt.shape.dims, a.shape.dims.lastOption) match
         case (List(h1), List(h2), Some(h3)) if h1 == h2 && h1 == h3 => Right(Ty(DType.F32, a.shape))

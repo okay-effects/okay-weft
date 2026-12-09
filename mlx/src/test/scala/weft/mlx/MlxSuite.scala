@@ -20,13 +20,13 @@ class MlxSuite extends munit.FunSuite:
 
   /** the same program on both backends; the answers must agree */
   def agree(name: String, mlxWeights: Map[String, Arr] = Map.empty, refWeights: WeightSource = WeightSource.none,
-      tol: Double = 2e-3)(p: => Vector[Float] ! App): Unit =
+      tol: Double = 2e-3, tier: WeightSource = WeightSource.none)(p: => Vector[Float] ! App): Unit =
     test(name):
       def under(b: Backend) = run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Float]](b)(p))) match
         case Right(v) => v
         case Left(e) => fail(e.message)
       val ref = under(ReferenceBackend(Map.empty, refWeights))
-      val mlx = under(MlxBackend(mlxWeights))
+      val mlx = under(MlxBackend(mlxWeights, tier = tier))
       assertEquals(mlx.length, ref.length)
       val worst = ref.zip(mlx).map((a, b) => math.abs(a - b) / (1.0 + math.abs(a))).maxOption.getOrElse(0.0)
       assert(worst <= tol, s"$name: MLX and the reference differ by $worst (tolerance $tol)")
@@ -87,6 +87,33 @@ class MlxSuite extends munit.FunSuite:
       w <- const[App](Shape(6, 4, 1), data(24, 17)*)
       c <- conv1d[App](x, w)
       r <- read[App](c)
+    yield r
+
+  agree("dilated depthwise convolution"):
+    for
+      x <- const[App](Shape(1, 14, 6), data(84, 18)*)
+      w <- const[App](Shape(6, 3, 1), data(18, 19)*)
+      c <- conv1d[App](x, w, 3)
+      r <- read[App](c)
+    yield r
+
+  agree("signed square root keeps the sign and floors the size"):
+    for
+      x <- const[App](Shape(2, 9), (data(15, 20) :+ 0f :+ 1e-9f :+ -1e-9f)*)
+      s <- signedSqrt[App](x, 1e-6f)
+      r <- read[App](s)
+    yield r
+
+  // a table on a tier: the rows named, each a deterministic function of (row, column)
+  private val tinyTier: WeightSource = new WeightSource:
+    def load(name: String, ty: Ty) = throw new NoSuchElementException(name)
+    override def rows(table: String, idx: Vector[Int], width: Int, group: Int, bits: Int, shardRows: Int) =
+      idx.flatMap(r => Vector.tabulate(width)(c => ((r % 7) * 0.25 - c * 0.125) + (r / shardRows)))
+  agree("rows of a table on a tier", tier = tinyTier, refWeights = tinyTier, tol = 1e-2):
+    for
+      i <- ids[App](Shape(2, 3), 5, 0, 11, 3, 3, 8)
+      t <- qRows[App]("tbl", i, 8, 8, 4, 4)
+      r <- read[App](t)
     yield r
 
   for (name, hk, hv, dk, dv) <- Seq(("generic kernel", 2, 4, 32, 16), ("packed kernel", 2, 4, 128, 16)) do
