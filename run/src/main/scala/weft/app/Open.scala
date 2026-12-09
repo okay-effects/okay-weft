@@ -13,7 +13,7 @@ import java.nio.file.Path
  * `slots` (or WEFT_EXPERT_SLOTS) > 0: HOT EXPERTS — a mixture-of-experts layer keeps that many of its experts in memory
  * for a decode step, the others read from the files as picked (SPEC §15.1) */
 object Open:
-  def backend(dir: Path, family: LmFamily, slots: Int = sys.env.get("WEFT_EXPERT_SLOTS").flatMap(_.toIntOption).getOrElse(0))
+  def backend(dir: Path, family: LmFamily, adapter: Option[Path] = None, slots: Int = sys.env.get("WEFT_EXPERT_SLOTS").flatMap(_.toIntOption).getOrElse(0))
       : MlxBackend =
     _root_.mlx.Mlx.init()
     val scope = new Scope
@@ -22,4 +22,7 @@ object Open:
     val (loaded, left) = all.partition((k, _) => family.loads(k))
     left.values.foreach(scope.release)
     val hot = if slots > 0 then Some(HotExperts(dir, slots)).filter(_.enabled) else None
-    MlxBackend(loaded, scope, tier = family.tier(dir), experts = hot.getOrElse(ExpertTier.none))
+    // an adapter's tensors are weights too, named `lora.<layer>.<proj>.a` / `.b`
+    val extra = adapter.fold(Map.empty[String, _root_.mlx.Arr])(p =>
+      _root_.mlx.Mlx.loadSafetensors(p.toString).collect { case (k, a) if k.endsWith(".a") || k.endsWith(".b") => s"lora.$k" -> a })
+    MlxBackend(loaded ++ extra, scope, tier = family.tier(dir), experts = hot.getOrElse(ExpertTier.none))

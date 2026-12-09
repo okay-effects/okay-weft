@@ -21,6 +21,19 @@ object Main:
   type Rest[X] = (Throws % ShapeError + Emit % Int)[X]
   type Failing[X] = (Throws % ShapeError)[X]
 
+  /** `<repo>+<adapter>`: the repository, and the adapter's file when it is there — OKAY_MLX_ADAPTERS or
+   * ~/.okay-mlx/adapters, `<adapter>/<org>--<name>.safetensors` (okay-mlx's convention, so one adapter serves both
+   * engines). A name whose adapter is not there is a repository name as it stands */
+  def withAdapter(name: String): (String, Option[Path]) =
+    name.lastIndexOf('+') match
+      case -1 => (name, None)
+      case i =>
+        val (repo, a) = (name.take(i), name.drop(i + 1))
+        val root = sys.env.get("OKAY_MLX_ADAPTERS").map(Path.of(_))
+          .getOrElse(Path.of(sys.props("user.home"), ".okay-mlx", "adapters"))
+        val file = root.resolve(a).resolve(repo.replace("/", "--") + ".safetensors")
+        if a.nonEmpty && Files.exists(file) then (repo, Some(file)) else (name, None)
+
   def resolve(name: String): Path =
     val direct = Path.of(name)
     if Files.isDirectory(direct) && Files.exists(direct.resolve("config.json")) then direct

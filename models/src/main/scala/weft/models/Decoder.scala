@@ -126,7 +126,8 @@ object Sampling:
   val greedy: Sampling = Sampling()
 
 /** a quantized linear layer: packed weights, a scale and a bias per group; a Qwen2 projection has a bias too */
-final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None, group: Int = 0, bits: Int = 0)
+final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None, group: Int = 0, bits: Int = 0,
+    lora: Option[LoraW] = None)
 
 final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinear, o: QLinear,
     qNorm: Option[T], kNorm: Option[T],
@@ -190,7 +191,7 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, group, bits).flatMap(y =>
-      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
+      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b))).flatMap(y => Adapter[R](l, x, y))
 
   /** THE PER-SEQUENCE WORK of a block (SPEC §16): the projected rows `qx`, `kx`, `vx` [1, n, ...] of ONE sequence
    * (n tokens after `offset` positions): heads, RoPE at its offset, its buffers written, attention over its own cache.
@@ -388,7 +389,8 @@ object Decoder:
       if !cfg.centred then w(name) else cat.ty(name) match
         case Some(ty) => Tensor.centred[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
-    def lin(prefix: String): QLinear ! R =
+    def lin(prefix: String): QLinear ! R = linBase(prefix).flatMap(l => Adapter.attach[R](cat, prefix, l))
+    def linBase(prefix: String): QLinear ! R =
       for
         a <- w(s"$prefix.weight")
         b <- w(s"$prefix.scales")

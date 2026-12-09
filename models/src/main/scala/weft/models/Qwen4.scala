@@ -238,6 +238,7 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
+      .flatMap(y => Adapter[R](l, x, y))
 
   /** x [1, n, hc·H] normed per stream, in float32 inside: [1, n, hc, H] in x's type */
   private def groupNorm[R[_]](x: T, norm: T, n: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -787,7 +788,8 @@ object Qwen4:
       cat.ty(name) match
         case Some(ty) => Tensor.centred[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
-    def lin(prefix: String): QLinear ! R =
+    def lin(prefix: String): QLinear ! R = linBase(prefix).flatMap(l => Adapter.attach[R](cat, prefix, l))
+    def linBase(prefix: String): QLinear ! R =
       val (gs, bs) = cfg.quantized.getOrElse(prefix, (cfg.group, cfg.bits))
       for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c, None, gs, bs)
     def hyper(prefix: String, inject: Boolean): HyperW ! R =

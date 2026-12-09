@@ -111,7 +111,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
       .flatMap(y =>
-      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
+      l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b))).flatMap(y => Adapter[R](l, x, y))
 
   private def part[R[_]](x: T, n: Int, from: Int, to: Int, h: Int, d: Int)(
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -329,7 +329,8 @@ object Qwen35:
       cat.ty(name) match
         case Some(ty) => Tensor.weight[R](name, ty)
         case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name"))
-    def lin(prefix: String): QLinear ! R =
+    def lin(prefix: String): QLinear ! R = linBase(prefix).flatMap(l => Adapter.attach[R](cat, prefix, l))
+    def linBase(prefix: String): QLinear ! R =
       val (gs, bs) = cfg.quantized.getOrElse(prefix, (cfg.group, cfg.bits))
       for a <- w(s"$prefix.weight"); b <- w(s"$prefix.scales"); c <- w(s"$prefix.biases") yield QLinear(a, b, c, None, gs, bs)
     def mlpOf(p: String): Either[Dense35, Moe35] ! R =

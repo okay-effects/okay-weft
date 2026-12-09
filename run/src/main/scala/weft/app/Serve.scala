@@ -27,8 +27,9 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
     else
       if e != null then e.close()
       engine = null
-      val dir = Main.resolve(want)
-      val loaded = if batch then BatchEngine(want, dir) else Engine(want, dir)
+      val (repo, adapter) = Main.withAdapter(want)
+      val dir = Main.resolve(repo)
+      val loaded = if batch then BatchEngine(want, dir) else Engine(want, dir, adapter)
       engine = loaded
       loaded
   }

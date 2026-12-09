@@ -18,7 +18,8 @@ final class Shell(initial: Option[String], in: () => String | Null, out: String 
     engine.foreach(_.close())
     engine = None
     try
-      val e = Engine(name, Main.resolve(name))
+      val (repo, adapter) = Main.withAdapter(name)
+      val e = Engine(name, Main.resolve(repo), adapter)
       engine = Some(e)
       messages = Vector.empty
       out(s"using $name\n")
