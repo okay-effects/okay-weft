@@ -808,3 +808,36 @@ queue; HTTP threads submit and wait.
 **Limits of this version.** A prompt is prefilled whole, so a long prompt stalls the running sequences for its duration
 (chunked prefill is the remedy, not written); there is no prefix reuse across batched requests (a batched request starts
 from a fresh state); the KV buffers are one per sequence, not shared pages.
+
+### 16.1 The memory roofline
+
+A step of one sequence cannot be faster than (bytes it reads) ÷ (memory bandwidth). `Roofline` (run module) estimates the
+bytes from the files' tensor types (experts scaled to those a token draws) and knows the chip's peak (M4 Max, 32 GPU
+cores: 410 GB/s); `weft bench` and `weft bench-batch` print a speed as a share of it. Qwen3-4B-4bit reads 2.26 GB a
+step: a wall of 181 tok/s; measured decode 83 tok/s = 46% of it, the rest being the per-step cost of ~1000 small kernels
+(the effect machinery is ~2 ms of 12).
+
+### 16.2 Stacked rows: kernels that do not grow with B (implemented for `Decoder`; measured)
+
+With the attention of each sequence run apart (§16) a layer costs ~7 kernels a sequence, and at B = 8 the speed was 2.3×
+that of B = 1. Three operations make the attention one operation over the batch:
+
+| operation | meaning |
+|---|---|
+| `RopeRows(x [B,H,n,D], offsets)` | RoPE, row b from position `offsets(b)` (MLX: `rope` with an array of offsets) |
+| `WriteRows(dst [B,Hkv,cap,D], src [B,Hkv,1,D], pos)` | `dst` with row b of `src` at `pos(b)`: a new value |
+| `AttendRows(q [B,H,1,D], k, v [B,Hkv,cap,D], scale, lens)` | row b attends to the first `lens(b)` positions (MLX: attention under a boolean mask built once for the step and shared by all layers) |
+
+`Decoder.stepMany` with B ≥ 2 brings the states to one capacity (the largest needed), stacks their buffers a layer
+(`Concat` on axis 0), runs the block over the rows, and takes each sequence's buffers back as row slices (views). The
+positions are constants of the step (lists in the node), like `Rope`'s offset. Agreement tests: reference against MLX
+for each operation and for the three together (`MlxSuite`); the batched step against each sequence alone (`SyntheticSuite`).
+
+Measured (Qwen3-4B-4bit, M4 Max, 96 tokens each): B = 4: 146 → 202 tok/s; B = 8: 192 → 237 tok/s aggregate, 3.0× of B = 1
+(was 2.3×). It is not B×, and the reason is traffic, not kernels: every step copies each layer's stacked K and V
+(concat, then the write is a whole-buffer `where`): ~40 MB a layer at B = 8 and cap 256, ~1.5 GB a step beside 2.26 GB of
+weights. (A quantized matmul of M = 8 rows costs 1.4× that of M = 1, so the projections are not the limit.) What would
+remove it: a state that stays stacked while its membership stays the same (rebuilt only when a sequence joins or
+leaves), and a KV that is appended to in chunks (a step rewrites the last chunk, not the whole buffer, as `PagedKv` does
+for a slow tier). Not written. `Qwen35`'s full-attention layers could use the same operations; its linear layers need
+a batched delta-rule kernel (the state is a sequence's own); not written, so `Qwen35.stepMany` is still §16's form.
