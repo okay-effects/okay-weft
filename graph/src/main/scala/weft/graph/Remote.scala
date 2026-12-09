@@ -25,7 +25,9 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
 
   def run(jobs: Vector[Job]): Vector[Result] =
     val out = new Array[Result](jobs.length)
-    val ts = jobs.indices.map { i => Thread(new Runnable { def run(): Unit = out(i) = one(jobs(i)) }) }
+    val ts = jobs.indices.map { i => Thread(new Runnable { def run(): Unit =
+      out(i) = try one(jobs(i)) catch case e: Exception =>
+        Result(jobs(i).node.id, Status.Failed, Value.Absent, Nil, 0, s"executor error: ${e.getMessage}") }) }
     ts.foreach(_.start())
     ts.foreach(_.join())
     out.toVector

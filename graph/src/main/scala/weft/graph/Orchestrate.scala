@@ -41,11 +41,17 @@ object Planning:
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
 
+  /** a calc node whose goal is words, not an expression, is a step for a model (not a reason to refuse the plan); the answer
+   * node stays what it was */
+  def demote(p: Plan): Plan = p.copy(nodes = p.nodes.map { n =>
+    if n.how == How.Tool("calc") && n.kind != Kind.Answer &&
+      Calc.eval(n.goal, n.deps.map(_.value -> 1.0).toMap).isLeft then n.copy(how = How.Model("executor")) else n })
+
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000)
-      val r = PlanJson.parse(text).flatMap { p =>
+      val r = PlanJson.parse(text).map(demote).flatMap { p =>
         val v = p.check(limits)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
