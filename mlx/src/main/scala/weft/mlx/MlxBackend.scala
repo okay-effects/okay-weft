@@ -38,6 +38,9 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   private var pending = 0L
   /** WEFT_PROFILE=1: the time each kind of node spends in MLX's graph building (not in the GPU), printed at close */
   private val profile = sys.env.contains("WEFT_PROFILE")
+  /** (CPU ms since the last read, GPU wait ms, rank of what was read) of every read: where a token's time goes */
+  private val timeline = scala.collection.mutable.ArrayBuffer.empty[(Double, Double, Int)]
+  private var lastRead = System.nanoTime()
   private val spent = scala.collection.mutable.Map.empty[String, Long]
   private val calls = scala.collection.mutable.Map.empty[String, Int]
 
@@ -151,9 +154,17 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.where(Mlx.greater(v, zero), Mlx.sqrt(Mlx.maximum(v, f)),
           Mlx.where(Mlx.greater(zero, v), Mlx.negative(Mlx.sqrt(Mlx.maximum(Mlx.negative(v), f))), zero))
       case Expr.QRows(table, idx, width, group, bits, shardRows) =>
+        val a0 = System.nanoTime()
         val ids = arr(idx).toInts
-        val data = tier.rows(table, ids.toVector, width, group, bits, shardRows).map(_.toFloat).toArray
-        Mlx.astype(Mlx.floats(data, dims(idx) :+ width: _*), Dtype.BFloat16)
+        val a1 = System.nanoTime()
+        val rows = tier.rows(table, ids.toVector, width, group, bits, shardRows)
+        val a2 = System.nanoTime()
+        val data = rows.map(_.toFloat).toArray
+        val made = Mlx.astype(Mlx.floats(data, dims(idx) :+ width: _*), Dtype.BFloat16)
+        if profile then
+          for (k, v) <- Seq("(rows: ids)" -> (a1 - a0), "(rows: tier read)" -> (a2 - a1), "(rows: upload)" -> (System.nanoTime() - a2)) do
+            spent(k) = spent.getOrElse(k, 0L) + v; calls(k) = calls.getOrElse(k, 0) + 1
+        made
       case Expr.DecayGate(al, a, d) => Mlx.computeG(arr(al), arr(a), arr(d))
       case Expr.Normalize(x, eps) => Mlx.rmsNorm(arr(x), Mlx.none, eps)
       case Expr.SiluGate(h, g, x) => Mlx.preciseSwiglu(arr(h), arr(g), arr(x))
@@ -189,7 +200,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val List(_, n, _, _, _) = dims(x): @unchecked
     val topk = dims(idx).last
     names.get(w.id) match
-      case Some(expertName(prefix, proj)) if n * topk < 64 =>
+      case Some(expertName(prefix, proj)) if experts.active && n * topk < 64 =>
         val resident = slotMemo.getOrElseUpdate(idx.id,
           experts.resident(prefix, arr(idx).toInts).map((bufs, slots) =>
             (bufs, Mlx.astype(Mlx.ints(slots, 1, n, topk)(using store), Dtype.UInt32)(using store))))
@@ -310,6 +321,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val r0 = if profile then System.nanoTime() else 0L
     val r =     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Int32)).toInts.toVector
     if profile then { spent("(readInts = GPU wait)") = spent.getOrElse("(readInts = GPU wait)", 0L) + System.nanoTime() - r0; calls("(readInts = GPU wait)") = calls.getOrElse("(readInts = GPU wait)", 0) + 1 }
+    if profile then
+      val now = System.nanoTime()
+      timeline += (((r0 - lastRead) / 1e6, (now - r0) / 1e6, t.shape.rank))
+      lastRead = now
     r
 
   def sweep(keep: List[T]): Unit =
@@ -336,6 +351,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     frame = new Scope
 
   def close(): Unit =
+    if profile then System.err.println("[timeline] (cpu ms, wait ms, rank): " + timeline.takeRight(12).map((c, w, r) => f"$c%.1f/$w%.1f/$r").mkString("  "))
     if profile then spent.toList.sortBy(-_._2).take(14).foreach((k, v) => System.err.println(f"[profile] $k%-16s ${calls(k)}%7d nodes ${v / 1e6}%8.1f ms ${v / 1e3 / calls(k)}%6.1f us each"))
     experts.close()
     frame.close()

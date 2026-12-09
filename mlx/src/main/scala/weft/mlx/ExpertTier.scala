@@ -10,9 +10,12 @@ trait ExpertTier:
    * slots of `ids` (each read in if it was not there). None: the layer is not on this tier, or `ids` name more experts
    * than there are slots (a pass of several tokens runs on all the experts, mapped) */
   def resident(prefix: String, ids: Array[Int]): Option[(Vector[Arr], Array[Int])]
+  /** whether any layer is on this tier at all (a backend with none must not read the picks to the host) */
+  def active: Boolean = true
   /** the tier's resources given back */
   def close(): Unit = ()
 
 object ExpertTier:
   val none: ExpertTier = new ExpertTier:
+    override def active: Boolean = false
     def resident(prefix: String, ids: Array[Int]): Option[(Vector[Arr], Array[Int])] = None
