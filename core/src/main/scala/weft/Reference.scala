@@ -130,7 +130,7 @@ object Reference:
           val idx = ust.zip(us).map((s, d) => (i / s) % d)
           out(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) = up(i) }
         out.toVector
-      case (Expr.Rope(tx, offset, base, dims), List(x)) =>
+      case (Expr.Rope(tx, offset, base, dims, pscale), List(x)) =>
         val List(_, h, n, d) = sizes(tx, env): @unchecked
         val rd = if dims == 0 then d else dims
         val half = rd / 2
@@ -140,7 +140,7 @@ object Reference:
           if j >= rd then x(i)
           else
             val jj = j % half
-            val theta = (offset + pos) * math.pow(base.toDouble, -2.0 * jj / rd)
+            val theta = (offset + pos) * pscale * math.pow(base.toDouble, -2.0 * jj / rd)
             val (c, s) = (math.cos(theta), math.sin(theta))
             val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
             if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
@@ -187,6 +187,29 @@ object Reference:
           val ex = scores.map(sc => math.exp(sc - mx))
           val z = ex.sum
           ex.indices.map(s => ex(s) / z * v((kv * t + s) * d + j)).sum }
+      case (Expr.AttentionMask(tq, tk, _, scale, _), List(q, k, v, mask)) =>
+        val List(_, h, n, d) = sizes(tq, env): @unchecked
+        val List(_, hk, t, _) = sizes(tk, env): @unchecked
+        val group = h / hk
+        Vector.tabulate(h * n * d) { i =>
+          val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
+          val kv = hd / group
+          val seen = (0 until t).filter(s => mask(pos * t + s) > 0.5)
+          val scores = seen.map { s =>
+            var acc = 0.0
+            var c = 0
+            while c < d do { acc += q((hd * n + pos) * d + c) * k((kv * t + s) * d + c); c += 1 }
+            acc * scale }
+          val mx = scores.max
+          val ex = scores.map(sc => math.exp(sc - mx))
+          val z = ex.sum
+          ex.indices.map(s => ex(s) / z * v((kv * t + seen(s)) * d + j)).sum }
+      case (Expr.Take(tx, _, axis), List(x, idx)) =>
+        val ds = sizes(tx, env)
+        val (outer, n, inner) = (ds.take(axis).product, ds(axis), ds.drop(axis + 1).product)
+        Vector.tabulate(outer * idx.length * inner) { o =>
+          val (a, rest) = (o / (idx.length * inner), o % (idx.length * inner))
+          x((a * n + idx(rest / inner).toInt) * inner + rest % inner) }
       case (Expr.ArgMax(tx), List(x)) =>
         val d = sizes(tx, env).last
         rows(x, d).map(row => row.indexOf(row.max).toDouble)

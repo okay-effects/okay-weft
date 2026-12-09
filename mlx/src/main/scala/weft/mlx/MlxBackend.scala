@@ -89,7 +89,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Concat(xs, axis) => Mlx.concatenate(xs.map(arr), axis)
       case Expr.SliceUpdate(dst, up, start) =>
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
-      case Expr.Rope(x, offset, base, rd) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, offset)
+      case Expr.Rope(x, offset, base, rd, sc) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, sc, offset)
+      case Expr.AttentionMask(q, k, v, scale, mask) =>
+        Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, Mlx.greater(arr(mask), typed(0.5f, Dtype.Float32)))
+      case Expr.Take(x, idx, axis) => Mlx.take(arr(x), arr(idx), axis)
       case Expr.Sigmoid(x) => Mlx.sigmoid(arr(x))
       case Expr.Div(a, b) => Mlx.divide(arr(a), arr(b))
       case Expr.Sum(x, axis, keep) => Mlx.sum(arr(x), axis, keep)

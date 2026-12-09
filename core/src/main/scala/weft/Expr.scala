@@ -77,8 +77,12 @@ enum Expr:
    * (an input for each), idx [1, n, k] (I32) -> [1, n, k, 1, N] */
   case GatherQMatMul(x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)
   /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
-  case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
+  case Rope(x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
+  /** attention where the query at row i sees key j only when `mask` [1, 1, n, T] (F32) is above 0.5: the sparse selection's */
+  case AttentionMask(q: T, k: T, v: T, scale: Float, mask: T)
+  /** the entries of x at the positions `idx` (I32, a vector) along `axis`: the other axes as they are */
+  case Take(x: T, idx: T, axis: Int)
   case ArgMax(x: T)                                            // over the last axis, I32
   /** a token drawn from softmax(x / temperature) over the last axis, among the topK likeliest (0: all) and of them the
    * smallest set reaching topP (1: all): I32. The draw is a function of `seed`, so a run is reproducible. Its meaning
@@ -208,7 +212,7 @@ object Expr:
       else err(s"silu gate: ${g.ty}, ${x.ty}")
     case DeltaRule(q, k, v, g, b, s) => delta("delta rule", q, k, v, g, b, s).map((y, _) => y)
     case DeltaState(q, k, v, g, b, s) => delta("delta state", q, k, v, g, b, s).map((_, st) => st)
-    case Rope(x, _, _, dims) =>
+    case Rope(x, _, _, dims, _) =>
       if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
     case Attention(q, k, v, _, _) =>
       (ints(q.shape), ints(k.shape), ints(v.shape)) match
@@ -216,6 +220,17 @@ object Expr:
             if hk == hv && t == t2 && d == d2 && d == d3 && h % hk == 0 && q.dtype == k.dtype && q.dtype == v.dtype =>
           Right(q.ty)
         case _ => err(s"attention: q ${q.shape}, k ${k.shape}, v ${v.shape}")
+    case AttentionMask(q, k, v, _, mask) =>
+      (ints(q.shape), ints(k.shape), ints(v.shape), ints(mask.shape)) match
+        case (Some(List(1, h, n, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)), Some(List(1, 1, n2, t3)))
+            if hk == hv && t == t2 && t == t3 && n == n2 && d == d2 && d == d3 && h % hk == 0 && q.dtype == k.dtype &&
+              q.dtype == v.dtype && mask.dtype == DType.F32 =>
+          Right(q.ty)
+        case _ => err(s"masked attention: q ${q.shape}, k ${k.shape}, v ${v.shape}, mask ${mask.ty}")
+    case Take(x, idx, axis) =>
+      if idx.dtype == DType.I32 && idx.shape.rank == 1 && axis >= 0 && axis < x.shape.rank then
+        Right(Ty(x.dtype, Shape(x.shape.dims.updated(axis, idx.shape.dims.head))))
+      else err(s"take of ${x.ty} by ${idx.ty} along axis $axis")
     case ArgMax(x) =>
       if x.shape.rank >= 1 then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1)))) else err("argmax of a scalar")
     case Sample(x, _, _, _, _) =>

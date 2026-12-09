@@ -81,6 +81,38 @@ class MlxSuite extends munit.FunSuite:
       o <- read[App](r)
     yield o
 
+
+  agree("rope with the positions scaled"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 30)*)
+      r <- rope[App](x, 3, 10000f, 4, 4f)
+      o <- read[App](r)
+    yield o
+
+  agree("take along an axis"):
+    for
+      x <- const[App](Shape(1, 2, 6, 4), data(48, 31)*)
+      i <- ids[App](Shape(3), 5, 0, 2)
+      t <- take[App](x, i, 2)
+      o <- read[App](t)
+    yield o
+
+  agree("attention under a mask: each query sees what its row allows"):
+    val (n, t) = (3, 7)
+    val mask = for q <- 0 until n; s <- 0 until t yield if (s + q) % 3 == 0 || s == t - 1 then 1f else 0f
+    for
+      q <- const[App](Shape(1, 4, n, 8), data(96, 32)*)
+      k <- const[App](Shape(1, 2, t, 8), data(112, 33)*)
+      v <- const[App](Shape(1, 2, t, 8), data(112, 34)*)
+      m <- const[App](Shape(1, 1, n, t), mask*)
+      qq <- cast[App](q, DType.BF16)
+      kk <- cast[App](k, DType.BF16)
+      vv <- cast[App](v, DType.BF16)
+      a <- attentionMask[App](qq, kk, vv, 0.35f, m)
+      f <- cast[App](a, DType.F32)
+      o <- read[App](f)
+    yield o
+
   agree("depthwise causal convolution"):
     for
       x <- const[App](Shape(1, 9, 6), data(54, 16)*)

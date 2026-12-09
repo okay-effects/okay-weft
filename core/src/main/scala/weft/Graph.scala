@@ -40,7 +40,9 @@ object Graph:
     case Expr.Slice(x, _, _) => List(x)
     case Expr.Concat(xs, _) => xs
     case Expr.SliceUpdate(d, u, _) => List(d, u)
-    case Expr.Rope(x, _, _, _) => List(x)
+    case Expr.Rope(x, _, _, _, _) => List(x)
+    case Expr.AttentionMask(q, k, v, _, m) => List(q, k, v, m)
+    case Expr.Take(x, i, _) => List(x, i)
     case Expr.Sigmoid(x) => List(x)
     case Expr.Div(a, b) => List(a, b)
     case Expr.Sum(x, _, _) => List(x)

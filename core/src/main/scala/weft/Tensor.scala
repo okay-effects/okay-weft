@@ -63,8 +63,12 @@ object Tensor:
     node[R](Expr.Concat(xs, axis))
   def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
-  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
-    node[R](Expr.Rope(x, offset, base, dims))
+  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Rope(x, offset, base, dims, scale))
+  def attentionMask[R[_]](q: T, k: T, v: T, scale: Float, mask: T)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : T ! R = node[R](Expr.AttentionMask(q, k, v, scale, mask))
+  def take[R[_]](x: T, idx: T, axis: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Take(x, idx, axis))
   def sigmoid[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Sigmoid(x))
   def scale[R[_]](x: T, by: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Scale(x, by))
   def div[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Div(a, b))
