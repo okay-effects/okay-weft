@@ -63,7 +63,7 @@ final class Engine(val name: String, val dir: Path) extends Generator:
       usedPositions = used
       val others = entries.flatMap(_.held).toList
       lm.continue[Row](prompt.drop(used), from.map(_._1), max, stops, sampling, history = prompt.take(used),
-        guess = Engine.guesses, extra = others,
+        guess = Engine.guesses, drafts = Engine.drafts, extra = others,
         checkpoint = s => if reuse && prompt.length > Engine.checkpointFrom then
           checkpoint = Some(Entry(prompt.take(lm.length(s)), s, lm.keep(s)))).map((tokens, st) =>
         (tokens, st: Any, lm.length(st), lm.keep(st)))
@@ -92,3 +92,5 @@ object Engine:
   /** a prompt longer than this leaves a state at its end (a checkpoint: the next turn of a conversation whose answer is
    * written differently the second time still finds its prompt); WEFT_CHECKPOINT_FROM */
   def checkpointFrom: Int = sys.env.get("WEFT_CHECKPOINT_FROM").flatMap(_.toIntOption).getOrElse(256)
+  /** how many tokens the model's own head (MTP) guesses a step when the text offers none: WEFT_DRAFTS, default 1 (more guesses cost more than they win), 0 = none */
+  def drafts: Int = sys.env.get("WEFT_DRAFTS").flatMap(_.toIntOption).getOrElse(1)

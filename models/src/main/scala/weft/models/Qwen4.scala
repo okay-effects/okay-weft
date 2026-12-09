@@ -17,7 +17,7 @@ final case class Qwen4Config(
     pleLayers: Vector[Int], pleDim: Int, pleConvKernel: Int, ngramSize: Int, headsPerNgram: Int,
     ngramShards: Int, ngramVocabBase: Long, vocabDivisor: Int, eos: Set[Int], ngramEos: Int,
     group: Int, bits: Int, quantized: Map[String, (Int, Int)]):
-  def isLinear(i: Int): Boolean = layerTypes(i) == "linear_attention"
+  def isLinear(i: Int): Boolean = layerTypes.lift(i).contains("linear_attention")
   /** the layers (0-based) that have a PLE: the config lists them 1-based */
   def hasPle(i: Int): Boolean = pleLayers.contains(i + 1)
   def streamDim: Int = hcCount * hidden
@@ -137,7 +137,17 @@ final case class IndexState(raw: T, blocks: Option[T], count: Int)
 
 /** Qwen4's state: the layers' (KV buffers, convolution windows and delta states, as Qwen3.5's), each PLE layer's and
  * each full layer's indexer */
-final case class Qwen4State(base: HybridState, ple: Map[Int, PleState], index: Map[Int, IndexState])
+final case class Qwen4State(base: HybridState, ple: Map[Int, PleState], index: Map[Int, IndexState],
+    tail: Option[Tail] = None, draft: Option[Qwen4State] = None)
+
+/** the streams after the last layer of the positions fed since the draft layer last read them, and their tokens: what
+ * the draft layer (MTP) reads next, with the token that follows them */
+final case class Tail(streams: T, ids: Vector[Int])
+
+/** the MTP head: the draft layer's weights. It fuses a position's streams with the embedding of the token that
+ * follows it, runs one full layer of its own (keys of its own), and the final mixer gives the logits of the token
+ * after that one */
+final case class DraftW(fcEmbed: QLinear, fcHidden: QLinear, normEmbed: T, normHidden: T, mixer: HyperW, block: Block4)
 
 /** a hyper-connection's weights: the streams' norm (1 + w), the mixing's two projections, the injection (the weights
  * the branch's output goes back into the streams with) */
@@ -157,7 +167,7 @@ final case class PleW(index: Int, keyProj: QLinear, valueProj: QLinear, normKey:
  * As mlx-scala's Qwen4 and mlx_vlm's qwen4_exp compute it. Not yet here: the indexer's sparse selection past 2048
  * tokens, the MTP draft head, the hot experts. */
 final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head: QLinear, val mixer: HyperW,
-    val blocks: Vector[Block4], val ples: Map[Int, PleW], val dtype: DType) extends Lm:
+    val blocks: Vector[Block4], val ples: Map[Int, PleW], val dtype: DType, val draftW: Option[DraftW] = None) extends Lm:
   import config.*
   type State = Qwen4State
 
@@ -168,7 +178,8 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     case LayerState.Kv(k, v) => List(k, v)
     case LayerState.Lin(c, d) => List(c, d) }
   private def held(st: Qwen4State): List[T] =
-    tensors(st.base) ++ st.ple.values.flatMap(_.window) ++ st.index.values.flatMap(x => x.raw :: x.blocks.toList)
+    tensors(st.base) ++ st.ple.values.flatMap(_.window) ++ st.index.values.flatMap(x => x.raw :: x.blocks.toList) ++
+      st.tail.map(_.streams) ++ st.draft.toList.flatMap(held)
   def keep(st: Qwen4State): List[T] = held(st)
   def length(st: Qwen4State): Int = st.base.len
   /** recurrent states cannot go back: only to where they are */
@@ -189,7 +200,13 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
         Tensor.zeros[R](rawTy(cap)).map(r => i -> IndexState(r, None, 0)))).flatMap { ix =>
         val st = Qwen4State(HybridState(ls, 0, cap),
           ples.keys.map(i => i -> PleState(Vector.fill(ngramSize - 1)(ngramEos), None)).toMap, ix.toMap)
-        Tensor.sweep[R]((held(st) ++ extra)*).map(_ => st) } }
+        val withDraft: Qwen4State ! R =
+          if draftW.isEmpty then pure(st)
+          else
+            for k <- Tensor.zeros[R](kvTy(256)); v <- Tensor.zeros[R](kvTy(256)); r <- Tensor.zeros[R](rawTy(256))
+            yield st.copy(draft = Some(Qwen4State(HybridState(Vector(LayerState.Kv(k, v)), 0, 256), Map.empty,
+              Map(0 -> IndexState(r, None, 0)))))
+        withDraft.flatMap(st2 => Tensor.sweep[R]((held(st2) ++ extra)*).map(_ => st2)) } }
 
   /** room for `need` positions in the key buffers (256 at a time), what they hold copied over */
   private def ensure[R[_]](st: Qwen4State, need: Int, extra: List[T])(
@@ -506,12 +523,11 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     yield (out, PleState((st.tokens ++ ids).takeRight(ngramSize - 1), Some(window)))
 
   /** one layer on the streams x [1, n, hc·H], its state moved on */
-  private def block[R[_]](i: Int, x0: T, st: Qwen4State, ids: Vector[Int], n: Int)(
+  private def block[R[_]](i: Int, x0: T, st: Qwen4State, ids: Vector[Int], n: Int, b: Block4, withPle: Boolean)(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState, Option[PleState], Option[IndexState]) ! R =
-    val b = blocks(i)
     val offset = st.base.len
     for
-      pr <- ples.get(i) match
+      pr <- (if withPle then ples.get(i) else None) match
         case None => pure((x0, None: Option[PleState])): (T, Option[PleState]) ! R
         case Some(w) =>
           ple[R](w, x0, st.ple(i), ids, n).flatMap((o, s) => Tensor.add[R](x0, o).map(sum => (sum, Some(s))))
@@ -540,7 +556,7 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     def layerLoop(i: Int, h: T, st: Qwen4State): (T, Qwen4State) ! R =
       if i == layers then pure((h, st))
       else
-        block[R](i, h, st, hostIds, n).flatMap { (out, ls, pl, ix) =>
+        block[R](i, h, st, hostIds, n, blocks(i), true).flatMap { (out, ls, pl, ix) =>
           val next = st.copy(base = st.base.copy(layers = st.base.layers.updated(i, ls)),
             ple = pl.fold(st.ple)(p => st.ple.updated(i, p)), index = ix.fold(st.index)(x => st.index.updated(i, x)))
           Tensor.sweep[R]((out :: held(next) ++ extra)*).flatMap(_ => layerLoop(i + 1, out, next)) }
@@ -580,8 +596,93 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       last <- if n == 1 || all then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, streamDim))
       mixed <- hyper[R](mixer, last, if all then n else 1)
       logits <- lin[R](head, mixed._1)
-      _ <- Tensor.sweep[R]((logits :: held(st1) ++ extra)*)
-    yield (logits, st1)
+      st2 <- if draftW.isEmpty then pure(st1) else withTail[R](st0, st1, h, hostIds.grouped(Qwen4.chunk).toList)
+      _ <- Tensor.sweep[R]((logits :: held(st2) ++ extra)*)
+    yield (logits, st2)
+
+  /** the draft layer reads the positions fed since it last did: `h` (the streams of the last chunk) join the tail the
+   * state had. When it cannot follow (a prompt of several chunks, a tail too long), the draft layer starts again beside
+   * the new positions: its keys then hold only what it reads from here on */
+  private def withTail[R[_]](st0: Qwen4State, st1: Qwen4State, h: T, chunks: List[Vector[Int]])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Qwen4State ! R =
+    val ids = chunks.last
+    st0.tail match
+      case Some(t) if chunks.length == 1 && t.ids.length + ids.length <= 256 =>
+        Tensor.concat[R](List(t.streams, h), 1).map(c => st1.copy(tail = Some(Tail(c, t.ids ++ ids))))
+      case old if old.isEmpty && chunks.length == 1 => pure(st1.copy(tail = Some(Tail(h, ids))))
+      case _ =>
+        for k <- Tensor.zeros[R](kvTy(256)); v <- Tensor.zeros[R](kvTy(256)); r <- Tensor.zeros[R](rawTy(256))
+        yield st1.copy(tail = Some(Tail(h, ids)), draft = Some(Qwen4State(HybridState(Vector(LayerState.Kv(k, v)), 0, 256),
+          Map.empty, Map(0 -> IndexState(r, None, 0)))))
+
+
+  /** THE DRAFT LAYER (MTP): the tokens likely to follow `next` (the token chosen after the state's positions, not yet
+   * fed), up to `k`, and the state with the draft layer moved on over the tail. Guesses only: the trunk verifies */
+  override def draft[R[_]](st: Qwen4State, next: Int, k: Int, extra: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (Vector[Int], Qwen4State) ! R =
+    (draftW, st.tail, st.draft) match
+      case (Some(dw), Some(t), Some(d0)) if k > 0 =>
+        val pin = held(st) ++ extra
+        def chain(i: Int, h: T, succ: Vector[Int], d: Qwen4State, committed: Qwen4State, acc: Vector[Int]):
+            (Vector[Int], Qwen4State) ! R =
+          for
+            p <- draftPass[R](dw, h, succ, d, pin ++ held(committed))
+            tk <- draftToken[R](dw, p._1, succ.length, pin ++ held(committed) ++ held(p._2))
+            com = if i == 0 then p._2 else committed
+            out <- if i + 1 >= k then pure((acc :+ tk._1, com))
+              else chain(i + 1, tk._2, Vector(tk._1), p._2, com, acc :+ tk._1)
+          yield out
+        chain(0, t.streams, t.ids.tail :+ next, d0, d0, Vector.empty).map((g, d1) =>
+          (g, st.copy(tail = None, draft = Some(d1))))
+      case _ => pure((Vector.empty, st))
+
+  /** the draft layer over `succ.length` positions: their streams `h` [1, m, hc·H] fused with the embeddings of the
+   * tokens that follow them (the embedding normed alone, the streams normed together, each projected), one full layer
+   * with keys of its own; the streams after it and the draft state moved on */
+  private def draftPass[R[_]](dw: DraftW, h: T, succ: Vector[Int], d: Qwen4State, extra: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Qwen4State) ! R =
+    val m = succ.length
+    val offset = d.base.len
+    for
+      ids <- Tensor.ids[R](Shape(1, m), succ*)
+      dd <- ensure[R](d, offset + m, ids :: h :: extra)
+      e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, if embed.group == 0 then group else embed.group,
+        if embed.bits == 0 then bits else embed.bits)
+      ef <- Tensor.cast[R](e, DType.F32)
+      en <- Tensor.normalize[R](ef, eps)
+      ew <- Tensor.reshape[R](dw.normEmbed, Shape(1, 1, hidden))
+      em <- Tensor.mul[R](en, ew)
+      ec <- Tensor.cast[R](em, e.ty.dtype)
+      pe <- lin[R](dw.fcEmbed, ec)
+      hf <- Tensor.cast[R](h, DType.F32)
+      hn <- Tensor.normalize[R](hf, eps)
+      hw <- Tensor.reshape[R](dw.normHidden, Shape(1, 1, streamDim))
+      hm <- Tensor.mul[R](hn, hw)
+      hc <- Tensor.cast[R](hm, h.ty.dtype)
+      hs <- Tensor.reshape[R](hc, Shape(1, m * hcCount, hidden))
+      ph0 <- lin[R](dw.fcHidden, hs)
+      ph <- Tensor.reshape[R](ph0, Shape(1, m, hcCount, hidden))
+      pe4 <- Tensor.reshape[R](pe, Shape(1, m, 1, hidden))
+      pe4s <- Tensor.concat[R](List.fill(hcCount)(pe4), 2)
+      sum <- Tensor.add[R](pe4s, ph)
+      x <- Tensor.reshape[R](sum, Shape(1, m, streamDim))
+      _ <- Tensor.sweep[R]((x :: held(dd) ++ extra)*)
+      r <- block[R](0, x, dd, Vector.empty, m, dw.block, false)
+      next = dd.copy(base = HybridState(Vector(r._2), offset + m, dd.base.cap), index = Map(0 -> r._4.get))
+      _ <- Tensor.sweep[R]((r._1 :: held(next) ++ extra)*)
+    yield (r._1, next)
+
+  /** the draft's choice (greedy) at the last of `m` positions' streams [1, m, hc·H]: the token, and those streams */
+  private def draftToken[R[_]](dw: DraftW, out: T, m: Int, pin: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (Int, T) ! R =
+    for
+      last <- if m == 1 then pure(out) else Tensor.slice[R](out, List(0, m - 1, 0), List(1, m, streamDim))
+      mixed <- hyper[R](dw.mixer, last, 1)
+      logits <- lin[R](head, mixed._1)
+      a <- Tensor.argmax[R](logits)
+      _ <- Tensor.sweep[R]((a :: last :: pin)*)
+      t <- Tensor.readInts[R](a)
+    yield (t.head, last)
 
   /** B sequences, one token each: the meaning is B calls of `step` (the weights are not yet read once for all) */
   def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
@@ -631,10 +732,10 @@ object Qwen4:
         su <- lin(s"$p.mlp.shared_expert.up_proj"); sd <- lin(s"$p.mlp.shared_expert.down_proj")
         sr <- lin(s"$p.mlp.shared_expert_gate")
       yield Moe4(r, g, u, d, sg, su, sd, sr)
-    def block(i: Int): Block4 ! R =
-      val p = s"${P}layers.$i"
+    def block(i: Int): Block4 ! R = blockAt(s"${P}layers.$i", cfg.isLinear(i))
+    def blockAt(p: String, linear: Boolean): Block4 ! R =
       val mixer: Either[LinearW, FullW4] ! R =
-        if cfg.isLinear(i) then
+        if linear then
           val a = s"$p.linear_attn"
           for
             qkv <- lin(s"$a.in_proj_qkv"); z <- lin(s"$a.in_proj_z"); aa <- lin(s"$a.in_proj_a")
@@ -675,12 +776,18 @@ object Qwen4:
         acc.flatMap(v => block(i).map(v :+ _)))
       ples <- (0 until cfg.layers).filter(cfg.hasPle).foldLeft(pure(Map.empty[Int, PleW]): Map[Int, PleW] ! R)(
         (acc, i) => acc.flatMap(m => pleOf(i).map(p => m.updated(i, p))))
-    yield new Qwen4(cfg, embed, head, mixer, blocks, ples, embed.scales.dtype)
+      draft <- if cat.ty("mtp.fc_embedding.weight").isEmpty then pure(None: Option[DraftW]) else
+        for
+          fe <- lin("mtp.fc_embedding"); fh <- lin("mtp.fc_hidden")
+          ne <- centred("mtp.pre_fc_norm_embedding.weight"); nh <- centred("mtp.pre_fc_norm_hidden.weight")
+          mx <- hyper("mtp.hyper_connection_mixer", false); b <- blockAt("mtp.layers.0", false)
+        yield Some(DraftW(fe, fh, ne, nh, mx, b))
+    yield new Qwen4(cfg, embed, head, mixer, blocks, ples, embed.scales.dtype, draft)
 
   /** the tensors the program reads from the files; the rest (the vision tower, the MTP head, the n-gram tables) are
    * not loaded: the tables stay on the disk (`TableTier`) */
   def loaded(name: String): Boolean =
-    name.startsWith("language_model.") && !name.contains(".ngram_embedding.shards.")
+    (name.startsWith("language_model.") && !name.contains(".ngram_embedding.shards.")) || name.startsWith("mtp.")
 
   /** a prompt is fed in chunks of this many tokens */
   val chunk = 512

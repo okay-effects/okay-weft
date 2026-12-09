@@ -28,7 +28,7 @@ object Bench:
       if first == 0L then first = last
       pure(())
     }(Tensor.handler[Row, Rest, Vector[Int]](backend)(
-      cfg.load[Row](cat).flatMap(_.generate[Row](prompt, n, Set.empty)))))).left.foreach(e => sys.error(e.message))
+      cfg.load[Row](cat).flatMap(_.continue[Row](prompt, None, n, Set.empty, guess = Engine.guesses, drafts = Engine.drafts).map(_._1)))))).left.foreach(e => sys.error(e.message))
     backend.close()
     ((first - t0) / 1e6, (count - 1) / ((last - first) / 1e9))
 

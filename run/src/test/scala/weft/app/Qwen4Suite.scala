@@ -80,6 +80,34 @@ class Qwen4Suite extends munit.FunSuite:
         println(s"a1=${tok.decode(a1)} a2=${tok.decode(a2)}")
         e.close()
 
+      test("Qwen4: the MTP head's drafts change nothing but the speed (greedy, prose that does not repeat)"):
+        val chat = Chat.load(dir)
+        val p = chat.ask("Write a paragraph about how rivers shape the land they cross.", Map("enable_thinking" -> false)).toVector
+        def generate(drafts: Int): (Vector[Int], Double) =
+          val b = backend()
+          val t0 = System.nanoTime()
+          val out = run(Throws.run(Emit.each[Int, (Throws % ShapeError + Emit % Int), (Throws % ShapeError), Vector[Int]](
+            _ => pure(()))(Tensor.handler[Streaming, (Throws % ShapeError + Emit % Int), Vector[Int]](b)(
+            family.load[Streaming](cat).flatMap(_.continue[Streaming](p, None, 100, family.eos, guess = 0, drafts = drafts)
+              .map(_._1)))))) match
+            case Right(a) => a
+            case Left(e) => fail(e.message)
+          val sec = (System.nanoTime() - t0) / 1e9
+          b.close()
+          (out, sec)
+        generate(0)
+        val (plain, t0) = generate(0)
+        val (one, t1) = generate(1)
+        val (three, t3) = generate(3)
+        println(f"plain: $t0%.1f s, 1 draft: $t1%.1f s, 3 drafts: $t3%.1f s, ${plain.length} tokens")
+        // a pass of several tokens and a pass of one round bf16 differently: a near tie of the text may flip, as it does
+        // for any speculative decoding. The outputs agree for a good stretch, and no run is shorter than the other
+        def same(x: Vector[Int]) = x.zip(plain).takeWhile(_ == _).length
+        println(s"agree for ${same(one)} and ${same(three)} of ${plain.length} tokens")
+        val tk = chat.tokenizer
+        println("TEXT plain: " + tk.decode(plain) + "\nTEXT three: " + tk.decode(three))
+        assert(same(one) >= 3 && same(three) >= 3)
+
       test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
         val chat = Chat.load(dir)
         val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3

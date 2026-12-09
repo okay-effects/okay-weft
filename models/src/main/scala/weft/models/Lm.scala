@@ -26,6 +26,12 @@ trait Lm:
   def canVerify: Boolean = false
   def stepAll[R[_]](ids: T, st: State, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R =
     Throws.raise[ShapeError, R](ShapeError("this model does not verify guesses"))
+  /** DRAFTS FROM THE MODEL ITSELF (a head that guesses the token after the next one): the up-to-`k` tokens likely to
+   * follow `next`, the token chosen after the state's positions and not yet fed, and the state with what the head read
+   * moved on. The model's own steps verify them; a model without a head guesses nothing */
+  def canDraft: Boolean = false
+  def draft[R[_]](st: State, next: Int, k: Int, extra: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (Vector[Int], State) ! R = pure((Vector.empty, st))
   /** the tensors a sweep must keep for this state */
   def keep(st: State): List[T]
   /** the positions the state holds */
@@ -44,7 +50,7 @@ trait Lm:
    * turn that begins with the last turn's text does not compute again. The state after it is returned; it holds values
    * of the backend that ran it and lives until a sweep does not keep it. */
   def continue[R[_]](rest: Vector[Int], from: Option[State], max: Int, stop: Set[Int],
-      sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0, extra: List[T] = Nil,
+      sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0, drafts: Int = 0, extra: List[T] = Nil,
       checkpoint: State => Unit = _ => ())(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], State) ! R =
     require(rest.nonEmpty, "at least one token is fed to get the next one")
@@ -58,7 +64,7 @@ trait Lm:
         t <- Tensor.readInts[R](a)
       yield t.head
     // a stop token ends the text: it is neither sent nor kept
-    val speculating = guess > 0 && sampling.temperature <= 0 && canVerify
+    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify
     def loop(count: Int, token: Int, st: State, acc: Vector[Int]): (Vector[Int], State) ! R =
       if stop.contains(token) then pure((acc, st))
       else
@@ -70,14 +76,20 @@ trait Lm:
             val guesses =
               if !speculating then Vector.empty
               else Lm.lookup(history ++ rest ++ kept, math.min(guess, max - count - 1)).takeWhile(!stop.contains(_))
-            if guesses.isEmpty then
+            def plain(st1: State): (Vector[Int], State) ! R =
               for
                 ids <- Tensor.ids[R](Shape(1, 1), token)
-                r <- step[R](ids, st, pinned)
+                r <- step[R](ids, st1, pinned)
                 t <- chosen(r._1, r._2, count)
                 out <- loop(count + 1, t, r._2, kept)
               yield out
-            else verify(count, token, guesses, st, kept) }
+            if guesses.nonEmpty then verify(count, token, guesses, st, kept)
+            else if speculating && drafts > 0 && canDraft && max - count - 1 > 0 then
+              // nothing in the text to guess from: the model's own head guesses
+              draft[R](st, token, math.min(drafts, max - count - 1), pinned).flatMap { (g, st1) =>
+                val gs = g.takeWhile(!stop.contains(_))
+                if gs.isEmpty then plain(st1) else verify(count, token, gs, st1, kept) }
+            else plain(st) }
     // the token and its guesses fed in one pass; the model's own choice at each position says how many guesses were right.
     // A state is a value: the old one is still there to feed again just the right ones when some were wrong
     def verify(count: Int, token: Int, guesses: Vector[Int], st: State, kept: Vector[Int]): (Vector[Int], State) ! R =
@@ -89,6 +101,7 @@ trait Lm:
         p <- Tensor.readInts[R](pred)
         right = guesses.zip(p).takeWhile(_ == _).length
         accepted = guesses.take(right)
+        _ = if sys.env.contains("WEFT_TRACE") then println(s"verify: guessed ${guesses.length} right $right")
         next <-
           if right == guesses.length then pure(r._2)
           else
