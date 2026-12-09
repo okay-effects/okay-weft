@@ -27,7 +27,7 @@ class Qwen4Suite extends munit.FunSuite:
       val top8 = ref("top8").list.map(p => (p.list.head.int, p.list(1).double)).toVector
       val family = LmFamily.parse(Files.readString(dir.resolve("config.json")))
       val cat = Catalog.fromDirectory(dir)
-      def backend() = MlxBackend.fromDirectory(dir, family.loads, family.tier(dir))
+      def backend() = Open.backend(dir, family)
 
       test("Qwen4: the logits after the prompt agree with the reference run's top 8"):
         val b = backend()

@@ -71,7 +71,7 @@ object Main:
     val cfg = LmFamily.parse(Files.readString(dir.resolve("config.json")))
     val cat = Catalog.fromDirectory(dir)
     val prompt = chat.ask(question, if think then Map.empty else Map("enable_thinking" -> false)).toVector
-    val backend = MlxBackend.fromDirectory(dir, cfg.loads, cfg.tier(dir))
+    val backend = Open.backend(dir, cfg)
     val stops = chat.stops ++ cfg.eos
     val made = Vector.newBuilder[Int]
     var shown = ""
