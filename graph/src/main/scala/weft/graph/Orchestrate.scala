@@ -24,6 +24,8 @@ object Planning:
       |     "vote" (the deps compute the same quantity in different ways; the majority or the median is taken),
       |     "pick" (the value of the last dep).
       |schema: number | text | choice:a,b,c.
+      |A "calc" node's goal is ONLY an arithmetic expression over numbers and $ids (e.g. "$a * $b / 2"), never words:
+      |a step that needs words is a "model" node.
       |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
       |Use "model" nodes to READ the problem (extract a quantity, choose or apply a formula, simulate a short procedure
@@ -71,11 +73,19 @@ object Run:
   val planner = new Chat(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
-  val w = Files.newBufferedWriter(Path.of(out))
+  val outPath = Path.of(out)
+  val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
+    .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
+  val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
   var planTokens = 0; var execTokens = 0; var answered = 0
-  for ((id, problem), n) <- tasks.zipWithIndex do
+  for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
     val t0 = System.nanoTime()
-    val (planned, pt) = Planning.plan(planner, problem)
+    def attempt[A](tries: Int)(f: => A): Either[String, A] =
+      try Right(f) catch case e: Exception =>
+        if tries > 1 then { Thread.sleep(20000); attempt(tries - 1)(f) } else Left(s"error: ${e.getMessage}")
+    val (planned, pt) = attempt(3)(Planning.plan(planner, problem)) match
+      case Right(r) => r
+      case Left(e) => (Left(e), 0)
     planTokens += pt
     val (answer, et, nodes, ending) = planned match
       case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
