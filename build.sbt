@@ -22,7 +22,9 @@ val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-sc
 lazy val mlxBackend = project.in(file("mlx")).dependsOn(core)
   .settings(name := "okay-weft-mlx",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
+    resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %% "mlx-scala" % "0.1.0",
+      "io.github.sergey-scherbina" %% "mlx-scala-llm" % "0.1.0",
       "org.scalameta" %% "munit" % "1.2.3" % Test),
     Test / fork := true,
     run / fork := true,

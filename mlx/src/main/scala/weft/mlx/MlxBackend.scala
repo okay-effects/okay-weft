@@ -310,7 +310,8 @@ object MlxBackend:
     val scope = new Scope
     val files = Files.list(dir).iterator.asScala.filter(_.getFileName.toString.endsWith(".safetensors")).toVector.sorted
     require(files.nonEmpty, s"$dir has no .safetensors files")
-    val all = files.flatMap(f => Mlx.loadSafetensors(f.toString)(using scope)).toMap
+    // mapped (not read): the file's pages are shared with every other process running the same model (okay-mlx)
+    val all = files.flatMap(f => _root_.mlx.llm.SafeTensors.load(f, _root_.mlx.llm.SafeTensors.mappedByDefault)(using scope)).toMap
     val (loaded, left) = all.partition((k, _) => keep(k))
     left.values.foreach(scope.release)
     MlxBackend(loaded, scope, tier = tier)
