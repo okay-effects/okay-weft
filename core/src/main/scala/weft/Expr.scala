@@ -77,6 +77,13 @@ enum Expr:
   /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
   case Rope(x: T, offset: Int, base: Float, dims: Int = 0)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
+  /** B ROWS, EACH ITS OWN POSITION (SPEC §16.2): RoPE of x [B, H, n, D] where row b begins at position `offsets(b)` */
+  case RopeRows(x: T, offsets: List[Int], base: Float, dims: Int = 0)
+  /** dst [B, Hkv, cap, D] with row b of src [B, Hkv, 1, D] written at position `pos(b)`: a new value */
+  case WriteRows(dst: T, src: T, pos: List[Int])
+  /** attention of B rows, each over its own length: q [B, H, 1, D], k and v [B, Hkv, cap, D]; row b reads the first
+   * `lens(b)` positions of its keys and values (GQA) */
+  case AttendRows(q: T, k: T, v: T, scale: Float, lens: List[Int])
   case ArgMax(x: T)                                            // over the last axis, I32
   /** a token drawn from softmax(x / temperature) over the last axis, among the topK likeliest (0: all) and of them the
    * smallest set reaching topP (1: all): I32. The draw is a function of `seed`, so a run is reproducible. Its meaning
@@ -213,6 +220,23 @@ object Expr:
             if hk == hv && t == t2 && d == d2 && d == d3 && h % hk == 0 && q.dtype == k.dtype && q.dtype == v.dtype =>
           Right(q.ty)
         case _ => err(s"attention: q ${q.shape}, k ${k.shape}, v ${v.shape}")
+    case RopeRows(x, offs, _, dims) =>
+      (ints(x.shape), x.dtype) match
+        case (Some(List(b, _, _, d)), dt) if b == offs.length && isFloat(dt) && offs.forall(_ >= 0) &&
+            (dims == 0 || dims % 2 == 0 && dims <= d) => Right(x.ty)
+        case _ => err(s"rope rows: x ${x.ty} for offsets $offs")
+    case WriteRows(dst, src, pos) =>
+      (ints(dst.shape), ints(src.shape)) match
+        case (Some(List(b, hk, cap, d)), Some(List(b2, hk2, 1, d2)))
+            if b == b2 && hk == hk2 && d == d2 && b == pos.length && dst.dtype == src.dtype &&
+              pos.forall(p => 0 <= p && p < cap) => Right(dst.ty)
+        case _ => err(s"write rows: dst ${dst.ty}, src ${src.ty} at $pos")
+    case AttendRows(q, k, v, _, lens) =>
+      (ints(q.shape), ints(k.shape), ints(v.shape)) match
+        case (Some(List(b, h, 1, d)), Some(List(b2, hk, t, d2)), Some(List(b3, hv, t2, d3)))
+            if b == b2 && b == b3 && b == lens.length && hk == hv && t == t2 && d == d2 && d == d3 && h % hk == 0 &&
+              q.dtype == k.dtype && q.dtype == v.dtype && lens.forall(l => 1 <= l && l <= t) => Right(q.ty)
+        case _ => err(s"attend rows: q ${q.shape}, k ${k.shape}, v ${v.shape}, lengths $lens")
     case ArgMax(x) =>
       if x.shape.rank >= 1 then Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1)))) else err("argmax of a scalar")
     case Sample(x, _, _, _, _) =>

@@ -92,6 +92,15 @@ object Tensor:
       : (T, T) ! R =
     for y <- node[R](Expr.DeltaRule(q, k, v, g, beta, state)); s <- node[R](Expr.DeltaState(q, k, v, g, beta, state))
     yield (y, s)
+  /** RoPE of B rows, row b from position `offsets(b)` (SPEC §16.2) */
+  def ropeRows[R[_]](x: T, offsets: List[Int], base: Float, dims: Int = 0)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.RopeRows(x, offsets, base, dims))
+  /** dst [B, Hkv, cap, D] with row b of src written at position `pos(b)` */
+  def writeRows[R[_]](dst: T, src: T, pos: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.WriteRows(dst, src, pos))
+  /** attention of B rows, row b over the first `lens(b)` positions of its keys and values */
+  def attendRows[R[_]](q: T, k: T, v: T, scale: Float, lens: List[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.AttendRows(q, k, v, scale, lens))
   def attention[R[_]](q: T, k: T, v: T, scale: Float, causal: Boolean)(
     using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Attention(q, k, v, scale, causal))
   def argmax[R[_]](x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.ArgMax(x))

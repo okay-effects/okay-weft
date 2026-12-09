@@ -367,3 +367,47 @@ class MlxSuite extends munit.FunSuite:
     val a = draws(Seq(1f, 1f, 1f, 1f), 40, 1f, 0, 1f)
     assertEquals(a, draws(Seq(1f, 1f, 1f, 1f), 40, 1f, 0, 1f))
     assert(a.toSet.size > 1)
+
+  // SPEC §16.2: B rows each at its own position — the three operations a batched step uses
+  agree("rope rows: each of 3 rows from its own position (the whole head, and a partial one)"):
+    for
+      x <- const[App](Shape(3, 2, 1, 8), data(48, 70)*)
+      r <- ropeRows[App](x, List(0, 5, 17), 10000f)
+      p <- const[App](Shape(3, 2, 1, 8), data(48, 71)*)
+      q <- ropeRows[App](p, List(3, 1, 9), 1000000f, 4)
+      a <- read[App](r)
+      b <- read[App](q)
+    yield a ++ b
+
+  agree("write rows: row b of the new keys lands at position pos(b) of its own buffer"):
+    for
+      buf <- const[App](Shape(3, 2, 6, 4), data(144, 72)*)
+      src <- const[App](Shape(3, 2, 1, 4), data(24, 73)*)
+      w <- writeRows[App](buf, src, List(0, 5, 2))
+      r <- read[App](w)
+    yield r
+
+  agree("attend rows: GQA, 3 rows of lengths 1, 4 and 6 over buffers of 6"):
+    for
+      q <- const[App](Shape(3, 4, 1, 8), data(96, 74)*)
+      k <- const[App](Shape(3, 2, 6, 8), data(288, 75)*)
+      v <- const[App](Shape(3, 2, 6, 8), data(288, 76)*)
+      o <- attendRows[App](q, k, v, (1.0 / math.sqrt(8)).toFloat, List(1, 4, 6))
+      r <- read[App](o)
+    yield r
+
+  agree("a batched step's attention equals each row apart: write, rope, attend over a shared buffer"):
+    // row b alone is the single-sequence path (rope at its offset, slice-update, causal attention over its length)
+    for
+      k0 <- const[App](Shape(2, 2, 6, 8), data(192, 77)*)
+      v0 <- const[App](Shape(2, 2, 6, 8), data(192, 78)*)
+      qn <- const[App](Shape(2, 4, 1, 8), data(64, 79)*)
+      kn <- const[App](Shape(2, 2, 1, 8), data(32, 80)*)
+      vn <- const[App](Shape(2, 2, 1, 8), data(32, 81)*)
+      qr <- ropeRows[App](qn, List(2, 4), 10000f)
+      kr <- ropeRows[App](kn, List(2, 4), 10000f)
+      kb <- writeRows[App](k0, kr, List(2, 4))
+      vb <- writeRows[App](v0, vn, List(2, 4))
+      o <- attendRows[App](qr, kb, vb, 0.35f, List(3, 5))
+      r <- read[App](o)
+    yield r

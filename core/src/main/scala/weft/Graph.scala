@@ -58,5 +58,8 @@ object Graph:
     case Expr.DeltaRule(q, k, v, g, b, s) => List(q, k, v, g, b, s)
     case Expr.DeltaState(q, k, v, g, b, s) => List(q, k, v, g, b, s)
     case Expr.Attention(q, k, v, _, _) => List(q, k, v)
+    case Expr.RopeRows(x, _, _, _) => List(x)
+    case Expr.WriteRows(d, s, _) => List(d, s)
+    case Expr.AttendRows(q, k, v, _, _) => List(q, k, v)
     case Expr.ArgMax(x) => List(x)
     case Expr.Sample(x, _, _, _, _) => List(x)

@@ -113,6 +113,12 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.DeltaState(q, k, v, g, b, s) => delta(List(q, k, v, g, b, s))(1)
       case Expr.Attention(q, k, v, scale, causal) =>
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
+      case Expr.RopeRows(x, offsets, base, rd) =>
+        Mlx.ropeDynamic(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, rowInts(offsets))
+      case Expr.WriteRows(dst, src, pos) =>
+        Mlx.where(rowMask(pos, dims(dst)(2), write = true), arr(src), arr(dst))
+      case Expr.AttendRows(q, k, v, scale, lens) =>
+        Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, rowMask(lens, dims(k)(2), write = false))
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
       case Expr.Sample(x, temperature, topK, topP, seed) => sample(arr(x), temperature, topK, topP, seed, ty)
     if profile then { val k = e.productPrefix; spent(k) = spent.getOrElse(k, 0L) + System.nanoTime() - t0; calls(k) = calls.getOrElse(k, 0) + 1 }
@@ -155,6 +161,28 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val a = Mlx.astype(Mlx.scalar(v)(using store), d)(using store)
     Mlx.evalAll(Seq(a))
     a })
+  /** the per-row positions of a batched step (SPEC §16.2), made once and shared by all layers: an Int32 array [B], and the
+   * boolean masks built from them on the host (a write mask [B, 1, cap, 1]: position == pos(b); a read mask
+   * [B, 1, 1, cap]: position < len(b)). A step's lists differ from the last one's, so a few are kept and the oldest freed */
+  private val rowArrays = scala.collection.mutable.LinkedHashMap.empty[(List[Int], Int, Int), Arr]
+  private def rowKept(key: (List[Int], Int, Int))(make: => Arr): Arr =
+    rowArrays.getOrElse(key, {
+      val a = make
+      Mlx.evalAll(Seq(a))
+      rowArrays(key) = a
+      if rowArrays.size > 96 then { val old = rowArrays.head; rowArrays.remove(old._1); store.release(old._2) }
+      a })
+  private def rowInts(xs: List[Int]): Arr = rowKept((xs, 0, 0))(Mlx.ints(xs.toArray, xs.length)(using store))
+  private def rowMask(xs: List[Int], cap: Int, write: Boolean): Arr = rowKept((xs, cap, if write then 1 else 2)) {
+    given tmp: Scope = new Scope
+    val b = xs.length
+    val data = Array.tabulate(b * cap)(i => if write then (if i % cap == xs(i / cap) then 1 else 0) else (if i % cap < xs(i / cap) then 1 else 0))
+    val shape = if write then Seq(b, 1, cap, 1) else Seq(b, 1, 1, cap)
+    val m = Mlx.greater(Mlx.ints(data, shape*), Mlx.int(0))
+    Mlx.evalAll(Seq(m))
+    m.moveTo(store)
+    tmp.close()
+    m }
   private val counts = scala.collection.mutable.Map.empty[Int, Arr]
   private def count(n: Int): Arr = counts.getOrElseUpdate(n, { val a = Mlx.int(n)(using store); Mlx.evalAll(Seq(a)); a })
 

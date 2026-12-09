@@ -186,6 +186,43 @@ object Reference:
           val ex = scores.map(sc => math.exp(sc - mx))
           val z = ex.sum
           ex.indices.map(s => ex(s) / z * v((kv * t + s) * d + j)).sum }
+      case (Expr.RopeRows(tx, offsets, base, dims), List(x)) =>
+        val List(_, h, n, d) = sizes(tx, env): @unchecked
+        val rd = if dims == 0 then d else dims
+        val half = rd / 2
+        Vector.tabulate(x.length) { i =>
+          val (hd, pos, j) = (i / (n * d), (i / d) % n, i % d)
+          val base0 = (hd * n + pos) * d
+          if j >= rd then x(i)
+          else
+            val jj = j % half
+            val theta = (offsets(hd / h) + pos) * math.pow(base.toDouble, -2.0 * jj / rd)
+            val (c, s) = (math.cos(theta), math.sin(theta))
+            val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
+            if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
+      case (Expr.WriteRows(td, _, pos), List(dst, src)) =>
+        val List(b, hk, cap, d) = sizes(td, env): @unchecked
+        val out = dst.toArray
+        for r <- 0 until b; h <- 0 until hk; j <- 0 until d do
+          out(((r * hk + h) * cap + pos(r)) * d + j) = src((r * hk + h) * d + j)
+        out.toVector
+      case (Expr.AttendRows(tq, tk, _, scale, lens), List(q, k, v)) =>
+        val List(_, h, _, d) = sizes(tq, env): @unchecked
+        val List(_, hk, t, _) = sizes(tk, env): @unchecked
+        val group = h / hk
+        Vector.tabulate(q.length) { i =>
+          val (hd, j) = (i / d, i % d)
+          val (b, head) = (hd / h, hd % h)
+          val kv = b * hk + head / group
+          val scores = (0 until lens(b)).map { s =>
+            var acc = 0.0
+            var c = 0
+            while c < d do { acc += q(hd * d + c) * k((kv * t + s) * d + c); c += 1 }
+            acc * scale }
+          val mx = scores.max
+          val ex = scores.map(sc => math.exp(sc - mx))
+          val z = ex.sum
+          ex.indices.map(s => ex(s) / z * v((kv * t + s) * d + j)).sum }
       case (Expr.ArgMax(tx), List(x)) =>
         val d = sizes(tx, env).last
         rows(x, d).map(row => row.indexOf(row.max).toDouble)
