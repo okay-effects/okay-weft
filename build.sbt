@@ -78,4 +78,6 @@ lazy val llmBridge = project.in(file("llm")).dependsOn(app)
  * level. Backend-free: what does the work is a handler of the Exec effect */
 lazy val graph = project.in(file("graph")).dependsOn(core)
   .settings(name := "okay-weft-graph",
-    libraryDependencies += "org.scalameta" %% "munit" % "1.2.3" % Test)
+    resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+    libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-effects-json-value" % "0.1.1",
+      "org.scalameta" %% "munit" % "1.2.3" % Test))

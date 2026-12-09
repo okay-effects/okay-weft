@@ -1,0 +1,94 @@
+package weft.graph
+
+import okay.effects.json.Json
+import okay.scala3.*
+
+import java.nio.file.{Files, Path}
+
+/** THE CEILING RUN (SPEC §17.8, stage 3): for each task a strong model PLANS (the orchestrator, JSON), small models and exact
+ * tools EXECUTE it, the engine runs the plan level by level. The answers go in the format of okay-orchestra's checker.
+ *   sbt "graph/runMain weft.graph.orchestrate <planner endpoint> <planner model> <executor endpoint> <executor model>
+ *        <tasks.jsonl> <answers.jsonl> [limit]"
+ * Tokens are counted apart: the planner's, the executors'. */
+object Planning:
+  val system: String =
+    """You are the ORCHESTRATOR. You do not solve the task yourself: you write a PLAN as JSON that small executor models and
+      |exact tools carry out. Reply with the JSON object only.
+      |
+      |{"nodes":[{"id":"n1","kind":"derive","goal":"...","deps":[],"schema":"number","how":"model"}, ...]}
+      |
+      |kind: derive (a step), check (verify a claim; schema choice:yes,no), merge, answer (the final node: exactly one).
+      |how: "model" (a small model does the goal; it sees the original problem and the results of the deps),
+      |     "calc" (the goal is an arithmetic expression over earlier results written $id, e.g. "($n1 + 5) / $n2 * 100"; exact;
+      |            + - * / ^ ( ) sqrt ln exp abs min max),
+      |     "vote" (the deps compute the same quantity in different ways; the majority or the median is taken),
+      |     "pick" (the value of the last dep).
+      |schema: number | text | choice:a,b,c.
+      |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
+      |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
+      |Use "model" nodes to READ the problem (extract a quantity, choose or apply a formula, simulate a short procedure
+      |step by step); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
+      |independent routes (different methods) and "vote". Each model node is small and self-contained: one fact or one step.
+      |
+      |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
+      |{"nodes":[{"id":"price","kind":"derive","goal":"the selling price per unit","deps":[],"schema":"number","how":"model"},
+      |{"id":"cost","kind":"derive","goal":"the variable cost per unit","deps":[],"schema":"number","how":"model"},
+      |{"id":"fixed","kind":"derive","goal":"the fixed costs","deps":[],"schema":"number","how":"model"},
+      |{"id":"units","kind":"derive","goal":"$fixed / ($price - $cost)","deps":["price","cost","fixed"],"schema":"number","how":"calc"},
+      |{"id":"ans","kind":"answer","goal":"","deps":["units"],"schema":"number","how":"pick"}]}""".stripMargin
+
+  val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
+
+  /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
+  def plan(chat: Chat, problem: String): (Either[String, Plan], Int) =
+    def once(user: String): (Either[String, Plan], Int) =
+      val (text, tokens) = chat.ask(system, user, 6000)
+      val r = PlanJson.parse(text).flatMap { p =>
+        val v = p.check(limits)
+        if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
+      }
+      (r, tokens)
+    val (r1, t1) = once(s"Problem:\n$problem")
+    r1 match
+      case Right(_) => (r1, t1)
+      case Left(why) =>
+        val (r2, t2) = once(s"Problem:\n$problem\n\nYour previous plan was refused: $why. Write a corrected plan.")
+        (r2, t1 + t2)
+
+object Run:
+  type App[X] = (Exec + Store + Planner)[X]
+  type SP[X] = (Store + Planner)[X]
+  type P[X] = Planner[X]
+
+  def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
+    val st = new Store.Memory
+    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
+      Exec.handler[App, SP, Outcome](exec)(Engine.run[App](plan, limits)))))
+    (out, st)
+
+@main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
+    tasksFile: String, out: String, limit: String = "1000"): Unit =
+  val planner = new Chat(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
+  val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
+    val j = Json.fromText(l); (j("id").string, j("prompt").string) }
+  val w = Files.newBufferedWriter(Path.of(out))
+  var planTokens = 0; var execTokens = 0; var answered = 0
+  for ((id, problem), n) <- tasks.zipWithIndex do
+    val t0 = System.nanoTime()
+    val (planned, pt) = Planning.plan(planner, problem)
+    planTokens += pt
+    val (answer, et, nodes, ending) = planned match
+      case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
+      case Right(plan) =>
+        val (o, _) = Run.execute(plan, new RemoteExec(exec, problem), Planning.limits)
+        val a = o.answer.map(_.value match
+          case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
+          case Value.Str(s) => s
+          case Value.Absent => "").getOrElse("")
+        (a, o.spent, plan.nodes.size, o.ending.toString)
+    execTokens += et; if answer.nonEmpty then answered += 1
+    w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + et), "planner" -> Json.num(pt),
+      "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
+    System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+  w.close()
+  System.err.println(s"done: $answered answered; tokens planner $planTokens, executors $execTokens")
