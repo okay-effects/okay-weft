@@ -40,6 +40,33 @@ object Adapter:
   def experts[R[_]](l: QLinear, x: T, idx: T, y: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     l.lora match
       case None => pure(y)
+      case Some(_) =>
+        // the gathered matrices are n·k copies of an expert's: a long piece goes through in slices of `chunk` tokens, so
+        // the peak is a slice's (WEFT_ADAPTER_CHUNK, 256)
+        val n = idx.shape.dims(1).value.get.toInt
+        if n <= chunk then expertsOf[R](l, x, idx, y)
+        else
+          val starts = (0 until n by chunk).toList
+          def cut(t: T, a: Int, b: Int): T ! R =
+            val d = t.shape.dims.map(_.value.get.toInt)
+            Tensor.slice[R](t, d.indices.map(i => if i == 1 then a else 0).toList,
+              d.indices.map(i => if i == 1 then b else d(i)).toList)
+          starts.foldLeft(pure(Vector.empty[T]): Vector[T] ! R) { (acc, a) =>
+            val b = math.min(a + chunk, n)
+            for
+              done <- acc
+              xs <- if x.shape.dims(1).value.contains(1L) then pure(x) else cut(x, a, b)
+              is <- cut(idx, a, b)
+              ys <- cut(y, a, b)
+              o <- expertsOf[R](l, xs, is, ys)
+            yield done :+ o
+          }.flatMap(parts => Tensor.concat[R](parts.toList, 1))
+
+  def chunk: Int = sys.env.get("WEFT_ADAPTER_CHUNK").flatMap(_.toIntOption).filter(_ > 0).getOrElse(256)
+
+  private def expertsOf[R[_]](l: QLinear, x: T, idx: T, y: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    l.lora match
+      case None => pure(y)
       case Some(w) =>
         val k = idx.shape.dims.last.value.get.toInt
         val n = idx.shape.dims(1).value.get.toInt

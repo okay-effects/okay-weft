@@ -8,4 +8,4 @@
   row), `layer_scale` (decoder families; hybrid/Qwen4 refused at create), `weft create patch --template` (chat_template.jinja).
   Left: `layer_scale` for Qwen3.5/3.6 and Qwen4 (their blocks have no single residual).
 - (done 2026-12-10) Program jars on native: the native build hands the command to the JVM build (Sidecar).
-- **Chunked experts adapters inside one layer** (not only prefill pieces) for families with huge top-k.
+- (done 2026-12-10) Chunked experts adapters inside one layer: `WEFT_ADAPTER_CHUNK` (256) tokens at a time; AdapterSuite exact at chunk 1, 2 and 256.
