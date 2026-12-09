@@ -280,7 +280,7 @@ the JVM build only.
 `weft create derive` (a layer map), `weft create patch <name> --from <repo> --json '{"add_eos":[...],"logit_scale":0.5}'`
 (stop tokens replaced or added; logits scaled, soft-capped `c·tanh(x/c)`, biased per token id; `layer_scale`: a decoder layer's contribution times a number, 0 skips it — `okay_patch` in config.json, `Patch`; and `--template <file.jinja>`: the chat template replaced, checked to render) and `weft create program` (a Scala
 class compiled into a jar: arbitrary code, JVM only) make `local/<name>` models. The first two are DATA: they run the
-same under `bin/weft` and `bin/weft-native`; a jar program needs the JVM build.
+same under `bin/weft` and `bin/weft-native`; a jar program needs the JVM build — `bin/weft-native` hands such a model's command (`run`, `serve`, `chat`) to `bin/weft` itself (`WEFT_JVM_LAUNCHER`).
 
 ## Memory knobs
 

@@ -19,3 +19,14 @@ class PiecesSuite extends munit.FunSuite:
     assertEquals(ps.flatten.toVector, xs)
     assert(ps.forall(_.length <= weft.models.Lm.prefillChunk))
     assertEquals(weft.models.Lm.pieces(Vector(1)).length, 1)
+
+class PressureHintSuite extends munit.FunSuite:
+  test("a host's hint lowers the share, never raises it") {
+    try
+      Pressure.hint = () => Some(0.25)
+      assert(Pressure.share(Some(90)) <= 0.25)
+      Pressure.hint = () => Some(5.0)
+      assertEquals(Pressure.share(Some(90)), 1.0)
+      assertEquals(Pressure.share(Some(20)), 0.0)
+    finally Pressure.hint = () => None
+  }

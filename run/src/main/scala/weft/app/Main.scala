@@ -59,7 +59,13 @@ object Main:
         LmFamily.supported(j("model_type").string) && j.field("quantization").isDefined &&
           (j.field("okay_layer_map").isEmpty || DecoderConfig.families(j("model_type").string)) }.getOrElse(false) } }
 
-  def main(args: Array[String]): Unit = args.toList match
+  def main(args: Array[String]): Unit =
+    // a jar program is a JVM class: the native build hands the command to the JVM build
+    Sidecar.delegate(args) match
+      case Some(status) => sys.exit(status)
+      case None => dispatch(args)
+
+  private def dispatch(args: Array[String]): Unit = args.toList match
     case "models" :: _ => runnable().foreach(println)
     case "families" :: _ => LmFamily.library.foreach((t, what) => println(f"$t%-12s $what"))
     case "serve" :: rest => Serve.main(rest.toArray)

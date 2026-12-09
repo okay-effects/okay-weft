@@ -24,7 +24,12 @@ object Pressure:
 
   /** the share of the budget the held conversations may use now: all of it with memory to spare (WEFT_FREE_OK, 40 %
    * free), none beyond the newest when little is left (WEFT_FREE_LOW, 20 %), between by a straight line */
-  def share(free: Option[Int] = freePercent): Double = forced.getOrElse(shareOf(free))
+  def share(free: Option[Int] = freePercent): Double =
+    forced.getOrElse(math.min(shareOf(free), hint().fold(1.0)(h => math.max(0.0, math.min(1.0, h)))))
+
+  /** a host's own word on how much the held states may keep (okay-mlx: its memory ceiling is near): the smaller of
+   * this and what the system says wins; `None`: no word */
+  @volatile var hint: () => Option[Double] = () => None
 
   /** a share set by hand (a test; an operator's switch): wins over what the system says */
   @volatile var forced: Option[Double] = None
