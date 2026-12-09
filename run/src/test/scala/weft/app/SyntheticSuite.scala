@@ -97,3 +97,67 @@ class SyntheticSuite extends munit.FunSuite:
       assert(worst(r1, m1) < 2e-3, "prompt logits")
       assert(worst(r2, m2) < 2e-3, "cached step logits")
       assertEquals(tokens(MlxBackend(w), cat, prompt, 8), tokens(ref(), cat, prompt, 8))
+
+  /** the logits of each round for each sequence: B sequences of different lengths (prompts of 3, 14, 5 tokens in a
+   * cache of 16, so one crosses its capacity), fed `next` tokens one at a time, stepped alone or all together */
+  private def rounds(b: Backend, cat: Catalog, together: Boolean): Vector[Vector[Vector[Float]]] =
+    type App[X] = (Tensor + Throws % ShapeError)[X]
+    val prompts = Vector(Vector(3, 17, 5), Vector.tabulate(14)(i => (i * 5 + 1) % vocab), Vector(9, 2, 30, 4, 11))
+    val next = Vector(Vector(7, 8, 9, 10), Vector(20, 21, 22, 23), Vector(40, 41, 42, 43))
+    def seqs[A](xs: Vector[A ! App]): Vector[A] ! App =
+      xs.foldLeft(pure(Vector.empty[A]): Vector[A] ! App)((acc, x) => acc.flatMap(v => x.map(v :+ _)))
+    run(Throws.run(Tensor.handler[App, Throws % ShapeError, Vector[Vector[Vector[Float]]]](b)(
+      for
+        m <- Decoder.load[App](cfg, cat)
+        // each prefill keeps the states already made (a sweep frees what it is not told to keep)
+        states <- prompts.foldLeft(pure(Vector.empty[KvState]): Vector[KvState] ! App)((acc, p) =>
+          acc.flatMap { done =>
+            for
+              c0 <- m.newCache[App](16, done.toList.flatMap(m.keep))
+              ids <- Tensor.ids[App](Shape(1, p.length), p*)
+              r <- m.step[App](ids, c0, done.toList.flatMap(m.keep))
+            yield done :+ r._2 })
+        out <-
+          if together then
+            def go(r: Int, sts: Vector[KvState], acc: Vector[Vector[Vector[Float]]]): Vector[Vector[Vector[Float]]] ! App =
+              if r == next.head.length then pure(acc)
+              else
+                for
+                  res <- m.stepMany[App](next.map(_(r)), sts)
+                  flat <- Tensor.read[App](res._1)
+                  rows = flat.grouped(vocab).toVector
+                  all <- go(r + 1, res._2, acc :+ rows)
+                yield all
+            go(0, states, Vector.empty)
+          else
+            // each alone, then regrouped by round
+            seqs(states.indices.toVector.map { i =>
+              def go(r: Int, st: KvState, acc: Vector[Vector[Float]]): Vector[Vector[Float]] ! App =
+                if r == next(i).length then pure(acc)
+                else
+                  for
+                    ids <- Tensor.ids[App](Shape(1, 1), next(i)(r))
+                    res <- m.step[App](ids, st, states.drop(i + 1).toList.flatMap(m.keep))
+                    l <- Tensor.read[App](res._1)
+                    all <- go(r + 1, res._2, acc :+ l)
+                  yield all
+              go(0, states(i), Vector.empty) }).map(perSeq => perSeq.transpose)
+      yield out))) match
+      case Right(v) => v
+      case Left(e) => fail(e.message)
+
+  test("stepMany: B sequences stepped together give each one's own logits (reference exactly, MLX to bf16 noise)"):
+    val w = weights(qkNorm = true, bias = false)
+    val cat = Catalog.of(w.map((k, v) => k -> tyOf(v)))
+    val ref = () => ReferenceBackend(Map.empty, WeightSource.of(w.map((k, v) => k -> asDoubles(v))))
+    def worst(a: Vector[Vector[Vector[Float]]], b: Vector[Vector[Vector[Float]]]) =
+      a.flatten.flatten.zip(b.flatten.flatten).map((x, y) => math.abs(x - y)).max
+    val alone = rounds(ref(), cat, together = false)
+    val together = rounds(ref(), cat, together = true)
+    assertEquals(together.length, 4)
+    assertEquals(together.head.length, 3)
+    assert(worst(alone, together) < 1e-6, s"reference: ${worst(alone, together)}")
+    val mlxAlone = rounds(MlxBackend(w), cat, together = false)
+    val mlxTogether = rounds(MlxBackend(w), cat, together = true)
+    println(f"stepMany on MLX: together vs alone differ by ${worst(mlxAlone, mlxTogether)}%.2e, reference by ${worst(alone, mlxTogether)}%.2e")
+    assert(worst(alone, mlxTogether) < 2e-3, "MLX together against the reference")

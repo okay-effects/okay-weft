@@ -10,11 +10,17 @@ import weft.*
 trait Lm:
   /** the model's state between steps: a value; a fork is keeping the old one */
   type State
-  /** a state for no tokens yet, room for `capacity` positions */
-  def fresh[R[_]](capacity: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): State ! R
+  /** a state for no tokens yet, room for `capacity` positions; `extra`: tensors of other states the sweep must keep */
+  def fresh[R[_]](capacity: Int, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): State ! R
   /** the tokens `ids` [1, n] fed after the state's positions: the logits of the last position [1, 1, vocab] and the
-   * state moved on by n. Each layer ends with a sweep: only what the next step needs is kept */
-  def step[R[_]](ids: T, st: State)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R
+   * state moved on by n. Each layer ends with a sweep: only what the next step needs is kept. `extra`: tensors of OTHER
+   * states (sequences running beside this one) that the sweeps must keep too */
+  def step[R[_]](ids: T, st: State, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, State) ! R
+  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): `tokens(i)` fed after `sts(i)`. The logits [1, B, vocab], row i of
+   * sequence i, and the B states moved on by one. The meaning is B calls of `step`; the weights are read once for all
+   * rows. Every state is kept alive through the sweeps of the others */
+  def stepMany[R[_]](tokens: Vector[Int], sts: Vector[State])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[State]) ! R
   /** the tensors a sweep must keep for this state */
   def keep(st: State): List[T]
   /** the positions the state holds */

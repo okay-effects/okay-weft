@@ -79,7 +79,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
   def cut(st: HybridState, len: Int): Option[HybridState] = if len == st.len then Some(st) else None
 
   private def kvTy(cap: Int) = Ty(dtype, Shape(1, kvHeads, cap, headDim))
-  def fresh[R[_]](capacity: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): HybridState ! R =
+  def fresh[R[_]](capacity: Int, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): HybridState ! R =
     val cap = (capacity + 255) / 256 * 256
     seq[LayerState, R]((0 until layers).toVector.map { i =>
       if isLinear(i) then
@@ -87,11 +87,12 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
             d <- Tensor.zeros[R](Ty(DType.F32, Shape(1, linearValueHeads, linearValueDim, linearKeyDim)))
         yield LayerState.Lin(c, d)
       else for k <- Tensor.zeros[R](kvTy(cap)); v <- Tensor.zeros[R](kvTy(cap)) yield LayerState.Kv(k, v) })
-      .flatMap(ls => Tensor.sweep[R](tensors(HybridState(ls, 0, cap))*).map(_ => HybridState(ls, 0, cap)))
+      .flatMap(ls => Tensor.sweep[R]((tensors(HybridState(ls, 0, cap)) ++ extra)*).map(_ => HybridState(ls, 0, cap)))
 
-  /** room for `need` positions in the key buffers: grown (256 at a time) with what they hold copied over */
-  private def ensure[R[_]](st: HybridState, need: Int)(using In[Tensor, R], In[Throws % ShapeError, R])
-      : HybridState ! R =
+  /** room for `need` positions in the key buffers: grown (256 at a time) with what they hold copied over. `extra`:
+   * tensors of other states the program still needs (a sweep here must not free them) */
+  private def ensure[R[_]](st: HybridState, need: Int, extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): HybridState ! R =
     if need <= st.cap then pure(st)
     else
       val cap = (need + 255) / 256 * 256
@@ -105,7 +106,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
         case LayerState.Kv(k, v) => for k2 <- bigger(k); v2 <- bigger(v) yield LayerState.Kv(k2, v2)
         case l => pure(l) }).flatMap { ls =>
         val next = HybridState(ls, st.len, cap)
-        Tensor.sweep[R](tensors(next)*).map(_ => next) }
+        Tensor.sweep[R]((tensors(next) ++ extra)*).map(_ => next) }
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, if l.group == 0 then group else l.group, if l.bits == 0 then bits else l.bits)
@@ -116,70 +117,100 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     for s <- Tensor.slice[R](x, List(0, 0, from), List(1, n, to)); r <- Tensor.reshape[R](s, Shape(1, n, h, d)) yield r
 
-  /** the linear attention of one layer on the normed input: its output [1, n, hidden], its new state */
-  private def linear[R[_]](w: LinearW, xn: T, st: LayerState.Lin, n: Int)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState.Lin) ! R =
+  /** a LINEAR layer over the rows of one or several sequences (SPEC §16): `xn` [1, rows, hidden], the rows of
+   * sequence i being `ns(i)` consecutive ones. The projections run on all rows (the weights read once); the
+   * convolution and the delta rule on each sequence's own rows and its own state. The output [1, rows, hidden] and the
+   * states after */
+  private def linearMany[R[_]](w: LinearW, xn: T, sts: Vector[LayerState.Lin], ns: Vector[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[LayerState.Lin]) ! R =
     val inv = (1.0 / math.sqrt(linearKeyDim)).toFloat
+    val starts = ns.scanLeft(0)(_ + _)
+    def rowsOf(t: T, i: Int, width: Int): T ! R =
+      if ns.length == 1 then pure(t) else Tensor.slice[R](t, List(0, starts(i), 0), List(1, starts(i + 1), width))
+    def core(n: Int, st: LayerState.Lin, qkv: T, z0: T, beta: T, g: T): (T, LayerState.Lin) ! R =
+      for
+        z <- Tensor.reshape[R](z0, Shape(1, n, linearValueHeads, linearValueDim))
+        input <- Tensor.concat[R](List(st.conv, qkv), 1)
+        conv <- Tensor.slice[R](input, List(0, n, 0), List(1, n + convKernel - 1, convDim))
+        c0 <- Tensor.conv1d[R](input, w.conv)
+        cv <- Tensor.silu[R](c0)
+        // q and k L2-normalized, the readout scale folded in; the constants are taken at the activations' type
+        q0 <- part[R](cv, n, 0, keyDim, linearKeyHeads, linearKeyDim)
+        k0 <- part[R](cv, n, keyDim, 2 * keyDim, linearKeyHeads, linearKeyDim)
+        v <- part[R](cv, n, 2 * keyDim, convDim, linearValueHeads, linearValueDim)
+        qn <- Tensor.normalize[R](q0, 1e-6f * inv * inv)
+        q <- Tensor.scale[R](qn, inv * inv)
+        kn <- Tensor.normalize[R](k0, 1e-6f * inv * inv)
+        k <- Tensor.scale[R](kn, inv)
+        r <- Tensor.deltaRule[R](q, k, v, g, beta, st.delta)
+        (y, state) = r
+        yn <- Tensor.rmsNorm[R](y, w.norm, eps)
+        gated <- Tensor.siluGate[R](y, z, yn)
+        flat <- Tensor.reshape[R](gated, Shape(1, n, valueDim))
+      yield (flat, LayerState.Lin(conv, state))
     for
       qkv <- lin[R](w.qkv, xn)
       z0 <- lin[R](w.z, xn)
-      z <- Tensor.reshape[R](z0, Shape(1, n, linearValueHeads, linearValueDim))
       b0 <- lin[R](w.b, xn)
       beta <- Tensor.sigmoid[R](b0)
       a0 <- lin[R](w.a, xn)
       g <- Tensor.decayGate[R](w.aLog, a0, w.dtBias)
-      input <- Tensor.concat[R](List(st.conv, qkv), 1)
-      conv <- Tensor.slice[R](input, List(0, n, 0), List(1, n + convKernel - 1, convDim))
-      c0 <- Tensor.conv1d[R](input, w.conv)
-      cv <- Tensor.silu[R](c0)
-      // q and k L2-normalized, the readout scale folded in; the constants are taken at the activations' type
-      q0 <- part[R](cv, n, 0, keyDim, linearKeyHeads, linearKeyDim)
-      k0 <- part[R](cv, n, keyDim, 2 * keyDim, linearKeyHeads, linearKeyDim)
-      v <- part[R](cv, n, 2 * keyDim, convDim, linearValueHeads, linearValueDim)
-      qn <- Tensor.normalize[R](q0, 1e-6f * inv * inv)
-      q <- Tensor.scale[R](qn, inv * inv)
-      kn <- Tensor.normalize[R](k0, 1e-6f * inv * inv)
-      k <- Tensor.scale[R](kn, inv)
-      r <- Tensor.deltaRule[R](q, k, v, g, beta, st.delta)
-      (y, state) = r
-      yn <- Tensor.rmsNorm[R](y, w.norm, eps)
-      gated <- Tensor.siluGate[R](y, z, yn)
-      flat <- Tensor.reshape[R](gated, Shape(1, n, valueDim))
+      rs <- seq[(T, LayerState.Lin), R](sts.indices.toVector.map { i =>
+        for
+          qkvI <- rowsOf(qkv, i, convDim); zI <- rowsOf(z0, i, valueDim)
+          bI <- rowsOf(beta, i, linearValueHeads); gI <- rowsOf(g, i, linearValueHeads)
+          r <- core(ns(i), sts(i), qkvI, zI, bI, gI)
+        yield r })
+      flat <- if rs.length == 1 then pure(rs.head._1) else Tensor.concat[R](rs.map(_._1).toList, 1)
       out <- lin[R](w.out, flat)
-    yield (out, LayerState.Lin(conv, state))
+    yield (out, rs.map(_._2))
 
-  /** the full attention of one layer (an output gate, partial RoPE): its output, the layer's new buffers */
-  private def full[R[_]](w: FullW, xn: T, kBuf: T, vBuf: T, offset: Int, n: Int)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState.Kv) ! R =
+  /** a FULL-attention layer over the rows of one or several sequences, as `linearMany`: the projections on all rows
+   * (an output gate, partial RoPE), the attention of each sequence at its own offset over its own buffers */
+  private def fullMany[R[_]](w: FullW, xn: T, kvs: Vector[LayerState.Kv], offsets: Vector[Int], ns: Vector[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[LayerState.Kv]) ! R =
     val scale = (1.0 / math.sqrt(headDim)).toFloat
+    val starts = ns.scanLeft(0)(_ + _)
+    def rowsOf(t: T, i: Int, width: Int): T ! R =
+      if ns.length == 1 then pure(t) else Tensor.slice[R](t, List(0, starts(i), 0), List(1, starts(i + 1), width))
+    def core(n: Int, offset: Int, kBuf: T, vBuf: T, qx: T, kx: T, vx: T): (T, LayerState.Kv) ! R =
+      for
+        qg <- Tensor.reshape[R](qx, Shape(1, n, heads, 2 * headDim))
+        q1 <- Tensor.slice[R](qg, List(0, 0, 0, 0), List(1, n, heads, headDim))
+        gs <- Tensor.slice[R](qg, List(0, 0, 0, headDim), List(1, n, heads, 2 * headDim))
+        gate <- Tensor.reshape[R](gs, Shape(1, n, heads * headDim))
+        qnrm <- Tensor.rmsNorm[R](q1, w.qNorm, eps)
+        qt <- Tensor.transpose[R](qnrm, 0, 2, 1, 3)
+        q <- Tensor.rope[R](qt, offset, ropeTheta, ropeDims)
+        kr <- Tensor.reshape[R](kx, Shape(1, n, kvHeads, headDim))
+        kn <- Tensor.rmsNorm[R](kr, w.kNorm, eps)
+        kt <- Tensor.transpose[R](kn, 0, 2, 1, 3)
+        k <- Tensor.rope[R](kt, offset, ropeTheta, ropeDims)
+        vr <- Tensor.reshape[R](vx, Shape(1, n, kvHeads, headDim))
+        v <- Tensor.transpose[R](vr, 0, 2, 1, 3)
+        kb <- Tensor.sliceUpdate[R](kBuf, k, List(0, 0, offset, 0))
+        vb <- Tensor.sliceUpdate[R](vBuf, v, List(0, 0, offset, 0))
+        keys <- Tensor.slice[R](kb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
+        values <- Tensor.slice[R](vb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
+        a <- Tensor.attention[R](q, keys, values, scale, causal = n > 1)
+        at <- Tensor.transpose[R](a, 0, 2, 1, 3)
+        af <- Tensor.reshape[R](at, Shape(1, n, heads * headDim))
+        sg <- Tensor.sigmoid[R](gate)
+        gated <- Tensor.mul[R](af, sg)
+      yield (gated, LayerState.Kv(kb, vb))
     for
       qx <- lin[R](w.q, xn)
-      qg <- Tensor.reshape[R](qx, Shape(1, n, heads, 2 * headDim))
-      q1 <- Tensor.slice[R](qg, List(0, 0, 0, 0), List(1, n, heads, headDim))
-      gs <- Tensor.slice[R](qg, List(0, 0, 0, headDim), List(1, n, heads, 2 * headDim))
-      gate <- Tensor.reshape[R](gs, Shape(1, n, heads * headDim))
-      qnrm <- Tensor.rmsNorm[R](q1, w.qNorm, eps)
-      qt <- Tensor.transpose[R](qnrm, 0, 2, 1, 3)
-      q <- Tensor.rope[R](qt, offset, ropeTheta, ropeDims)
       kx <- lin[R](w.k, xn)
-      kr <- Tensor.reshape[R](kx, Shape(1, n, kvHeads, headDim))
-      kn <- Tensor.rmsNorm[R](kr, w.kNorm, eps)
-      kt <- Tensor.transpose[R](kn, 0, 2, 1, 3)
-      k <- Tensor.rope[R](kt, offset, ropeTheta, ropeDims)
       vx <- lin[R](w.v, xn)
-      vr <- Tensor.reshape[R](vx, Shape(1, n, kvHeads, headDim))
-      v <- Tensor.transpose[R](vr, 0, 2, 1, 3)
-      kb <- Tensor.sliceUpdate[R](kBuf, k, List(0, 0, offset, 0))
-      vb <- Tensor.sliceUpdate[R](vBuf, v, List(0, 0, offset, 0))
-      keys <- Tensor.slice[R](kb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
-      values <- Tensor.slice[R](vb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
-      a <- Tensor.attention[R](q, keys, values, scale, causal = n > 1)
-      at <- Tensor.transpose[R](a, 0, 2, 1, 3)
-      af <- Tensor.reshape[R](at, Shape(1, n, heads * headDim))
-      sg <- Tensor.sigmoid[R](gate)
-      gated <- Tensor.mul[R](af, sg)
-      o <- lin[R](w.o, gated)
-    yield (o, LayerState.Kv(kb, vb))
+      rs <- seq[(T, LayerState.Kv), R](kvs.indices.toVector.map { i =>
+        for
+          q <- rowsOf(qx, i, heads * 2 * headDim); k <- rowsOf(kx, i, kvHeads * headDim)
+          v <- rowsOf(vx, i, kvHeads * headDim)
+          r <- core(ns(i), offsets(i), kvs(i).k, kvs(i).v, q, k, v)
+        yield r })
+      flat <- if rs.length == 1 then pure(rs.head._1) else Tensor.concat[R](rs.map(_._1).toList, 1)
+      o <- lin[R](w.o, flat)
+    yield (o, rs.map(_._2))
 
   /** the MLP of a layer on the normed input [1, n, hidden] */
   private def mlp[R[_]](m: Either[Dense35, Moe35], x: T, n: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
@@ -217,40 +248,78 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
           out <- Tensor.add[R](mixed, gated)
         yield out
 
-  private def block[R[_]](b: Block35, x: T, ls: LayerState, offset: Int, n: Int)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, LayerState) ! R =
+  /** a block over the rows of one or several sequences: layer `i`'s state of each sequence, its offset and its rows */
+  private def blockMany[R[_]](b: Block35, x: T, lss: Vector[LayerState], offsets: Vector[Int], ns: Vector[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[LayerState]) ! R =
+    val wrong = Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
     for
       xn <- Tensor.rmsNorm[R](x, b.inNorm, eps)
-      mixed <- (b.mixer, ls) match
-        case (Left(w), l: LayerState.Lin) => linear[R](w, xn, l, n).map((o, s) => (o, s: LayerState))
-        case (Right(w), LayerState.Kv(k, v)) => full[R](w, xn, k, v, offset, n).map((o, s) => (o, s: LayerState))
-        case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
+      mixed <- b.mixer match
+        case Left(w) =>
+          val lins = lss.collect { case l: LayerState.Lin => l }
+          if lins.length != lss.length then wrong
+          else linearMany[R](w, xn, lins, ns).map((o, s) => (o, s: Vector[LayerState]))
+        case Right(w) =>
+          val kvs = lss.collect { case l: LayerState.Kv => l }
+          if kvs.length != lss.length then wrong
+          else fullMany[R](w, xn, kvs, offsets, ns).map((o, s) => (o, s: Vector[LayerState]))
       h <- Tensor.add[R](x, mixed._1)
       m <- Tensor.rmsNorm[R](h, b.postNorm, eps)
-      d <- mlp[R](b.mlp, m, n)
+      d <- mlp[R](b.mlp, m, ns.sum)
       out <- Tensor.add[R](h, d)
     yield (out, mixed._2)
 
-  def step[R[_]](ids: T, st0: HybridState)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, HybridState) ! R =
+  private def held(sts: Vector[HybridState]): List[T] = sts.toList.flatMap(tensors)
+
+  /** all layers over the embedded rows `e` [1, rows, hidden] of sequences in states `sts` (room already made), the
+   * sequence i taking `ns(i)` rows: the hidden rows after the last layer and the states after (their `len` not moved) */
+  private def forward[R[_]](e: T, sts0: Vector[HybridState], ns: Vector[Int], extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[HybridState]) ! R =
+    val offsets = sts0.map(_.len)
+    def layerLoop(i: Int, h: T, sts: Vector[HybridState]): (T, Vector[HybridState]) ! R =
+      if i == layers then pure((h, sts))
+      else
+        blockMany[R](blocks(i), h, sts.map(_.layers(i)), offsets, ns).flatMap { (out, lss) =>
+          val next = sts.indices.toVector.map(s => sts(s).copy(layers = sts(s).layers.updated(i, lss(s))))
+          Tensor.sweep[R]((out :: held(next) ++ extra)*).flatMap(_ => layerLoop(i + 1, out, next)) }
+    layerLoop(0, e, sts0)
+
+  def step[R[_]](ids: T, st0: HybridState, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, HybridState) ! R =
     val n = ids.shape.dims(1).value.get.toInt
     val offset = st0.len
-    def layerLoop(i: Int, h: T, st: HybridState): (T, HybridState) ! R =
-      if i == layers then pure((h, st))
-      else
-        block[R](blocks(i), h, st.layers(i), offset, n).flatMap { (out, ls) =>
-          val next = st.copy(layers = st.layers.updated(i, ls))
-          Tensor.sweep[R]((out :: tensors(next))*).flatMap(_ => layerLoop(i + 1, out, next)) }
     for
-      st <- ensure[R](st0, offset + n)
+      st <- ensure[R](st0, offset + n, ids :: extra)
       e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
-      _ <- Tensor.sweep[R]((e :: tensors(st))*)
-      r <- layerLoop(0, e, st)
-      (h, st1) = r
+      _ <- Tensor.sweep[R]((e :: tensors(st) ++ extra)*)
+      r <- forward[R](e, Vector(st), Vector(n), extra)
+      (h, sts1) = r
+      st1 = sts1.head
       last <- if n == 1 then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, hidden))
       hn <- Tensor.rmsNorm[R](last, norm, eps)
       logits <- lin[R](head, hn)
-      _ <- Tensor.sweep[R]((logits :: tensors(st1))*)
+      _ <- Tensor.sweep[R]((logits :: tensors(st1) ++ extra)*)
     yield (logits, st1.copy(len = offset + n))
+
+  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): the rows go through every weight together */
+  def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[HybridState])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[HybridState]) ! R =
+    require(tokens.nonEmpty && tokens.length == sts0.length, "one token for each state")
+    val count = tokens.length
+    // room for one more position in each state; a sweep while growing one keeps the others
+    def room(i: Int, sts: Vector[HybridState]): Vector[HybridState] ! R =
+      if i == count then pure(sts)
+      else ensure[R](sts(i), sts(i).len + 1, held(sts.patch(i, Nil, 1))).flatMap(s => room(i + 1, sts.updated(i, s)))
+    for
+      sts <- room(0, sts0)
+      ids <- Tensor.ids[R](Shape(1, count), tokens*)
+      e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
+      _ <- Tensor.sweep[R]((e :: held(sts))*)
+      r <- forward[R](e, sts, Vector.fill(count)(1))
+      (h, sts1) = r
+      hn <- Tensor.rmsNorm[R](h, norm, eps)
+      logits <- lin[R](head, hn)
+      _ <- Tensor.sweep[R]((logits :: held(sts1))*)
+    yield (logits, sts1.map(s => s.copy(len = s.len + 1)))
 
 object Qwen35:
   val P = "language_model.model."

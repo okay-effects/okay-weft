@@ -52,7 +52,8 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
     val layers: Vector[Layer], val dtype: DType) extends Lm:
   import config.*
   type State = KvState
-  def fresh[R[_]](capacity: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R = newCache[R](capacity)
+  def fresh[R[_]](capacity: Int, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
+    newCache[R](capacity, extra)
   def keep(st: KvState): List[T] = (st.k ++ st.v).toList
   def length(st: KvState): Int = st.len
   def cut(st: KvState, len: Int): Option[KvState] = if len <= st.len then Some(st.copy(len = len)) else None
@@ -61,16 +62,18 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
     xs.foldLeft(pure(Vector.empty[A]): Vector[A] ! R)((acc, x) => acc.flatMap(v => x.map(v :+ _)))
 
   /** an empty cache with room for `cap` positions */
-  def newCache[R[_]](cap: Int = 256)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
+  def newCache[R[_]](cap: Int = 256, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
     val ty = Ty(dtype, Shape(1, kvHeads, cap, headDim))
     for
       ks <- seq[T, R](Vector.fill(config.layers)(Tensor.zeros[R](ty)))
       vs <- seq[T, R](Vector.fill(config.layers)(Tensor.zeros[R](ty)))
-      _ <- Tensor.sweep[R]((ks ++ vs)*)
+      _ <- Tensor.sweep[R]((ks ++ vs ++ extra)*)
     yield KvState(ks, vs, 0, cap)
 
-  /** room for `need` positions: the buffers grown (256 at a time) with what they hold copied over */
-  private def ensure[R[_]](st: KvState, need: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
+  /** room for `need` positions: the buffers grown (256 at a time) with what they hold copied over. `extra`: tensors of
+   * other states the program still needs (a sweep here must not free them) */
+  private def ensure[R[_]](st: KvState, need: Int, extra: List[T] = Nil)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
     if need <= st.cap then pure(st)
     else
       val cap = (need + 255) / 256 * 256
@@ -84,15 +87,17 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       for
         ks <- seq[T, R](st.k.map(bigger))
         vs <- seq[T, R](st.v.map(bigger))
-        _ <- Tensor.sweep[R]((ks ++ vs)*)
+        _ <- Tensor.sweep[R]((ks ++ vs ++ extra)*)
       yield KvState(ks, vs, st.len, cap)
 
   private def lin[R[_]](l: QLinear, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     Tensor.qmatmul[R](x, l.w, l.scales, l.biases, group, bits).flatMap(y =>
       l.bias.fold(pure(y): T ! R)(b => Tensor.add[R](y, b)))
 
-  /** one decoder block on `x` [1, n, hidden]: the new hidden states and the layer's updated key and value buffers */
-  private def block[R[_]](l: Layer, x: T, kBuf: T, vBuf: T, offset: Int, n: Int)(
+  /** THE PER-SEQUENCE WORK of a block (SPEC §16): the projected rows `qx`, `kx`, `vx` [1, n, ...] of ONE sequence
+   * (n tokens after `offset` positions): heads, RoPE at its offset, its buffers written, attention over its own cache.
+   * The attention output [1, n, heads*headDim] and the layer's updated key and value buffers */
+  private def attend[R[_]](l: Layer, qx: T, kx: T, vx: T, kBuf: T, vBuf: T, offset: Int, n: Int)(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, T, T) ! R =
     val scale = (1.0 / math.sqrt(headDim)).toFloat
     def heads4(t: T, count: Int, norm: Option[T]): T ! R =
@@ -102,10 +107,6 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
         tr <- Tensor.transpose[R](m, 0, 2, 1, 3)
       yield tr
     for
-      xn <- Tensor.rmsNorm[R](x, l.inNorm, eps)
-      qx <- lin[R](l.q, xn)
-      kx <- lin[R](l.k, xn)
-      vx <- lin[R](l.v, xn)
       q0 <- heads4(qx, heads, l.qNorm)
       k0 <- heads4(kx, kvHeads, l.kNorm)
       v1 <- heads4(vx, kvHeads, None)
@@ -118,6 +119,11 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       a <- Tensor.attention[R](q, keys, values, scale, causal = n > 1)
       at <- Tensor.transpose[R](a, 0, 2, 1, 3)
       af <- Tensor.reshape[R](at, Shape(1, n, heads * headDim))
+    yield (af, kb, vb)
+
+  /** THE ROWS AFTER ATTENTION: the output projection, the residual, the MLP, the residual. `x` and `af` [1, rows, ..] */
+  private def after[R[_]](l: Layer, x: T, af: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    for
       o <- lin[R](l.o, af)
       h <- Tensor.add[R](x, o)
       m <- Tensor.rmsNorm[R](h, l.postNorm, eps)
@@ -127,11 +133,49 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       gu <- Tensor.mul[R](gs, u)
       d <- lin[R](l.down, gu)
       out <- Tensor.add[R](h, d)
-    yield (out, kb, vb)
+    yield out
+
+  /** one decoder block on `x` [1, n, hidden]: the new hidden states and the layer's updated key and value buffers */
+  private def block[R[_]](l: Layer, x: T, kBuf: T, vBuf: T, offset: Int, n: Int)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, T, T) ! R =
+    for
+      xn <- Tensor.rmsNorm[R](x, l.inNorm, eps)
+      qx <- lin[R](l.q, xn)
+      kx <- lin[R](l.k, xn)
+      vx <- lin[R](l.v, xn)
+      a <- attend[R](l, qx, kx, vx, kBuf, vBuf, offset, n)
+      out <- after[R](l, x, a._1)
+    yield (out, a._2, a._3)
+
+  /** one block over B sequences' rows `x` [1, B, hidden] (one token each; SPEC §16): the weights read once for all
+   * rows, the attention of each sequence on its own row and its own buffers. The new rows and each sequence's buffers */
+  private def blockMany[R[_]](l: Layer, x: T, kBufs: Vector[T], vBufs: Vector[T], offsets: Vector[Int])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[T], Vector[T]) ! R =
+    val rows = offsets.length
+    def row(t: T, i: Int, width: Int): T ! R = Tensor.slice[R](t, List(0, i, 0), List(1, i + 1, width))
+    def each(i: Int, qx: T, kx: T, vx: T, acc: Vector[(T, T, T)]): Vector[(T, T, T)] ! R =
+      if i == rows then pure(acc)
+      else
+        for
+          q <- row(qx, i, heads * headDim)
+          k <- row(kx, i, kvHeads * headDim)
+          v <- row(vx, i, kvHeads * headDim)
+          r <- attend[R](l, q, k, v, kBufs(i), vBufs(i), offsets(i), 1)
+          out <- each(i + 1, qx, kx, vx, acc :+ r)
+        yield out
+    for
+      xn <- Tensor.rmsNorm[R](x, l.inNorm, eps)
+      qx <- lin[R](l.q, xn)
+      kx <- lin[R](l.k, xn)
+      vx <- lin[R](l.v, xn)
+      rs <- each(0, qx, kx, vx, Vector.empty)
+      af <- if rows == 1 then pure(rs.head._1) else Tensor.concat[R](rs.map(_._1).toList, 1)
+      out <- after[R](l, x, af)
+    yield (out, rs.map(_._2), rs.map(_._3))
 
   /** THE STEP: the tokens `ids` [1, n] fed after `st.len` positions; the logits of the last position [1, 1, vocab]
    * and the cache moved on by n. Each layer ends with a sweep: only its output and the caches are kept. */
-  def step[R[_]](ids: T, st0: KvState)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, KvState) ! R =
+  def step[R[_]](ids: T, st0: KvState, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, KvState) ! R =
     val n = ids.shape.dims(1).value.get.toInt
     val offset = st0.len
     def layerLoop(i: Int, h: T, st: KvState): (T, KvState) ! R =
@@ -139,18 +183,47 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       else
         block[R](layers(i), h, st.k(i), st.v(i), offset, n).flatMap { (out, kb, vb) =>
           val next = st.copy(k = st.k.updated(i, kb), v = st.v.updated(i, vb))
-          Tensor.sweep[R]((out +: (next.k ++ next.v))*).flatMap(_ => layerLoop(i + 1, out, next)) }
+          Tensor.sweep[R]((out +: (next.k ++ next.v ++ extra))*).flatMap(_ => layerLoop(i + 1, out, next)) }
     for
-      st <- ensure[R](st0, offset + n)
+      st <- ensure[R](st0, offset + n, ids :: extra)
       e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
-      _ <- Tensor.sweep[R]((e +: (st.k ++ st.v))*)
+      _ <- Tensor.sweep[R]((e +: (st.k ++ st.v ++ extra))*)
       r <- layerLoop(0, e, st)
       (h, st1) = r
       last <- if n == 1 then pure(h) else Tensor.slice[R](h, List(0, n - 1, 0), List(1, n, hidden))
       hn <- Tensor.rmsNorm[R](last, norm, eps)
       logits <- lin[R](head, hn)
-      _ <- Tensor.sweep[R]((logits +: (st1.k ++ st1.v))*)
+      _ <- Tensor.sweep[R]((logits +: (st1.k ++ st1.v ++ extra))*)
     yield (logits, st1.copy(len = offset + n))
+
+  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): the rows go through every weight together */
+  def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[KvState])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[KvState]) ! R =
+    require(tokens.nonEmpty && tokens.length == sts0.length, "one token for each state")
+    val count = tokens.length
+    def held(sts: Vector[KvState]): List[T] = sts.toList.flatMap(keep)
+    // room for one more position in each state; a sweep while growing one keeps the others
+    def room(i: Int, sts: Vector[KvState]): Vector[KvState] ! R =
+      if i == count then pure(sts)
+      else ensure[R](sts(i), sts(i).len + 1, held(sts.patch(i, Nil, 1))).flatMap(s => room(i + 1, sts.updated(i, s)))
+    def layerLoop(i: Int, h: T, sts: Vector[KvState]): (T, Vector[KvState]) ! R =
+      if i == config.layers then pure((h, sts))
+      else
+        blockMany[R](layers(i), h, sts.map(_.k(i)), sts.map(_.v(i)), sts.map(_.len)).flatMap { (out, kbs, vbs) =>
+          val next = sts.indices.toVector.map(s => sts(s).copy(k = sts(s).k.updated(i, kbs(s)), v = sts(s).v.updated(i, vbs(s))))
+          Tensor.sweep[R]((out :: held(next))*).flatMap(_ => layerLoop(i + 1, out, next)) }
+    for
+      sts <- room(0, sts0)
+      ids <- Tensor.ids[R](Shape(1, count), tokens*)
+      e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
+      _ <- Tensor.sweep[R]((e :: held(sts))*)
+      r <- layerLoop(0, e, sts)
+      (h, sts1) = r
+      hn <- Tensor.rmsNorm[R](h, norm, eps)
+      logits <- lin[R](head, hn)
+      _ <- Tensor.sweep[R]((logits :: held(sts1))*)
+    yield (logits, sts1.map(s => s.copy(len = s.len + 1)))
+
 
 
 object Decoder:

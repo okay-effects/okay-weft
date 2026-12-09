@@ -763,5 +763,48 @@ What Weft does of the optimizations okay-mlx has, and what it does not, said pla
 | prefix cache on disk, checkpoints every N tokens, 8-bit snapshots | no |
 | hot experts (an expert cache, read-ahead) | no — a `Pages`-like tier effect for expert weights is the design (§15.1), not written |
 | MTP drafts, repeat-lookup guesses (speculative decoding) | no |
-| batched decode (`stepMany`), LoRA adapters | no |
+| batched decode (`stepMany`) and continuous batching | yes, §16 |
+| LoRA adapters | no |
 | per-step overhead | open, and my first diagnosis was wrong: building the 2293 nodes of a 35B token in Scala costs ~2 ms of the 19 ms a token (`NullBench`: no backend); the rest is MLX dispatching each node. The fix is fewer nodes, not a replayed graph: fusing peepholes in the MLX handler (the experts' gate-up-down as one, norm and projection runs, `mx.compile` of the elementwise tails), as mlx-scala does by hand |
+
+## 16. Batched decode and continuous batching
+
+**Why.** One token of one sequence reads every weight once; the arithmetic is a few operations a byte. A step is bound
+by memory bandwidth (decode speed ≈ bandwidth ÷ bytes read a token). B sequences stepped together read the weights
+once for all B: a dense model's aggregate speed grows nearly B-fold until the arithmetic becomes the limit. This is
+what a server with several clients (okay-loop, several agents on one model) needs, and nothing else in Weft gives it.
+
+**The contract.** `Lm.stepMany(tokens: Vector[Int], states: Vector[State]): (T, Vector[State])` feeds ONE token to each
+of B sequences, each after its own state (its own length), and answers the logits [1, B, vocab] (row i is sequence i's)
+and B states moved on by one. The meaning is exactly B calls of `step` (the reference backend gives equal numbers);
+`Lm`'s default is those B calls with the logits concatenated, correct for every architecture. `Decoder` and `Qwen35`
+override it with the shared-weight form.
+
+**The shared-weight form.** A step has two kinds of work.
+- *Rows*: normalizations, projections, the MLP or the mixture of experts, the output layer. A row is independent of the
+  others, so the B sequences' rows are one tensor [1, B, hidden] and every weight is read once.
+- *Per sequence*: RoPE at the sequence's own offset, writing its own key/value buffers, attention over its own cache,
+  and for a linear layer its own convolution window and delta state. These are B small operations a layer on slices
+  of the rows; they read the sequence's own state, not weights.
+
+A layer is therefore: rows in → (slice row i, per-sequence work, B results) → concatenated rows → rows out. A single
+`step` of n tokens is the same code with one sequence of n rows (no behaviour change, the same nodes in the same order).
+
+**Honest limits.** A mixture of experts reads the union of the B sequences' experts, not the same ones: with 8 of 256
+experts a token, B = 8 reads up to 64 distinct experts, so the gain on Qwen3.6-35B-A3B is smaller than on a dense model
+and shrinks as B grows toward the expert count; what stays shared is the attention/linear projections, the router, the
+shared expert and the head. On MLX a matmul of B rows is not the same kernel as of one, so batched logits differ from
+separate ones by bf16 noise (the same tokens in practice); on the reference backend they are equal.
+
+**Continuous batching (`Batcher`).** A server does not step a fixed group: requests come and go. `Batcher` is a Weft
+program over the `Sessions` effect — `Take` (new jobs; waits when nothing is running; `None` = shut down), `Token(id, t)`
+(a token chosen), `Finish(id)` — and `Tensor`. Each round it admits the jobs taken (a prompt in one `step`, its first
+token), then `stepMany`s all running sequences, chooses a token each (greedy or sampled with the job's own sampling,
+seed + its count, as `continue` does), sends them, and drops the ones that hit a stop token or `max`. A job joins at the
+next round and leaves the moment it ends; the batch is never padded. Sampling per row is one `Sample` or `ArgMax` on the
+row; the B chosen tokens are read in ONE read. The host (`Engine`) owns the MLX thread and implements `Sessions` as a
+queue; HTTP threads submit and wait.
+
+**Limits of this version.** A prompt is prefilled whole, so a long prompt stalls the running sequences for its duration
+(chunked prefill is the remedy, not written); there is no prefix reuse across batched requests (a batched request starts
+from a fresh state); the KV buffers are one per sequence, not shared pages.
