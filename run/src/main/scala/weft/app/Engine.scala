@@ -44,8 +44,10 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
     // superseded: whatever it could serve, the new one serves; then the oldest go while over the budget
     val newest = added.head.tokens
     var kept = entries.filterNot(e => e.tokens.length < newest.length && newest.startsWith(e.tokens)) ++ added
+    // the budget shrinks when the machine's memory is short (Pressure): the held states are the first to give it back
+    val budget = (Engine.prefixBytes * Pressure.share()).toLong
     while kept.length > 1 &&
-      (kept.map(_.tokens.length).sum > Engine.prefixTokens || Engine.bytesOf(kept.flatMap(_.held)) > Engine.prefixBytes) do
+      (kept.map(_.tokens.length).sum > Engine.prefixTokens || Engine.bytesOf(kept.flatMap(_.held)) > budget) do
       kept = kept.tail
     entries = kept
 

@@ -81,3 +81,9 @@ final class WeftBackend(open: () => Engine) extends Llm.Backend:
 object WeftBackend:
   /** the model in `dir`, loaded on the backend's own MLX thread */
   def open(name: String, dir: Path): WeftBackend = WeftBackend(() => Engine(name, dir))
+
+  /** a model by its name as `weft serve` takes it: `<repo>`, `<repo>+<adapter>`, `local/<name>` (resolved to a directory, an
+   * adapter found as okay-mlx keeps them) */
+  def named(name: String): WeftBackend =
+    val (repo, adapter) = weft.app.Main.withAdapter(name)
+    WeftBackend(() => Engine(name, weft.app.Main.resolve(repo), adapter))
