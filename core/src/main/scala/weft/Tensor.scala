@@ -38,6 +38,9 @@ object Tensor:
   def zeros[R[_]](ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Zeros(ty))
   def weight[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Weight(name, ty))
+  /** rows `from` until `to` of a weight (a fused projection's part) */
+  def weightRows[R[_]](name: String, full: Ty, from: Int, to: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.WeightRows(name, full, from, to))
   /** a norm weight as Qwen4 has it: 1 + w in float32 (`Expr.CentredWeight`) */
   def centred[R[_]](name: String, ty: Ty)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.CentredWeight(name, ty))
@@ -63,8 +66,9 @@ object Tensor:
     node[R](Expr.Concat(xs, axis))
   def sliceUpdate[R[_]](dst: T, update: T, start: List[Int])(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.SliceUpdate(dst, update, start))
-  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f)(
-      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Rope(x, offset, base, dims, scale))
+  def rope[R[_]](x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f, freqs: Vector[Float] = Vector.empty,
+      mscale: Float = 1f)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Rope(x, offset, base, dims, scale, freqs, mscale))
   def attentionMask[R[_]](q: T, k: T, v: T, scale: Float, mask: T)(using In[Tensor, R], In[Throws % ShapeError, R])
       : T ! R = node[R](Expr.AttentionMask(q, k, v, scale, mask))
   def blockMask[R[_]](picked: T, bounds: T, ratio: Int, len: Int)(using In[Tensor, R], In[Throws % ShapeError, R])

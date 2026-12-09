@@ -27,6 +27,8 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   /** the Silu nodes, by id, to the id of their input: `silu(g) * u` is one fused kernel (MLX's swiglu) */
   /** the centred norm weights, made once (1 + w in float32) */
   private val centred = scala.collection.mutable.Map.empty[String, Arr]
+  /** the rows of fused weights, cut once */
+  private val rowsOf = scala.collection.mutable.Map.empty[(String, Int, Int), Arr]
   private val siluOf = scala.collection.mutable.Map.empty[Int, Int]
   private val table = ArrayBuffer.empty[Arr | Null]
   /** the ids a sweep may free or keep: not the weights' */
@@ -57,6 +59,22 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     case null => throw new IllegalStateException(s"node ${t.id} was swept: the program did not keep it")
     case a => a.nn
 
+  /** RoPE with the angle steps given (no fused kernel takes them): rotate-half over the first `rd` dims as the
+   * composition x1·cos − x2·sin, x2·cos + x1·sin with the tables of this step's positions built on the host */
+  private def ropeFreqs(x: Arr, d: List[Int], offset: Int, rd: Int, pscale: Float, freqs: Vector[Float], mscale: Float)(
+      using Scope): Arr =
+    val List(_, h, n, dim) = d: @unchecked
+    val half = rd / 2
+    val angles = Array.tabulate(n * half)(i => (offset + i / half) * pscale * freqs(i % half).toDouble)
+    val cos = Mlx.astype(Mlx.floats(angles.map(a => (math.cos(a) * mscale).toFloat), 1, 1, n, half), x.dtype)
+    val sin = Mlx.astype(Mlx.floats(angles.map(a => (math.sin(a) * mscale).toFloat), 1, 1, n, half), x.dtype)
+    val x1 = Mlx.slice(x, List(0, 0, 0, 0), List(1, h, n, half))
+    val x2 = Mlx.slice(x, List(0, 0, 0, half), List(1, h, n, rd))
+    val r1 = Mlx.subtract(Mlx.multiply(x1, cos), Mlx.multiply(x2, sin))
+    val r2 = Mlx.add(Mlx.multiply(x2, cos), Mlx.multiply(x1, sin))
+    if rd == dim then Mlx.concatenate(List(r1, r2), 3)
+    else Mlx.concatenate(List(r1, r2, Mlx.slice(x, List(0, 0, 0, rd), List(1, h, n, dim))), 3)
+
   def node(e: Expr, ty: Ty): T =
     given Scope = frame
     val t0 = if profile then System.nanoTime() else 0L
@@ -65,6 +83,11 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
       case Expr.Weight(name, t) => weight(name, t)
+      case Expr.WeightRows(name, full, from, to) => rowsOf.getOrElseUpdate((name, from, to), {
+        given Scope = weightScope
+        val d = dimsOf(full.shape).toList
+        Mlx.slice(weight(name, full), from :: d.tail.map(_ => 0), to :: d.tail).eval()
+      })
       case Expr.CentredWeight(name, t) => centred.getOrElseUpdate(name, {
         given Scope = weightScope
         Mlx.add(Mlx.astype(weight(name, t), Dtype.Float32), Mlx.scalar(1f)).eval()
@@ -89,7 +112,9 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Expr.Concat(xs, axis) => Mlx.concatenate(xs.map(arr), axis)
       case Expr.SliceUpdate(dst, up, start) =>
         Mlx.sliceUpdate(arr(dst), arr(up), start, start.zip(dims(up)).map(_ + _))
-      case Expr.Rope(x, offset, base, rd, sc) => Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, sc, offset)
+      case Expr.Rope(x, offset, base, rd, sc, freqs, ms) =>
+        if freqs.isEmpty then Mlx.rope(arr(x), if rd == 0 then dims(x).last else rd, false, base, sc, offset)
+        else ropeFreqs(arr(x), dims(x), offset, if rd == 0 then dims(x).last else rd, sc, freqs, ms)
       case Expr.AttentionMask(q, k, v, scale, mask) =>
         Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, Mlx.greater(arr(mask), typed(0.5f, Dtype.Float32)))
       case Expr.Take(x, idx, axis) => Mlx.take(arr(x), arr(idx), axis)
@@ -129,7 +154,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     table += out
     val id = table.length - 1
     e match
-      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) =>
+      case Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) =>
       case _ =>
         live += id
         // a view (a slice, a reshape, a transpose) allocates nothing: counting a cache's slice every layer made a long

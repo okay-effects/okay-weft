@@ -89,6 +89,20 @@ class MlxSuite extends munit.FunSuite:
       o <- read[App](r)
     yield o
 
+  agree("rope with its own angle steps and a factor (Llama 3's, Phi-3's)"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 32)*)
+      r <- rope[App](x, 3, 10000f, 0, 1f, Vector(1.0f, 0.3f, 0.05f, 0.001f), 1.2f)
+      o <- read[App](r)
+    yield o
+
+  agree("partial rope with its own angle steps"):
+    for
+      x <- const[App](Shape(1, 2, 5, 8), data(80, 33)*)
+      r <- rope[App](x, 7, 10000f, 4, 1f, Vector(0.9f, 0.02f))
+      o <- read[App](r)
+    yield o
+
   agree("take along an axis"):
     for
       x <- const[App](Shape(1, 2, 6, 4), data(48, 31)*)
@@ -245,6 +259,12 @@ class MlxSuite extends munit.FunSuite:
   private val mlxW = Map("w" -> qw, "s" -> qs, "b" -> qb)
   private val refW = WeightSource.of(mlxW.map((k, v) => k -> asDoubles(v)))
   private val qshape = (ty(DType.U32, 6, 16), ty(DType.F32, 6, 2), ty(DType.F32, 6, 2))
+
+  agree("rows of a weight (a fused projection's part): the reference's slice and the backend's", mlxW, refW):
+    for
+      w <- weightRows[App]("s", Ty(DType.F32, Shape(6, 2)), 2, 5)
+      o <- read[App](w)
+    yield o
 
   agree("a quantized product (4 bits, group 64)", mlxW, refW):
     for

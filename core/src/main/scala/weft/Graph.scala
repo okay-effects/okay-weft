@@ -25,7 +25,7 @@ object Graph:
         (g1.copy(values = g1.values.updated(id, out), computed = g1.computed + 1), out)
 
   def inputs(e: Expr): List[T] = e match
-    case Expr.Const(_, _) | Expr.Ids(_, _) | Expr.Zeros(_) | Expr.Weight(_, _) | Expr.CentredWeight(_, _) => Nil
+    case Expr.Const(_, _) | Expr.Ids(_, _) | Expr.Zeros(_) | Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) => Nil
     case Expr.Add(a, b) => List(a, b)
     case Expr.Mul(a, b) => List(a, b)
     case Expr.Silu(x) => List(x)
@@ -40,7 +40,7 @@ object Graph:
     case Expr.Slice(x, _, _) => List(x)
     case Expr.Concat(xs, _) => xs
     case Expr.SliceUpdate(d, u, _) => List(d, u)
-    case Expr.Rope(x, _, _, _, _) => List(x)
+    case Expr.Rope(x, _, _, _, _, _, _) => List(x)
     case Expr.AttentionMask(q, k, v, _, m) => List(q, k, v, m)
     case Expr.Take(x, i, _) => List(x, i)
     case Expr.BlockMask(p, b, _, _) => List(p, b)

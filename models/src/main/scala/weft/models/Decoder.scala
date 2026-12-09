@@ -8,10 +8,59 @@ import weft.*
 /** A decoder-only transformer's shape, from its config.json: the Qwen3, Qwen2, Llama and Mistral families */
 final case class DecoderConfig(
     hidden: Int, intermediate: Int, layers: Int, heads: Int, kvHeads: Int, headDim: Int, vocab: Int, ropeTheta: Float,
-    eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, layerMap: Vector[Int] = Vector.empty)
+    eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, layerMap: Vector[Int] = Vector.empty,
+    rope: RopeSpec = RopeSpec.plain, fused: Boolean = false)
+
+/** HOW POSITIONS TURN THE HEADS: the angle step of each pair (`freqs`, empty: base^(-2j/dims)), the rotation's factor,
+ * and the dimensions rotated (0: all). Read from `rope_scaling`: `llama3` (Llama 3.x: low frequencies divided by
+ * `factor`, a smooth band between), `longrope`/`su` (Phi-3: per-pair factors, as mlx_lm applies them — the long set
+ * at every length — and the attention factor), `linear`; anything else is REFUSED, not guessed (a wrong rope gives
+ * fluent text that is wrong only far into a long context) */
+final case class RopeSpec(freqs: Vector[Float], mscale: Float, dims: Int, scale: Float = 1f)
+
+object RopeSpec:
+  val plain: RopeSpec = RopeSpec(Vector.empty, 1f, 0)
+
+  def parse(j: Json, headDim: Int, base: Double): RopeSpec =
+    val rotary = j.field("partial_rotary_factor").map(_.double).filter(_ < 1.0).map(f => (headDim * f).toInt).getOrElse(0)
+    val rd = if rotary == 0 then headDim else rotary
+    def steps(i: Int): Double = math.pow(base, -2.0 * i / rd)
+    val plainFreqs = Vector.tabulate(rd / 2)(i => steps(i).toFloat)
+    j.field("rope_scaling").filter(_ != Json.Null) match
+      case None => RopeSpec(Vector.empty, 1f, rotary)
+      case Some(s) =>
+        val kind = s.field("rope_type").orElse(s.field("type")).map(_.string).getOrElse("default")
+        kind match
+          case "default" => RopeSpec(Vector.empty, 1f, rotary)
+          case "linear" => RopeSpec(Vector.empty, 1f, rotary, (1.0 / s("factor").double).toFloat)
+          case "llama3" =>
+            val factor = s("factor").double
+            val low = s.field("low_freq_factor").map(_.double).getOrElse(1.0)
+            val high = s.field("high_freq_factor").map(_.double).getOrElse(4.0)
+            val old = s.field("original_max_position_embeddings").map(_.double).getOrElse(8192.0)
+            val freqs = Vector.tabulate(rd / 2) { i =>
+              val inv = steps(i)
+              val wavelen = 2 * math.Pi / inv
+              if wavelen > old / low then inv / factor
+              else if wavelen < old / high then inv
+              else
+                val smooth = (old / wavelen - low) / (high - low)
+                (1 - smooth) * inv / factor + smooth * inv
+            }.map(_.toFloat)
+            RopeSpec(freqs, 1f, rotary)
+          case "longrope" | "su" =>
+            val long = s("long_factor").list.map(_.double)
+            require(long.length == rd / 2, s"long_factor has ${long.length} numbers, ${rd / 2} wanted")
+            val max = j("max_position_embeddings").double
+            val orig = j.field("original_max_position_embeddings").map(_.double).getOrElse(4096.0)
+            val factor = max / orig
+            val m = if factor <= 1.0 then 1.0 else math.sqrt(1 + math.log(factor) / math.log(orig))
+            RopeSpec(long.zipWithIndex.map((f, i) => (1.0 / (f * math.pow(base, 2.0 * i / rd))).toFloat), m.toFloat, rotary)
+          case other => sys.error(s"rope_scaling of type $other is not in the library (llama3, longrope, linear): refused " +
+            "rather than run with the wrong positions")
 
 object DecoderConfig:
-  val families = Set("qwen3", "qwen2", "llama", "mistral")
+  val families = Set("qwen3", "qwen2", "llama", "mistral", "phi3")
   def parse(text: String): DecoderConfig =
     val j = Json.fromText(text)
     require(families(j("model_type").string), s"a model of ${families.mkString(", ")} expected, not ${j("model_type")}")
@@ -27,7 +76,9 @@ object DecoderConfig:
       heads, j("num_key_value_heads").int, j.field("head_dim").map(_.int).getOrElse(j("hidden_size").int / heads),
       j("vocab_size").int,
       j("rope_theta").double.toFloat, j("rms_norm_eps").double.toFloat, q("group_size").int, q("bits").int,
-      eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean), map)
+      eos.getOrElse(Set.empty), j.field("tie_word_embeddings").forall(_.boolean), map,
+      RopeSpec.parse(j, j.field("head_dim").map(_.int).getOrElse(j("hidden_size").int / heads), j("rope_theta").double),
+      j("model_type").string == "phi3")
 
 /** HOW A TOKEN IS CHOSEN: greedily (temperature 0), or drawn from softmax(logits / temperature) among the `topK`
  * likeliest (0: all) and of them the smallest set reaching `topP` (1: all). `seed` makes the run reproducible: step i
@@ -114,8 +165,8 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       q0 <- heads4(qx, heads, l.qNorm)
       k0 <- heads4(kx, kvHeads, l.kNorm)
       v1 <- heads4(vx, kvHeads, None)
-      q <- Tensor.rope[R](q0, offset, ropeTheta)
-      k <- Tensor.rope[R](k0, offset, ropeTheta)
+      q <- Tensor.rope[R](q0, offset, ropeTheta, rope.dims, rope.scale, rope.freqs, rope.mscale)
+      k <- Tensor.rope[R](k0, offset, ropeTheta, rope.dims, rope.scale, rope.freqs, rope.mscale)
       kb <- Tensor.sliceUpdate[R](kBuf, k, List(0, 0, offset, 0))
       vb <- Tensor.sliceUpdate[R](vBuf, v1, List(0, 0, offset, 0))
       keys <- Tensor.slice[R](kb, List(0, 0, 0, 0), List(1, kvHeads, offset + n, headDim))
@@ -246,7 +297,30 @@ object Decoder:
         c <- w(s"$prefix.biases")
         bias <- opt(s"$prefix.bias")
       yield QLinear(a, b, c, bias)
+    // a fused projection's part: rows `from` until `to` of the weights, scales and biases (the groups run along the input)
+    def part(name: String, from: Int, to: Int): QLinear ! R =
+      def rows(suffix: String): T ! R = cat.ty(s"$name.$suffix") match
+        case Some(ty) => Tensor.weightRows[R](s"$name.$suffix", ty, from, to)
+        case None => Throws.raise[ShapeError, R](ShapeError(s"the model's files have no tensor $name.$suffix"))
+      for a <- rows("weight"); b <- rows("scales"); c <- rows("biases") yield QLinear(a, b, c)
+    def fusedLayer(i: Int): Layer ! R =
+      val p = s"model.layers.$i"
+      val q = cfg.heads * cfg.headDim
+      val kv = cfg.kvHeads * cfg.headDim
+      for
+        inN <- w(s"$p.input_layernorm.weight")
+        postN <- w(s"$p.post_attention_layernorm.weight")
+        qp <- part(s"$p.self_attn.qkv_proj", 0, q)
+        kp <- part(s"$p.self_attn.qkv_proj", q, q + kv)
+        vp <- part(s"$p.self_attn.qkv_proj", q + kv, q + 2 * kv)
+        o <- lin(s"$p.self_attn.o_proj")
+        g <- part(s"$p.mlp.gate_up_proj", 0, cfg.intermediate)
+        u <- part(s"$p.mlp.gate_up_proj", cfg.intermediate, 2 * cfg.intermediate)
+        d <- lin(s"$p.mlp.down_proj")
+      yield Layer(inN, postN, qp, kp, vp, o, None, None, g, u, d)
     def layer(i: Int): Layer ! R =
+      if cfg.fused then fusedLayer(i) else plainLayer(i)
+    def plainLayer(i: Int): Layer ! R =
       val p = s"model.layers.$i"
       for
         inN <- w(s"$p.input_layernorm.weight")

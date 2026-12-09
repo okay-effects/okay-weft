@@ -28,6 +28,9 @@ object Reference:
       case (Expr.Ids(data, _), _) => data.map(_.toDouble)
       case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
+      case (Expr.WeightRows(name, full, from, to), _) =>
+        val per = full.shape.bind(env).concrete.get.drop(1).product.toInt
+        weights.load(name, full).slice(from * per, to * per)
       case (Expr.CentredWeight(name, ty), _) => weights.load(name, ty).map(_ + 1.0)
       case (Expr.Add(_, _), List(a, b)) =>
         if b.length == a.length then a.zip(b).map(_ + _) else a.indices.map(i => a(i) + b(i % b.length)).toVector
@@ -130,7 +133,7 @@ object Reference:
           val idx = ust.zip(us).map((s, d) => (i / s) % d)
           out(idx.indices.map(p => (idx(p) + start(p)) * st(p)).sum) = up(i) }
         out.toVector
-      case (Expr.Rope(tx, offset, base, dims, pscale), List(x)) =>
+      case (Expr.Rope(tx, offset, base, dims, pscale, freqs, mscale), List(x)) =>
         val List(_, h, n, d) = sizes(tx, env): @unchecked
         val rd = if dims == 0 then d else dims
         val half = rd / 2
@@ -140,8 +143,9 @@ object Reference:
           if j >= rd then x(i)
           else
             val jj = j % half
-            val theta = (offset + pos) * pscale * math.pow(base.toDouble, -2.0 * jj / rd)
-            val (c, s) = (math.cos(theta), math.sin(theta))
+            val step = if freqs.isEmpty then math.pow(base.toDouble, -2.0 * jj / rd) else freqs(jj).toDouble
+            val theta = (offset + pos) * pscale * step
+            val (c, s) = (math.cos(theta) * mscale, math.sin(theta) * mscale)
             val (x1, x2) = (x(base0 + jj), x(base0 + jj + half))
             if j < half then x1 * c - x2 * s else x1 * s + x2 * c }
       case (Expr.Scale(_, by), List(x)) => x.map(_ * by)

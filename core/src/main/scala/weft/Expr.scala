@@ -24,6 +24,9 @@ enum Expr:
   case Weight(name: String, ty: Ty)                            // a tensor of the model's files, by name
   /** a norm weight as Qwen4 has it: 1 + w in float32, made once from the file's `ty` (a weight: never swept) */
   case CentredWeight(name: String, ty: Ty)
+  /** rows `from` until `to` (axis 0) of a tensor of the files — a fused projection's part (Phi-3's qkv and gate-up); `full`
+   * is the type the file holds. Made once, like a weight (not swept) */
+  case WeightRows(name: String, full: Ty, from: Int, to: Int)
   case Add(a: T, b: T)
   case Mul(a: T, b: T)
   case Silu(x: T)
@@ -76,8 +79,11 @@ enum Expr:
    * w [E, N, K*bits/32], scales and biases [E, N, K/group]. x [1, n, j, 1, K] with j = 1 (one input for all k) or j = k
    * (an input for each), idx [1, n, k] (I32) -> [1, n, k, 1, N] */
   case GatherQMatMul(x: T, w: T, scales: T, biases: T, idx: T, group: Int, bits: Int)
-  /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are */
-  case Rope(x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f)
+  /** x [1, H, n, D], rotate-half over the first `dims` dims (0: all D), the rest as they are. `freqs` (dims/2 numbers; empty:
+   * base^(-2j/dims)) are the angle steps a position turns each pair by — Llama 3's scaled frequencies, Phi-3's
+   * long-rope factors — and `mscale` multiplies the rotation (Phi-3's attention factor) */
+  case Rope(x: T, offset: Int, base: Float, dims: Int = 0, scale: Float = 1f, freqs: Vector[Float] = Vector.empty,
+      mscale: Float = 1f)
   case Attention(q: T, k: T, v: T, scale: Float, causal: Boolean)  // q [1,H,n,D], k,v [1,Hkv,T,D] (GQA)
   /** attention where the query at row i sees key j only when `mask` [1, 1, n, T] (F32) is above 0.5: the sparse selection's */
   case AttentionMask(q: T, k: T, v: T, scale: Float, mask: T)
@@ -111,6 +117,10 @@ object Expr:
         case _ => err(s"ids of ${data.length} numbers are not of shape $shape")
     case Zeros(ty) => Right(ty)
     case Weight(_, ty) => Right(ty)
+    case WeightRows(_, full, from, to) =>
+      full.shape.dims.headOption.flatMap(_.value) match
+        case Some(rows) if 0 <= from && from < to && to <= rows => Right(Ty(full.dtype, Shape(Dim.lit(to - from) :: full.shape.dims.tail)))
+        case _ => err(s"rows $from until $to of ${full.shape}")
     case CentredWeight(_, ty) => if isFloat(ty.dtype) then Right(Ty(DType.F32, ty.shape)) else err(s"centred weight of ${ty.dtype}")
     case Add(a, b) =>
       // a vector added to the last axis (a projection's bias) is the one broadcast the core knows
@@ -216,8 +226,10 @@ object Expr:
       else err(s"silu gate: ${g.ty}, ${x.ty}")
     case DeltaRule(q, k, v, g, b, s) => delta("delta rule", q, k, v, g, b, s).map((y, _) => y)
     case DeltaState(q, k, v, g, b, s) => delta("delta state", q, k, v, g, b, s).map((_, st) => st)
-    case Rope(x, _, _, dims, _) =>
-      if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
+    case Rope(x, _, _, dims, _, freqs, _) =>
+      val rd = if dims == 0 then x.shape.dims.last.value.getOrElse(0L).toInt else dims
+      if x.shape.rank == 4 && isFloat(x.dtype) && (dims == 0 || dims % 2 == 0 && x.shape.dims.last.value.exists(dims <= _)) &&
+          (freqs.isEmpty || freqs.length * 2 == rd) then Right(x.ty) else err(s"rope needs [1, H, n, D], not ${x.shape}")
     case Attention(q, k, v, _, _) =>
       (ints(q.shape), ints(k.shape), ints(v.shape)) match
         case (Some(List(1, h, _, d)), Some(List(1, hk, t, d2)), Some(List(1, hv, t2, d3)))
