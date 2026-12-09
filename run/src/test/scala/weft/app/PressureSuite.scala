@@ -11,3 +11,11 @@ class PressureSuite extends munit.FunSuite:
   test("the system says a percentage on this machine"):
     assume(sys.props("os.name").contains("Mac"))
     assert(Pressure.freePercent.exists(p => p >= 0 && p <= 100))
+
+class PiecesSuite extends munit.FunSuite:
+  test("a prompt goes in pieces of at most the chunk, in order, never none"):
+    val xs = Vector.range(0, 5000)
+    val ps = weft.models.Lm.pieces(xs)
+    assertEquals(ps.flatten.toVector, xs)
+    assert(ps.forall(_.length <= weft.models.Lm.prefillChunk))
+    assertEquals(weft.models.Lm.pieces(Vector(1)).length, 1)
