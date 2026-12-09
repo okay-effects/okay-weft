@@ -42,7 +42,16 @@ final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinea
 
 /** the KV cache as a VALUE of the program: a buffer of keys and one of values a layer, `len` positions written. A
  * step returns the next cache; the old one is still a value (a fork is keeping it). */
-final case class KvState(k: Vector[T], v: Vector[T], len: Int, cap: Int)
+final case class KvState(k: Vector[T], v: Vector[T], len: Int, cap: Int, stack: Option[KvStack] = None)
+
+/** the buffers of several sequences STACKED (SPEC §16.3): a layer's keys `ks(i)` and values `vs(i)` are [rows, Hkv, cap, D]; a
+ * state with a stack holds its rows there (`row`) and no buffers of its own (`k` and `v` are empty). `id` names the
+ * stack: states that share it were made by one step */
+final case class KvStack(ks: Vector[T], vs: Vector[T], row: Int, rows: Int, id: Long)
+
+object KvStack:
+  private val ids = java.util.concurrent.atomic.AtomicLong(0)
+  def fresh(): Long = ids.incrementAndGet()
 
 /** A DECODER AS A PROGRAM over the Tensor effect: quantized blocks (GQA attention, RoPE, a SwiGLU MLP; q/k RMS norms
  * when the files have them: Qwen3; projection biases when they have them: Qwen2), the output layer tied or its own.
@@ -54,7 +63,7 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
   type State = KvState
   def fresh[R[_]](capacity: Int, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
     newCache[R](capacity, extra)
-  def keep(st: KvState): List[T] = (st.k ++ st.v).toList
+  def keep(st: KvState): List[T] = st.stack.fold((st.k ++ st.v).toList)(s => (s.ks ++ s.vs).toList)
   def length(st: KvState): Int = st.len
   def cut(st: KvState, len: Int): Option[KvState] = if len <= st.len then Some(st.copy(len = len)) else None
 
@@ -69,6 +78,15 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       vs <- seq[T, R](Vector.fill(config.layers)(Tensor.zeros[R](ty)))
       _ <- Tensor.sweep[R]((ks ++ vs ++ extra)*)
     yield KvState(ks, vs, 0, cap)
+
+  /** a state with buffers of its own: a stacked one takes its rows out of the stack (views of it) */
+  private def own[R[_]](st: KvState)(using In[Tensor, R], In[Throws % ShapeError, R]): KvState ! R =
+    st.stack match
+      case None => pure(st)
+      case Some(s) =>
+        def rows(bufs: Vector[T]): Vector[T] ! R =
+          seq[T, R](bufs.map(b => Tensor.slice[R](b, List(s.row, 0, 0, 0), List(s.row + 1, kvHeads, st.cap, headDim))))
+        for k <- rows(s.ks); v <- rows(s.vs) yield KvState(k, v, st.len, st.cap)
 
   /** room for `need` positions: the buffers grown (256 at a time) with what they hold copied over. `extra`: tensors of
    * other states the program still needs (a sweep here must not free them) */
@@ -147,37 +165,12 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       out <- after[R](l, x, a._1)
     yield (out, a._2, a._3)
 
-  /** one block over B sequences' rows `x` [1, B, hidden] (one token each; SPEC §16): the weights read once for all
-   * rows, the attention of each sequence on its own row and its own buffers. The new rows and each sequence's buffers */
-  private def blockMany[R[_]](l: Layer, x: T, kBufs: Vector[T], vBufs: Vector[T], offsets: Vector[Int])(
-      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[T], Vector[T]) ! R =
-    val rows = offsets.length
-    def row(t: T, i: Int, width: Int): T ! R = Tensor.slice[R](t, List(0, i, 0), List(1, i + 1, width))
-    def each(i: Int, qx: T, kx: T, vx: T, acc: Vector[(T, T, T)]): Vector[(T, T, T)] ! R =
-      if i == rows then pure(acc)
-      else
-        for
-          q <- row(qx, i, heads * headDim)
-          k <- row(kx, i, kvHeads * headDim)
-          v <- row(vx, i, kvHeads * headDim)
-          r <- attend[R](l, q, k, v, kBufs(i), vBufs(i), offsets(i), 1)
-          out <- each(i + 1, qx, kx, vx, acc :+ r)
-        yield out
-    for
-      xn <- Tensor.rmsNorm[R](x, l.inNorm, eps)
-      qx <- lin[R](l.q, xn)
-      kx <- lin[R](l.k, xn)
-      vx <- lin[R](l.v, xn)
-      rs <- each(0, qx, kx, vx, Vector.empty)
-      af <- if rows == 1 then pure(rs.head._1) else Tensor.concat[R](rs.map(_._1).toList, 1)
-      out <- after[R](l, x, af)
-    yield (out, rs.map(_._2), rs.map(_._3))
-
   /** THE STEP: the tokens `ids` [1, n] fed after `st.len` positions; the logits of the last position [1, 1, vocab]
    * and the cache moved on by n. Each layer ends with a sweep: only its output and the caches are kept. */
-  def step[R[_]](ids: T, st0: KvState, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R]): (T, KvState) ! R =
+  def step[R[_]](ids: T, stIn: KvState, extra: List[T] = Nil)(using In[Tensor, R], In[Throws % ShapeError, R])
+      : (T, KvState) ! R =
     val n = ids.shape.dims(1).value.get.toInt
-    val offset = st0.len
+    val offset = stIn.len
     def layerLoop(i: Int, h: T, st: KvState): (T, KvState) ! R =
       if i == config.layers then pure((h, st))
       else
@@ -185,6 +178,7 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
           val next = st.copy(k = st.k.updated(i, kb), v = st.v.updated(i, vb))
           Tensor.sweep[R]((out +: (next.k ++ next.v ++ extra))*).flatMap(_ => layerLoop(i + 1, out, next)) }
     for
+      st0 <- own[R](stIn)
       st <- ensure[R](st0, offset + n, ids :: extra)
       e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
       _ <- Tensor.sweep[R]((e +: (st.k ++ st.v ++ extra))*)
@@ -232,55 +226,61 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       out <- after[R](l, x, af)
     yield (out, kb, vb)
 
-  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): the rows go through every weight together */
+  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): the rows go through every weight together. With several sequences their
+   * buffers are STACKED (SPEC §16.2, §16.3): the states a step returns are rows of one stack that stays as it is while
+   * the same sequences go on (no copy, the writes in place); a sequence that joins or leaves, or a buffer that must
+   * grow, rebuilds the stack once. The states of a step are CONSUMED by the next: their stack is written into. */
   def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[KvState])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[KvState]) ! R =
     require(tokens.nonEmpty && tokens.length == sts0.length, "one token for each state")
     val count = tokens.length
-    def held(sts: Vector[KvState]): List[T] = sts.toList.flatMap(keep)
-    // room for one more position in each state, and for several the SAME capacity (their buffers are stacked); a sweep
-    // while growing one keeps the others
-    val target = if count == 1 then 0 else sts0.map(s => math.max(s.cap, (s.len + 1 + 255) / 256 * 256)).max
-    def room(i: Int, sts: Vector[KvState]): Vector[KvState] ! R =
-      if i == count then pure(sts)
-      else ensure[R](sts(i), math.max(sts(i).len + 1, target), held(sts.patch(i, Nil, 1)))
-        .flatMap(s => room(i + 1, sts.updated(i, s)))
-    // several sequences: stacked buffers and one operation over the rows (`blockStacked`); one: its own buffers
-    def stacked(i: Int, h: T, sts: Vector[KvState]): (T, Vector[KvState]) ! R =
-      val cap = sts.head.cap
-      def rows(buf: T): Vector[T] ! R =
-        sts.indices.foldLeft(pure(Vector.empty[T]): Vector[T] ! R)((acc, s) =>
-          acc.flatMap(v => Tensor.slice[R](buf, List(s, 0, 0, 0), List(s + 1, kvHeads, cap, headDim)).map(v :+ _)))
+    if count == 1 then
+      Tensor.ids[R](Shape(1, 1), tokens.head).flatMap(ids => step[R](ids, sts0.head).map((l, s) => (l, Vector(s))))
+    else
+      val offsets = sts0.map(_.len).toList
+      val first = sts0.head.stack
+      val shared = first.isDefined && sts0.indices.forall(i => sts0(i).stack.exists(s =>
+        s.id == first.get.id && s.row == i && s.rows == count)) && sts0.forall(s => s.len + 1 <= s.cap)
+      def held(sts: Vector[KvState]): List[T] = sts.toList.flatMap(keep)
+      /** the stacked buffers of every layer: the stack the states share, or one made of their own buffers */
+      def current: (Vector[T], Vector[T]) ! R =
+        if shared then pure((first.get.ks, first.get.vs))
+        else
+          val target = sts0.map(s => math.max(s.cap, (s.len + 1 + 255) / 256 * 256)).max
+          def room(i: Int, sts: Vector[KvState]): Vector[KvState] ! R =
+            if i == count then pure(sts)
+            else
+              ensure[R](sts(i), math.max(sts(i).len + 1, target), held(sts.patch(i, Nil, 1)))
+                .flatMap(s => room(i + 1, sts.updated(i, s)))
+          for
+            owned <- sts0.foldLeft(pure(Vector.empty[KvState]): Vector[KvState] ! R)((acc, s) =>
+              acc.flatMap(v => own[R](s).map(v :+ _)))
+            grown <- room(0, owned)
+            ks <- seq[T, R]((0 until config.layers).toVector.map(i => Tensor.concat[R](grown.map(_.k(i)).toList, 0)))
+            vs <- seq[T, R]((0 until config.layers).toVector.map(i => Tensor.concat[R](grown.map(_.v(i)).toList, 0)))
+            _ <- Tensor.sweep[R]((ks ++ vs)*)
+          yield (ks, vs)
+      def layerLoop(i: Int, h: T, ks: Vector[T], vs: Vector[T]): (T, Vector[T], Vector[T]) ! R =
+        if i == config.layers then pure((h, ks, vs))
+        else
+          blockStacked[R](layers(i), h, ks(i), vs(i), offsets).flatMap { (out, kb, vb) =>
+            val (ks1, vs1) = (ks.updated(i, kb), vs.updated(i, vb))
+            Tensor.sweep[R]((out :: (ks1 ++ vs1).toList)*).flatMap(_ => layerLoop(i + 1, out, ks1, vs1)) }
       for
-        ks <- Tensor.concat[R](sts.map(_.k(i)).toList, 0)
-        vs <- Tensor.concat[R](sts.map(_.v(i)).toList, 0)
-        r <- blockStacked[R](layers(i), h, ks, vs, sts.map(_.len).toList)
-        kRows <- rows(r._2)
-        vRows <- rows(r._3)
-        next = sts.indices.toVector.map(s => sts(s).copy(k = sts(s).k.updated(i, kRows(s)), v = sts(s).v.updated(i, vRows(s))))
-        _ <- Tensor.sweep[R]((r._1 :: held(next))*)
-        done <- layerLoop(i + 1, r._1, next)
-      yield done
-    def layerLoop(i: Int, h: T, sts: Vector[KvState]): (T, Vector[KvState]) ! R =
-      if i == config.layers then pure((h, sts))
-      else
-        if count > 1 then stacked(i, h, sts) else
-        blockMany[R](layers(i), h, sts.map(_.k(i)), sts.map(_.v(i)), sts.map(_.len)).flatMap { (out, kbs, vbs) =>
-          val next = sts.indices.toVector.map(s => sts(s).copy(k = sts(s).k.updated(i, kbs(s)), v = sts(s).v.updated(i, vbs(s))))
-          Tensor.sweep[R]((out :: held(next))*).flatMap(_ => layerLoop(i + 1, out, next)) }
-    for
-      sts <- room(0, sts0)
-      ids <- Tensor.ids[R](Shape(1, count), tokens*)
-      e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
-      _ <- Tensor.sweep[R]((e :: held(sts))*)
-      r <- layerLoop(0, e, sts)
-      (h, sts1) = r
-      hn <- Tensor.rmsNorm[R](h, norm, eps)
-      logits <- lin[R](head, hn)
-      _ <- Tensor.sweep[R]((logits :: held(sts1))*)
-    yield (logits, sts1.map(s => s.copy(len = s.len + 1)))
-
-
+        stacks <- current
+        (ks0, vs0) = stacks
+        ids <- Tensor.ids[R](Shape(1, count), tokens*)
+        e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, group, bits)
+        _ <- Tensor.sweep[R]((e :: (ks0 ++ vs0).toList)*)
+        r <- layerLoop(0, e, ks0, vs0)
+        (h, ks1, vs1) = r
+        hn <- Tensor.rmsNorm[R](h, norm, eps)
+        logits <- lin[R](head, hn)
+        _ <- Tensor.sweep[R]((logits :: (ks1 ++ vs1).toList)*)
+        cap = ks1.head.shape.dims(2).value.get.toInt
+        id = KvStack.fresh()
+      yield (logits, sts0.indices.toVector.map(s =>
+        KvState(Vector.empty, Vector.empty, sts0(s).len + 1, cap, Some(KvStack(ks1, vs1, s, count, id)))))
 
 object Decoder:
   /** the model's weights asked of the effect, by name, each declared with the type the files hold (checked there) */

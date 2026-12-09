@@ -115,8 +115,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
       case Expr.RopeRows(x, offsets, base, rd) =>
         Mlx.ropeDynamic(arr(x), if rd == 0 then dims(x).last else rd, false, base, 1f, rowInts(offsets))
-      case Expr.WriteRows(dst, src, pos) =>
-        Mlx.where(rowMask(pos, dims(dst)(2), write = true), arr(src), arr(dst))
+      case Expr.WriteRows(dst, src, pos) => writeRows(dst, src, pos)
       case Expr.AttendRows(q, k, v, scale, lens) =>
         Mlx.attentionMasked(arr(q), arr(k), arr(v), scale, rowMask(lens, dims(k)(2), write = false))
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
@@ -183,6 +182,27 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     m.moveTo(store)
     tmp.close()
     m }
+  /** WriteRows CONSUMES its buffer (SPEC §16.3): row b of `src` is written into the buffer at `pos(b)` in place, when MLX
+   * can (the buffer's data held by this op alone: an update of a buffer of 67 MB took 52 us, a copy 500), so the program
+   * gives `dst` up: it must not read it again. A chain of single-row updates, each intermediate let go of at once */
+  private def writeRows(dst: T, src: T, pos: List[Int])(using outer: Scope): Arr =
+    val h = dims(dst)(1)
+    val d = dims(dst).last
+    val s = arr(src)
+    val first = arr(dst)
+    val tmp = new Scope
+    var x = first
+    pos.indices.foreach { i =>
+      val row = Mlx.slice(s, Seq(i, 0, 0, 0), Seq(i + 1, h, 1, d))(using tmp)
+      val y = Mlx.sliceUpdate(x, row, Seq(i, 0, pos(i), 0), Seq(i + 1, h, pos(i) + 1, d))(using tmp)
+      if i > 0 then tmp.release(x)
+      x = y }
+    // the program's own handle on the old buffer goes: the graph alone holds it, and the first update may take it over
+    if stored.remove(dst.id) then store.release(first) else outer.release(first)
+    table(dst.id) = null
+    x.moveTo(outer)
+    tmp.close()
+    x
   private val counts = scala.collection.mutable.Map.empty[Int, Arr]
   private def count(n: Int): Arr = counts.getOrElseUpdate(n, { val a = Mlx.int(n)(using store); Mlx.evalAll(Seq(a)); a })
 
