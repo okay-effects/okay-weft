@@ -43,12 +43,16 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
     // an old entry that is a proper prefix of the new prompt's checkpoint (or, without one, of the new text) is
     // superseded: whatever it could serve, the new one serves; then the oldest go while over the budget
     val newest = added.head.tokens
-    var kept = entries.filterNot(e => e.tokens.length < newest.length && newest.startsWith(e.tokens)) ++ added
+    val all = entries.filterNot(e => e.tokens.length < newest.length && newest.startsWith(e.tokens)) ++ added
+    var kept = all
     // the budget shrinks when the machine's memory is short (Pressure): the held states are the first to give it back
     val budget = (Engine.prefixBytes * Pressure.share()).toLong
     while kept.length > 1 &&
       (kept.map(_.tokens.length).sum > Engine.prefixTokens || Engine.bytesOf(kept.flatMap(_.held)) > budget) do
       kept = kept.tail
+    // what leaves the memory goes to the disk first (when the model can snapshot it): paging it out would cost more
+    // than reading it back, and computing it again more still. Entries the new ones supersede are not kept: they serve nothing
+    all.filterNot(kept.contains).foreach(e => persist(e, Engine.spillFrom))
     entries = kept
 
   /** the tokens of the answer to `prompt`, each given to `onToken` as it is chosen. A prompt that begins with the
@@ -105,7 +109,7 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
         reused = usedPositions
         val last = Vector(Entry((prompt ++ tokens).take(len), st, held))
         remember(checkpoint.toVector ++ last)
-        checkpoint.foreach(persist)
+        checkpoint.foreach(persist(_))
         tokens
       case Left(e) =>
         entries = Vector.empty
@@ -114,8 +118,8 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
 
   /** a long prompt's checkpoint to the disk (after the answer is out: the tensors are still the backend's). A failure
    * here costs only the saved time */
-  private def persist(e: Entry): Unit =
-    for d <- disk; lm <- lmSeen if e.tokens.length >= Engine.diskFrom && !d.has(e.tokens) do
+  private def persist(e: Entry, from: Int = Engine.diskFrom): Unit =
+    for d <- disk; lm <- lmSeen if e.tokens.length >= from && !d.has(e.tokens) do
       val path = d.pending(e.tokens)
       try
         val meta = run(Throws.run(Emit.each[Int, Rest, Failing, Option[Map[String, String]]](_ => pure(()))(
@@ -136,6 +140,8 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
 
 object Engine:
   /** only a prompt this long is worth the disk (WEFT_DISK_FROM, default 4096) */
+  /** a held state of at least this many tokens is written to the disk when it leaves the memory (WEFT_SPILL_FROM, 256) */
+  def spillFrom: Int = sys.env.get("WEFT_SPILL_FROM").flatMap(_.toIntOption).getOrElse(256)
   def diskFrom: Int = sys.env.get("WEFT_DISK_FROM").flatMap(_.toIntOption).getOrElse(4096)
   /** the most tokens a step guesses from the text itself (prompt lookup; greedy only): WEFT_GUESS, default 8, 0 = none */
   def guesses: Int = sys.env.get("WEFT_GUESS").flatMap(_.toIntOption).getOrElse(8)

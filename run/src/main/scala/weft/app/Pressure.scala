@@ -24,7 +24,12 @@ object Pressure:
 
   /** the share of the budget the held conversations may use now: all of it with memory to spare (WEFT_FREE_OK, 40 %
    * free), none beyond the newest when little is left (WEFT_FREE_LOW, 20 %), between by a straight line */
-  def share(free: Option[Int] = freePercent): Double =
+  def share(free: Option[Int] = freePercent): Double = forced.getOrElse(shareOf(free))
+
+  /** a share set by hand (a test; an operator's switch): wins over what the system says */
+  @volatile var forced: Option[Double] = None
+
+  def shareOf(free: Option[Int]): Double =
     val ok = sys.env.get("WEFT_FREE_OK").flatMap(_.toIntOption).getOrElse(40)
     val low = sys.env.get("WEFT_FREE_LOW").flatMap(_.toIntOption).getOrElse(20)
     free match

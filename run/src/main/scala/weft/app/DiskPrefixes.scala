@@ -47,8 +47,8 @@ final class DiskPrefixes(val dir: Path, budgetBytes: Long):
     val w = Files.newBufferedWriter(dir.resolve(i + ".meta"))
     try props.store(w, null) finally w.close()
     Files.move(pending(tokens), dir.resolve(i + ".safetensors"), StandardCopyOption.REPLACE_EXISTING)
-    // a state this one extends is no longer wanted: whatever it could serve, this serves
-    saved.filter(s => s.tokens.length < tokens.length && tokens.startsWith(s.tokens)).foreach(drop)
+    // a shorter state this one extends stays: a recurrent state cannot go back to where the shorter one stands, and
+    // that one (a prompt's end) is what the next turn of the conversation finds; the budget drops the oldest
     saved = saved.filterNot(_.id == i) :+ Saved(i, tokens, meta, dir.resolve(i + ".safetensors"))
     evict()
 

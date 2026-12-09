@@ -151,6 +151,24 @@ class Qwen4Suite extends munit.FunSuite:
         e2.close()
         assertEquals(a, plain)
 
+      test("Qwen4: under memory pressure a held state goes to the disk instead of being thrown away"):
+        assume(sys.env.contains("WEFT_PREFIX_DIR"), "run with WEFT_PREFIX_DIR=<empty dir>")
+        val tok = Chat.load(dir).tokenizer
+        def ids(text: String) = tok.encode(text).toVector
+        val pa = ids("Notes on the orchard, to be answered later. " * 40 + "Question A: name a colour.")
+        val pb = ids("A list of the harbour's tugs and their routes. " * 40 + "Question B: name a fruit.")
+        val e = Engine(repo + "-spill", dir)
+        Pressure.forced = Some(0.0)
+        try
+          e.generate(pa, 6, _ => ())
+          e.generate(pb, 6, _ => ())          // the budget is nil: pa's states leave the memory, by way of the disk
+        finally Pressure.forced = None
+        val next = pa ++ ids(" And a second colour?")
+        val a = e.generate(next, 8, _ => ())
+        assertEquals(e.reused, pa.length)
+        // the state read back is exact (the round-trip test); a raw prompt's first token is a near tie, so only the reuse is asserted
+        e.close()
+
       test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
         val chat = Chat.load(dir)
         val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3

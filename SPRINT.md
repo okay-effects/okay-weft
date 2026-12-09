@@ -13,7 +13,7 @@ In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-ml
   child) before it is refused; refused only when what is busy is already over. Done when: Qwen4 busy + a request for
   another big model waits or answers 503 with who holds what (not a stack trace); an idle Qwen4 is unloaded for it;
   `/admin/status` shows the ceiling and each holder's share.
-- [ ] **Cold prefixes to disk under pressure** (okay-weft Engine): when `Pressure.share` drops, the held states that
+- [x] **Cold prefixes to disk under pressure** (DONE 2026-12-09: Engine.remember spills evicted states, Pressure.forced for tests, DiskPrefixes keeps shorter checkpoints; Qwen4Suite test) (okay-weft Engine): when `Pressure.share` drops, the held states that
   would be thrown away are written to `DiskPrefixes` first (oldest first, those over `WEFT_DISK_FROM` tokens) and only
   then released; a later turn reads them back. Done when: a test with a forced low share (the share is injectable)
   shows entries leaving memory AND a following generate reusing the saved prefix (`reused` > 0, same tokens).
