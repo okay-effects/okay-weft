@@ -281,3 +281,12 @@ the JVM build only.
 (stop tokens replaced or added, logits scaled — `okay_patch` in config.json, `Patch`) and `weft create program` (a Scala
 class compiled into a jar: arbitrary code, JVM only) make `local/<name>` models. The first two are DATA: they run the
 same under `bin/weft` and `bin/weft-native`; a jar program needs the JVM build.
+
+## Memory knobs
+
+`WEFT_PREFIX_GB` (6): the memory the held conversations may take, counted in bytes of their tensors;
+`WEFT_PREFIX_TOKENS` (100000); `WEFT_FREE_OK` (40) / `WEFT_FREE_LOW` (20): the budget shrinks with the machine's free
+memory percentage (macOS `kern.memorystatus_level`); `WEFT_SPILL_FROM` (256): a state leaving the memory is written to the
+disk first (`WEFT_PREFIX_DIR`, `WEFT_PREFIX_DISK_GB` 8); `WEFT_PREFILL_CHUNK` (2048): a long prompt is fed in pieces.
+Tests: `sbt appNative/test` runs the suites that need no big model on the native build too (the socket client of
+ServeSuite, a portable page hash — `java.security` and `java.net.http` are not in Scala Native).

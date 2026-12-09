@@ -7,7 +7,6 @@ import weft.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.{Files, Path}
-import java.security.MessageDigest
 import java.util.concurrent.{CompletableFuture, ConcurrentHashMap, Executors}
 
 /** WHERE A PAGE LIVES IS AN EFFECT (SPEC §15). A page is a block of `pageSize` tokens' keys and values, immutable and
@@ -30,7 +29,20 @@ object Pages:
   def idOf(data: Vector[Float]): PageId =
     val b = ByteBuffer.allocate(data.length * 4).order(ByteOrder.LITTLE_ENDIAN)
     data.foreach(b.putFloat)
-    MessageDigest.getInstance("SHA-256").digest(b.array).take(16).map(x => f"${x & 0xff}%02x").mkString
+    // 128 bits from two 64-bit mixes of the bytes (FNV-1a with different bases and a final avalanche): the same on the
+    // JVM and natively, where java.security is not; a page id names a cache entry, it is no signature
+    var h1 = 0xcbf29ce484222325L
+    var h2 = 0x9e3779b97f4a7c15L
+    b.array.foreach { x =>
+      h1 = (h1 ^ (x & 0xff)) * 0x100000001b3L
+      h2 = (h2 ^ (x & 0xff)) * 0xff51afd7ed558ccdL
+      h2 ^= h2 >>> 29 }
+    def mix(z0: Long): Long =
+      var z = z0
+      z = (z ^ (z >>> 33)) * 0xff51afd7ed558ccdL
+      z = (z ^ (z >>> 33)) * 0xc4ceb9fe1a85ec53L
+      z ^ (z >>> 33)
+    f"${mix(h1 ^ data.length)}%016x${mix(h2 + data.length)}%016x"
 
   /** a tier: what a handler of `Pages` is made of. Real resources live here, not in programs */
   trait Tier:

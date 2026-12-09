@@ -3,29 +3,40 @@ package weft.app
 import _root_.mlx.llm.Models
 import okay.effects.json.Json
 
-import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.Socket
+import java.nio.charset.StandardCharsets
 
 /** the OpenAI door over a real model on the GPU, called as any agent would call it */
 class ServeSuite extends munit.FunSuite:
   val name = "Qwen3-0.6B-4bit"
   override def munitIgnore: Boolean = Models.snapshot("mlx-community/" + name).isEmpty
   lazy val server = { val s = Serve(name, 0); s.start(); s }
-  val http = HttpClient.newHttpClient()
   override def afterAll(): Unit = if !munitIgnore then server.stop()
 
-  def post(body: Json): HttpResponse[String] =
-    http.send(HttpRequest.newBuilder(URI(s"http://127.0.0.1:${server.boundPort}/v1/chat/completions"))
-      .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.render)).build(),
-      HttpResponse.BodyHandlers.ofString())
+  /** the answer of the door: its status and body (a socket: the same on the JVM and natively, no java.net.http) */
+  final case class Reply(statusCode: Int, body: String)
+
+  private def call(method: String, path: String, body: String): Reply =
+    val c = Socket("127.0.0.1", server.boundPort)
+    try
+      val bytes = body.getBytes(StandardCharsets.UTF_8)
+      c.getOutputStream.write((s"$method $path HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" +
+        s"Content-Length: ${bytes.length}\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1))
+      if bytes.nonEmpty then c.getOutputStream.write(bytes) // (a native write of nothing throws)
+      c.getOutputStream.flush()
+      val all = String(c.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+      val i = all.indexOf("\r\n\r\n")
+      Reply(all.takeWhile(_ != '\r').split(' ')(1).toInt, all.substring(i + 4))
+    finally c.close()
+
+  def post(body: Json): Reply = call("POST", "/v1/chat/completions", body.render)
 
   def chat(question: String, extra: (String, Json)*): Json =
     Json.Obj(Vector("model" -> Json.str(name), "max_tokens" -> Json.num(40),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("user"), "content" -> Json.str(question)))) ++ extra)
 
   test("models are listed"):
-    val r = http.send(HttpRequest.newBuilder(URI(s"http://127.0.0.1:${server.boundPort}/v1/models")).build(),
-      HttpResponse.BodyHandlers.ofString())
+    val r = call("GET", "/v1/models", "")
     assert(Json.fromText(r.body)("data").list.exists(_("id").string == name), r.body)
 
   test("a chat completion answers"):

@@ -40,7 +40,7 @@ final class Http(host: String, wanted: Int):
       contexts.find((p, _) => x.path.startsWith(p)) match
         case Some((_, h)) => h(x)
         case None => x.respond(404, 0); x.out.write("not found".getBytes(StandardCharsets.UTF_8)); x.close()
-    catch case _: Exception => x.close()
+    catch case e: Exception => { System.err.println(s"[weft] ${x.path}: $e"); x.close() }
 
 object Http:
   final class Exchange(c: Socket):

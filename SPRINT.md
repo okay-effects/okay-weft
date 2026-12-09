@@ -6,7 +6,7 @@
 In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-mlx children restarted
 (`pkill -f "okay-weft-run serve"`), docs (SPEC/README) in the same commit.
 
-- [ ] **A memory ceiling in okay-mlx** (okay-mlx repo): today two different big models refuse each other (BigModel
+- [x] **A memory ceiling in okay-mlx** (DONE 2026-12-09, okay-mlx ff03958: Ceiling.scala, 503 memory_ceiling, /admin/status ceiling) (okay-mlx repo): today two different big models refuse each other (BigModel
   lock) and the gateway never unloads an idle one for another. Wanted: ONE ceiling for everything the gateway and its
   weft children hold (weights pages, caches, prefix stores) — `OKAY_MLX_MEMORY_GB` or a share of RAM; a request that
   does not fit makes the idle holders give back (unload the idle model, shrink prefix stores, `/admin/unload` of a weft
@@ -26,8 +26,8 @@ In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-ml
 
 ## Next (in order, from the 2026-12-09 review)
 
-- [ ] Native build checked: `appNative/test` (the suites that need no big model), speed vs JVM on a quiet machine.
+- [~] Native build checked: core/models/app suites pass on native (2026-12-09: 29+16+4); speed vs JVM on a quiet machine still to measure.
 - [ ] The shared BigModel lock seen live: Qwen4 in stable and next at once; RSS/swap not doubled.
-- [ ] okay-mlx `channels.sh build` relinks the native weft (or compares the sources' mtime) — it no longer goes stale.
-- [ ] Docs: README/AGENTS.md of Weft — cross build, bin/weft-native, WEFT_PREFIX_GB, WEFT_PREFILL_CHUNK, Pressure.
+- [x] okay-mlx `channels.sh build` relinks the native weft (2026-12-09).
+- [x] Docs: README of Weft — cross build, bin/weft-native, memory knobs (2026-12-09).
 - [ ] MTP drafts re-measured on a quiet machine (a script that refuses under load); off by default if no gain.
