@@ -144,7 +144,7 @@ object PlanGrammar:
 final class PlanConstraint(text: Int => String, stops: Set[Int]) extends Constraint:
   private var mode: PlanGrammar.Mode = PlanGrammar.start
   private val cache = scala.collection.mutable.HashMap.empty[Int, String]
-  private def chars(t: Int): String = cache.getOrElseUpdate(t, text(t))
+  private def chars(t: Int): String = cache.getOrElseUpdate(t, try text(t) catch case _: Exception => "")
 
   /** the mode after a token's characters, or none */
   private def through(t: Int): Option[PlanGrammar.Mode] =
