@@ -44,15 +44,17 @@ trait Lm:
    * turn that begins with the last turn's text does not compute again. The state after it is returned; it holds values
    * of the backend that ran it and lives until a sweep does not keep it. */
   def continue[R[_]](rest: Vector[Int], from: Option[State], max: Int, stop: Set[Int],
-      sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0)(
+      sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0, extra: List[T] = Nil,
+      checkpoint: State => Unit = _ => ())(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], State) ! R =
     require(rest.nonEmpty, "at least one token is fed to get the next one")
+    var pinned: List[T] = extra
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
     def chosen(logits: T, st: State, i: Int): Int ! R =
       for
         a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
           else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
-        _ <- Tensor.sweep[R]((a :: keep(st))*)
+        _ <- Tensor.sweep[R]((a :: keep(st) ++ pinned)*)
         t <- Tensor.readInts[R](a)
       yield t.head
     // a stop token ends the text: it is neither sent nor kept
@@ -71,7 +73,7 @@ trait Lm:
             if guesses.isEmpty then
               for
                 ids <- Tensor.ids[R](Shape(1, 1), token)
-                r <- step[R](ids, st)
+                r <- step[R](ids, st, pinned)
                 t <- chosen(r._1, r._2, count)
                 out <- loop(count + 1, t, r._2, kept)
               yield out
@@ -81,9 +83,9 @@ trait Lm:
     def verify(count: Int, token: Int, guesses: Vector[Int], st: State, kept: Vector[Int]): (Vector[Int], State) ! R =
       for
         ids <- Tensor.ids[R](Shape(1, 1 + guesses.length), (token +: guesses)*)
-        r <- stepAll[R](ids, st, keep(st))
+        r <- stepAll[R](ids, st, keep(st) ++ pinned)
         pred <- Tensor.argmax[R](r._1)
-        _ <- Tensor.sweep[R]((pred :: keep(r._2) ++ keep(st))*)
+        _ <- Tensor.sweep[R]((pred :: keep(r._2) ++ keep(st) ++ pinned)*)
         p <- Tensor.readInts[R](pred)
         right = guesses.zip(p).takeWhile(_ == _).length
         accepted = guesses.take(right)
@@ -92,15 +94,16 @@ trait Lm:
           else
             for
               again <- Tensor.ids[R](Shape(1, 1 + right), (token +: accepted)*)
-              s2 <- step[R](again, st)
+              s2 <- step[R](again, st, pinned)
             yield s2._2
         _ <- accepted.foldLeft(pure(()): Unit ! R)((a, t) => a.flatMap(_ => emit(t)))
         out <- loop(count + right + 1, p(right), next, kept ++ accepted)
       yield out
     for
-      state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256))(pure(_))
+      state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256, extra))(pure(_))
       ids <- Tensor.ids[R](Shape(1, rest.length), rest*)
-      r <- step[R](ids, state)
+      r <- step[R](ids, state, pinned)
+      _ = { checkpoint(r._2); pinned = extra ++ keep(r._2) }
       first <- chosen(r._1, r._2, 0)
       out <- loop(1, first, r._2, Vector.empty)
     yield out

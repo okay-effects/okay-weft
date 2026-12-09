@@ -63,6 +63,23 @@ class Qwen4Suite extends munit.FunSuite:
         println("answer: " + text)
         assertEquals(text.trim, "17 × 23 equals 391.")
 
+      test("Qwen4: two conversations take turns, each finds its prompt's state again (checkpoints), same answer"):
+        val e = Engine(repo, dir)
+        val tok = Chat.load(dir).tokenizer
+        def ids(text: String) = tok.encode(text).toVector
+        val pa = ids("Notes on the garden, to be answered later. " * 40 + "Question A: name a colour.")
+        val pb = ids("A list of the harbour's ships and their cargo. " * 40 + "Question B: name a fruit.")
+        val a1 = e.generate(pa, 8, _ => ())
+        assertEquals(e.reused, 0)
+        e.generate(pb, 8, _ => ())
+        val next = pa ++ ids(" And a second colour?")
+        val a2 = e.generate(next, 8, _ => ())
+        assertEquals(e.reused, pa.length)
+        val plain = e.generate(next, 8, _ => (), reuse = false)
+        assertEquals(a2, plain)
+        println(s"a1=${tok.decode(a1)} a2=${tok.decode(a2)}")
+        e.close()
+
       test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
         val chat = Chat.load(dir)
         val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3

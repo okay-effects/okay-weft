@@ -25,36 +25,57 @@ final class Engine(val name: String, val dir: Path) extends Generator:
 
   def stops: Set[Int] = chat.stops ++ family.eos
 
-  /** what the last answer left in the cache: the tokens it holds positions for, and the cache (values of `backend`) */
-  private var kept: Option[(Vector[Int], Any)] = None
+  /** the conversations the engine can continue: a prefix of text and the state after exactly it (values of `backend`),
+   * the tensors that state holds (a sweep must keep them while another conversation runs). Newest last; the oldest go
+   * first when the tokens held pass `Engine.prefixTokens` */
+  private final case class Entry(tokens: Vector[Int], state: Any, held: List[T])
+  private var entries = Vector.empty[Entry]
   /** how many prompt tokens the last call took from the cache instead of computing (a measure, for tests) */
   var reused = 0
 
+  private def remember(added: Vector[Entry]): Unit =
+    // an old entry that is a proper prefix of the new prompt's checkpoint (or, without one, of the new text) is
+    // superseded: whatever it could serve, the new one serves; then the oldest go while over the budget
+    val newest = added.head.tokens
+    var kept = entries.filterNot(e => e.tokens.length < newest.length && newest.startsWith(e.tokens)) ++ added
+    while kept.length > 1 && kept.map(_.tokens.length).sum > Engine.prefixTokens do kept = kept.tail
+    entries = kept
+
   /** the tokens of the answer to `prompt`, each given to `onToken` as it is chosen. A prompt that begins with the
    * text of the last call (a conversation's next turn) feeds only what is new: the cache is a value, cut back to the
-   * common prefix by its length (positions past it are written over). In memory, one conversation. `reuse = false`
+   * common prefix by its length (positions past it are written over). In memory, several conversations (LRU by tokens). `reuse = false`
    * computes the whole prompt: logits are bf16, and a prefix computed in one pass and one taken from the cache differ in
    * the last bits, enough to turn a near tie of a draw — a run that must reproduce does not reuse. */
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
       reuse: Boolean = true): Vector[Int] = synchronized {
-    val common = if !reuse then 0 else kept.fold(0)((h, _) => h.zip(prompt).takeWhile(_ == _).length).min(prompt.length - 1)
-    // the model decides whether its state can go back to `common` positions (a KV cache can, a recurrent state only
-    // to where it is); else the whole prompt is fed
+    // the conversations held: the one with the longest prefix the model's state can go back to (a recurrent state only
+    // to where it is: a state kept at the end of a prompt serves its next turn)
     var usedPositions = 0
-    def go(lm: Lm): (Vector[Int], Any, Int) ! Row =
-      val from: Option[lm.State] =
-        if common == 0 then None else kept.flatMap((_, s) => lm.cut(s.asInstanceOf[lm.State], common))
-      val used = if from.isDefined then common else 0
+    var checkpoint: Option[Entry] = None
+    def go(lm: Lm): (Vector[Int], Any, Int, List[T]) ! Row =
+      val prefix = prompt.length - 1
+      val from: Option[(lm.State, Int)] =
+        if !reuse then None
+        else entries.iterator.map(e => e -> e.tokens.zip(prompt).takeWhile(_ == _).length.min(prefix)).filter(_._2 > 0)
+          .toVector.sortBy(-_._2).iterator.flatMap((e, c) => lm.cut(e.state.asInstanceOf[lm.State], c).map(_ -> c))
+          .nextOption()
+      val used = from.fold(0)(_._2)
       usedPositions = used
-      lm.continue[Row](prompt.drop(used), from, max, stops, sampling, history = prompt.take(used), guess = Engine.guesses).map((tokens, st) => (tokens, st: Any, lm.length(st)))
-    run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], Any, Int)](t => { onToken(t); pure(()) })(
-      Tensor.handler[Row, Rest, (Vector[Int], Any, Int)](backend)(family.load[Row](catalog).flatMap(go))))) match
-      case Right((tokens, st, len)) =>
+      val others = entries.flatMap(_.held).toList
+      lm.continue[Row](prompt.drop(used), from.map(_._1), max, stops, sampling, history = prompt.take(used),
+        guess = Engine.guesses, extra = others,
+        checkpoint = s => if reuse && prompt.length > Engine.checkpointFrom then
+          checkpoint = Some(Entry(prompt.take(lm.length(s)), s, lm.keep(s)))).map((tokens, st) =>
+        (tokens, st: Any, lm.length(st), lm.keep(st)))
+    run(Throws.run(Emit.each[Int, Rest, Failing, (Vector[Int], Any, Int, List[T])](t => { onToken(t); pure(()) })(
+      Tensor.handler[Row, Rest, (Vector[Int], Any, Int, List[T])](backend)(family.load[Row](catalog).flatMap(go))))) match
+      case Right((tokens, st, len, held)) =>
         reused = usedPositions
-        kept = Some(((prompt ++ tokens).take(len), st))
+        val last = Vector(Entry((prompt ++ tokens).take(len), st, held))
+        remember(checkpoint.toVector ++ last)
         tokens
       case Left(e) =>
-        kept = None
+        entries = Vector.empty
         throw new IllegalStateException(e.message)
   }
 
@@ -65,3 +86,9 @@ final class Engine(val name: String, val dir: Path) extends Generator:
 object Engine:
   /** the most tokens a step guesses from the text itself (prompt lookup; greedy only): WEFT_GUESS, default 8, 0 = none */
   def guesses: Int = sys.env.get("WEFT_GUESS").flatMap(_.toIntOption).getOrElse(8)
+  /** the most tokens of conversations the engine holds states for (WEFT_PREFIX_TOKENS, default 100000: Qwen4 holds
+   * ~24 KB a token) */
+  def prefixTokens: Int = sys.env.get("WEFT_PREFIX_TOKENS").flatMap(_.toIntOption).getOrElse(100000)
+  /** a prompt longer than this leaves a state at its end (a checkpoint: the next turn of a conversation whose answer is
+   * written differently the second time still finds its prompt); WEFT_CHECKPOINT_FROM */
+  def checkpointFrom: Int = sys.env.get("WEFT_CHECKPOINT_FROM").flatMap(_.toIntOption).getOrElse(256)
