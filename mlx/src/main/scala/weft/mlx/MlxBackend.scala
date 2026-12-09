@@ -17,7 +17,7 @@ import scala.jdk.CollectionConverters.*
  * Weights are arrays of files, loaded once and never freed by a sweep; a declared weight type that does not match
  * its file's is refused at the first ask, naming both. */
 final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope, evalAbove: Long = 16L << 20,
-    tier: WeightSource = WeightSource.none)
+    tier: WeightSource = WeightSource.none, hold: _root_.mlx.llm.BigModel.Hold | Null = null)
     extends Backend:
   Mlx.init()
   private var frame = new Scope
@@ -302,16 +302,19 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     frame.close()
     store.close()
     weightScope.close()
+    if hold != null then hold.close()
 
 object MlxBackend:
   /** the tensors of a model directory (its .safetensors files), loaded and computed. `keep`: the tensors loaded (a table that stays on the disk is not); `tier`: what serves the rows of the others */
   def fromDirectory(dir: Path, keep: String => Boolean = _ => true, tier: WeightSource = WeightSource.none): MlxBackend =
     Mlx.init()
     val scope = new Scope
+    // one big model at a time on the machine (mlx-scala BigModel): refused here if another process holds the lock
+    val hold = _root_.mlx.llm.BigModel.acquire(dir, dir.toString)
     val files = Files.list(dir).iterator.asScala.filter(_.getFileName.toString.endsWith(".safetensors")).toVector.sorted
     require(files.nonEmpty, s"$dir has no .safetensors files")
     // mapped (not read): the file's pages are shared with every other process running the same model (okay-mlx)
     val all = files.flatMap(f => _root_.mlx.llm.SafeTensors.load(f, _root_.mlx.llm.SafeTensors.mappedByDefault)(using scope)).toMap
     val (loaded, left) = all.partition((k, _) => keep(k))
     left.values.foreach(scope.release)
-    MlxBackend(loaded, scope, tier = tier)
+    MlxBackend(loaded, scope, tier = tier, hold = hold)
