@@ -56,7 +56,11 @@ object Bench:
     val dir = resolve(args(0))
     val n = args.lift(1).map(_.toInt).getOrElse(200)
     val rounds = args.lift(2).map(_.toInt).getOrElse(3)
-    val prompt = Chat.load(dir).ask("Write a long story about a lighthouse keeper.").toVector
+    // a fourth argument: that many extra words of context before the question (long-context decode)
+    val filler = args.lift(3).map(_.toInt).getOrElse(0)
+    val context = Seq.tabulate(filler)(i => s"word${i % 97}").mkString(" ")
+    val prompt = Chat.load(dir).ask(context + "\nWrite a long story about a lighthouse keeper.").toVector
+    println(s"prompt of ${prompt.length} tokens")
     val rows = (1 to rounds).map { r =>
       val w = weftDecode(dir, prompt, n)
       val m = mlxDecode(dir, prompt, n)
@@ -71,7 +75,8 @@ object NullBench:
   import Main.{Failing, Rest, Row, resolve}
   final class Null extends Backend:
     private var n = 0
-    def node(e: Expr, ty: Ty): T = { n += 1; T(n, ty) }
+    val kinds = scala.collection.mutable.Map.empty[String, Int]
+    def node(e: Expr, ty: Ty): T = { n += 1; kinds(e.productPrefix) = kinds.getOrElse(e.productPrefix, 0) + 1; T(n, ty) }
     def read(t: T): Vector[Float] = Vector(0f)
     def readInts(t: T): Vector[Int] = Vector(1)
     def sweep(keep: List[T]): Unit = ()
@@ -89,4 +94,5 @@ object NullBench:
         Tensor.handler[Row, Rest, Vector[Int]](b)(
           cfg.load[Row](cat).flatMap(_.generate[Row](prompt, tokens, Set.empty)))))).left.foreach(e => sys.error(e.message))
       val s = (System.nanoTime() - t0) / 1e9
+      if round == 4 then println(b.kinds.toList.sortBy(-_._2).map((k, v) => s"$k ${v / tokens}").mkString("per token: ", ", ", ""))
       println(f"round $round: $tokens tokens, ${b.count} nodes, $s%.2f s: ${s / tokens * 1000}%.2f ms and ${b.count / tokens} nodes a token, ${b.count / s / 1e6}%.2f M nodes/s")

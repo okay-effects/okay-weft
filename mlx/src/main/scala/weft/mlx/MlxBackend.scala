@@ -29,6 +29,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
   /** the ids a sweep may free or keep: not the weights' */
   private val live = ArrayBuffer.empty[Int]
   private var pending = 0L
+  /** WEFT_PROFILE=1: the time each kind of node spends in MLX's graph building (not in the GPU), printed at close */
+  private val profile = sys.env.contains("WEFT_PROFILE")
+  private val spent = scala.collection.mutable.Map.empty[String, Long]
+  private val calls = scala.collection.mutable.Map.empty[String, Int]
 
   private def dt(d: DType): Dtype = d match
     case DType.F32 => Dtype.Float32
@@ -52,6 +56,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
 
   def node(e: Expr, ty: Ty): T =
     given Scope = frame
+    val t0 = if profile then System.nanoTime() else 0L
     val out = e match
       case Expr.Const(data, shape) => Mlx.floats(data.toArray, dimsOf(shape)*)
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
@@ -99,13 +104,18 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
         Mlx.attention(arr(q), arr(k), arr(v), scale, causal && dims(q)(2) > 1)
       case Expr.ArgMax(x) => Mlx.astype(Mlx.argmax(arr(x), -1), Dtype.Int32)
       case Expr.Sample(x, temperature, topK, topP, seed) => sample(arr(x), temperature, topK, topP, seed, ty)
+    if profile then { val k = e.productPrefix; spent(k) = spent.getOrElse(k, 0L) + System.nanoTime() - t0; calls(k) = calls.getOrElse(k, 0) + 1 }
     table += out
     val id = table.length - 1
     e match
       case Expr.Weight(_, _) =>
       case _ =>
         live += id
-        pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
+        // a view (a slice, a reshape, a transpose) allocates nothing: counting a cache's slice every layer made a long
+        // context evaluate (a GPU wait) after every layer instead of once a token
+        e match
+          case Expr.Slice(_, _, _) | Expr.Reshape(_, _) | Expr.Transpose(_, _) =>
+          case _ => pending += dimsOf(ty.shape).foldLeft(1L)(_ * _)
     T(id, ty)
 
   /** the experts' matmul. A step's few picks go as they are; many rows (n·k ≥ 64, a prompt) go sorted by expert so each
@@ -191,9 +201,16 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Float32)).toFloats.toVector
   def readInts(t: T): Vector[Int] =
     given Scope = frame
-    Mlx.contiguous(Mlx.astype(arr(t), Dtype.Int32)).toInts.toVector
+    val r0 = if profile then System.nanoTime() else 0L
+    val r =     Mlx.contiguous(Mlx.astype(arr(t), Dtype.Int32)).toInts.toVector
+    if profile then { spent("(readInts = GPU wait)") = spent.getOrElse("(readInts = GPU wait)", 0L) + System.nanoTime() - r0; calls("(readInts = GPU wait)") = calls.getOrElse("(readInts = GPU wait)", 0) + 1 }
+    r
 
   def sweep(keep: List[T]): Unit =
+    val s0 = if profile then System.nanoTime() else 0L
+    try sweep0(keep) finally if profile then { spent("(sweep)") = spent.getOrElse("(sweep)", 0L) + System.nanoTime() - s0; calls("(sweep)") = calls.getOrElse("(sweep)", 0) + 1 }
+
+  private def sweep0(keep: List[T]): Unit =
     val keepIds = keep.map(_.id).toSet
     val newlyKept = live.filter(keepIds.contains)
     if pending > evalAbove then
@@ -212,6 +229,7 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     frame = new Scope
 
   def close(): Unit =
+    if profile then spent.toList.sortBy(-_._2).take(14).foreach((k, v) => System.err.println(f"[profile] $k%-16s ${calls(k)}%7d nodes ${v / 1e6}%8.1f ms ${v / 1e3 / calls(k)}%6.1f us each"))
     frame.close()
     store.close()
     weightScope.close()
