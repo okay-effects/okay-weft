@@ -1000,7 +1000,7 @@ held-out score anywhere is refused; every version of the planner, with the plan 
 ### 17.8 Stages
 
 1. The `okay-orchestra` task set and the single-chain baseline (done: 22 generators, 8 areas; baseline Qwen3.5-4B).
-2. The data model (`Plan`, `Node`, `Result`) and a sequential engine over a local model; `branch` and `map` run as a
+2. (done: `graph/`, 5 tests) The data model (`Plan`, `Node`, `Result`) and an engine over a handler of `Exec`; `branch` and `map` run as a
    batch; traces on disk. Tests on the reference backend with a scripted model.
 3. The ceiling run: 35B plans, 4B executes; compare with the baseline at equal tokens, per area and level.
 4. Prefix reuse in batched mode (§16), so a level of siblings reads its shared prefix once.

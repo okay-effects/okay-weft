@@ -1,0 +1,102 @@
+package weft.graph
+
+import okay.scala3.*
+
+class EngineSuite extends munit.FunSuite:
+  type App[X] = (Exec + Store + Planner)[X]
+  type SP[X] = (Store + Planner)[X]
+  type P[X] = Planner[X]
+
+  private def id(s: String) = Id(s)
+  private def node(i: String, kind: Kind, deps: List[String] = Nil, schema: Schema = Schema.Number("units"), budget: Int = 100,
+      how: How = How.Model("executor")) = Node(id(i), kind, s"goal of $i", deps.map(id), schema, budget, how)
+  private def ok(n: Node, v: Double, tokens: Int = 50) = Result(n.id, Status.Proved, Value.Num(v), Nil, tokens, s"trace of ${n.id}")
+
+  /** a plan with two ways to the same number, a merge and an answer: three levels */
+  private val plan = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+    node("m", Kind.Merge, List("b1", "b2")), node("a", Kind.Answer, List("m"), how = How.Code("pick"))))
+
+  private def go(p: Plan, ex: Exec.Host, pl: Planner.Host = Planner.fixed, limits: Limits = Limits()): (Outcome, Store.Memory) =
+    val st = new Store.Memory
+    val out = run(Planner.handler[P, Pure, Outcome](pl)(Store.handler[SP, P, Outcome](st)(
+      Exec.handler[App, SP, Outcome](ex)(Engine.run[App](p, limits)))))
+    (out, st)
+
+  private def scripted(f: Job => Result): (Exec.Host, scala.collection.mutable.Buffer[Vector[Job]]) =
+    val calls = scala.collection.mutable.Buffer.empty[Vector[Job]]
+    (jobs => { calls += jobs; jobs.map(f) }, calls)
+
+  test("a plan runs a level at a time: siblings together, each node sees only its dependencies") {
+    val (ex, calls) = scripted(j => ok(j.node, if j.node.id.value == "m" || j.node.id.value == "a" then j.inputs.values.map(_.value).collect { case Value.Num(x) => x }.sum else 21))
+    val (out, st) = go(plan, ex)
+    assertEquals(calls.map(_.map(_.node.id.value)).toList, List(Vector("b1", "b2"), Vector("m"), Vector("a")))
+    assertEquals(calls(1).head.inputs.keySet, Set(id("b1"), id("b2")))   // the merge sees its two, nothing else
+    assertEquals(calls(2).head.inputs.keySet, Set(id("m")))
+    assertEquals(out.ending, Ending.Answered)
+    assertEquals(out.answer.map(_.value), Some(Value.Num(42.0)))
+    assertEquals(out.spent, 200)
+    assertEquals(out.rounds, 3)
+    assertEquals(st.results.keys.toList.map(_.value), List("b1", "b2", "m", "a"))
+    assertEquals(st.recall(id("m")), Some("trace of m"))
+  }
+
+  test("a result that does not fit its schema is retried, then Failed, and what rests on it does not run") {
+    var tries = 0
+    val (ex, calls) = scripted { j =>
+      if j.node.id.value == "b1" then { tries += 1; if j.attempt == 0 then Result(j.node.id, Status.Proved, Value.Str("about 40"), Nil, 10, "") else ok(j.node, 40) }
+      else ok(j.node, 2) }
+    val (out, _) = go(plan, ex)
+    assertEquals(tries, 2)
+    assertEquals(out.results(id("b1")).value, Value.Num(40.0))
+    assertEquals(out.ending, Ending.Answered)
+    val (none, _) = go(plan, scripted(j => Result(j.node.id, Status.Proved, Value.Str("no"), Nil, 1, ""))._1, limits = Limits(retries = 0))
+    assertEquals(none.results(id("b1")).status, Status.Failed)
+    assertEquals(none.results(id("m")).status, Status.Failed)   // its dependencies failed
+    assertEquals(none.results(id("a")).status, Status.Failed)
+    assertEquals(none.ending, Ending.NoAnswer)
+    assertEquals(calls.size, 4)   // b1+b2, b1 again, m, a
+  }
+
+  test("the engine refuses what the rules refuse, whoever wrote the plan") {
+    val (ex, _) = scripted(j => ok(j.node, 1))
+    def why(p: Plan, l: Limits = Limits()) = go(p, ex, limits = l)._1.ending match
+      case Ending.Rejected(v) => v
+      case e => fail(s"not rejected: $e")
+    assert(why(Plan(Vector(node("x", Kind.Derive, List("y")), node("y", Kind.Derive, List("x")), node("a", Kind.Answer, List("x"))))).contains(Violation.Cycle))
+    assertEquals(why(Plan(Vector(node("x", Kind.Derive, List("nope")), node("a", Kind.Answer, List("x"))))), List(Violation.Unknown(id("x"), id("nope"))))
+    assert(why(plan, Limits(tokens = 300)).exists(_.isInstanceOf[Violation.OverBudget]))
+    assertEquals(why(Plan(Vector(node("b", Kind.Derive), node("a", Kind.Answer, List("b"), how = How.Model("orchestrator"))))), List(Violation.OrchestratorAnswers(id("a"))))
+    assertEquals(why(Plan(Vector(node("b", Kind.Derive)))), List(Violation.NoAnswer))
+    assertEquals(why(plan, Limits(minLevels = 5)), List(Violation.TooFewLevels(3, 5)))
+    assertEquals(why(Plan(Vector(node("a", Kind.Answer), node("a", Kind.Derive)))), List(Violation.Duplicate(id("a"))))
+  }
+
+  test("after a level the orchestrator may extend the plan; an extension the rules refuse is dropped and counted") {
+    // b1 is Refuted: the planner adds a node b3 and has the merge also rest on it
+    val (ex, calls) = scripted(j => if j.node.id.value == "b1" then Result(j.node.id, Status.Refuted, Value.Num(0), Nil, 10, "") else ok(j.node, 7))
+    var extended = 0
+    val pl: Planner.Host = (p, results) =>
+      if results.get(id("b1")).exists(_.status == Status.Refuted) && !p.byId.contains(id("b3")) then
+        extended += 1
+        Plan(p.nodes.filterNot(_.id.value == "m") ++ Vector(node("b3", Kind.Derive), node("m", Kind.Merge, List("b2", "b3"))))
+      else p
+    val (out, _) = go(plan, ex, pl)
+    assertEquals(extended, 1)
+    assertEquals(out.extensions, 1)
+    assert(out.plan.byId.contains(id("b3")))
+    assertEquals(out.ending, Ending.Answered)
+    assertEquals(calls.map(_.map(_.node.id.value)).toList.flatten.count(_ == "b3"), 1)
+    // an extension that drops a node already run is refused: the plan stays
+    val bad: Planner.Host = (p, _) => Plan(p.nodes.filterNot(_.id.value == "b1"))
+    val (kept, _) = go(plan, scripted(j => ok(j.node, 1))._1, bad)
+    assert(kept.refusedExtensions.nonEmpty)
+    assertEquals(kept.extensions, 0)
+    assertEquals(kept.ending, Ending.Answered)
+  }
+
+  test("tokens and rounds are budgets") {
+    val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
+    assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)
+    assertEquals(go(plan, ex, limits = Limits(tokens = 450))._1.ending, Ending.OutOfTokens)
+    assertEquals(go(plan, ex, limits = Limits(rounds = 2))._1.ending, Ending.OutOfRounds)
+  }

@@ -1,0 +1,130 @@
+package weft.graph
+
+import okay.scala3.*
+
+/** a node ready to run: its inputs are the results of its dependencies (and nothing else), `attempt` counts retries */
+final case class Job(node: Node, inputs: Map[Id, Result], attempt: Int)
+
+/** EXEC: what does the work. A level of nodes at once, so a handler can run them as one batch (§16); the answers are in
+ * the jobs' order. A handler: a local model, a remote one, a tool, a script (tests). */
+enum Exec[X]:
+  case Run(jobs: Vector[Job]) extends Exec[Vector[Result]]
+
+/** STORE: results and the traces kept beside them. `Recall` is the orchestrator's way to doubt a summary. */
+enum Store[X]:
+  case Put(result: Result) extends Store[Unit]
+  case Recall(id: Id) extends Store[Option[String]]
+
+/** PLANNER: the orchestrator's words after a level: the plan as it should go on, given the results so far (the same
+ * plan when it has nothing to add) */
+enum Planner[X]:
+  case Extend(plan: Plan, results: Map[Id, Result]) extends Planner[Plan]
+
+object Exec:
+  def run[R[_]](jobs: Vector[Job])(using In[Exec, R]): Vector[Result] ! R = perform[Exec](Run(jobs))
+  trait Host:
+    def run(jobs: Vector[Job]): Vector[Result]
+  def handler[R[_], Rest[_], A](h: Host)(p: A ! R)(using Split[Exec, R, Rest]): A ! Rest =
+    handle(p, Handler.tail[Exec, Rest, A, A](a => pure(a))([X] => (op: Exec[X]) => op match
+      case Run(jobs) => h.run(jobs)))
+
+object Store:
+  def put[R[_]](r: Result)(using In[Store, R]): Unit ! R = perform[Store](Put(r))
+  def recall[R[_]](id: Id)(using In[Store, R]): Option[String] ! R = perform[Store](Recall(id))
+  trait Host:
+    def put(r: Result): Unit
+    def recall(id: Id): Option[String]
+  def handler[R[_], Rest[_], A](h: Host)(p: A ! R)(using Split[Store, R, Rest]): A ! Rest =
+    handle(p, Handler.tail[Store, Rest, A, A](a => pure(a))([X] => (op: Store[X]) => op match
+      case Put(r) => h.put(r)
+      case Recall(id) => h.recall(id)))
+
+  /** results and traces in memory */
+  final class Memory extends Host:
+    val results = scala.collection.mutable.LinkedHashMap.empty[Id, Result]
+    def put(r: Result): Unit = results(r.id) = r
+    def recall(id: Id): Option[String] = results.get(id).map(_.trace)
+
+object Planner:
+  def extend[R[_]](plan: Plan, results: Map[Id, Result])(using In[Planner, R]): Plan ! R =
+    perform[Planner](Extend(plan, results))
+  trait Host:
+    def extend(plan: Plan, results: Map[Id, Result]): Plan
+  def handler[R[_], Rest[_], A](h: Host)(p: A ! R)(using Split[Planner, R, Rest]): A ! Rest =
+    handle(p, Handler.tail[Planner, Rest, A, A](a => pure(a))([X] => (op: Planner[X]) => op match
+      case Extend(plan, results) => h.extend(plan, results)))
+  /** a plan that never changes after it is made */
+  val fixed: Host = (plan, _) => plan
+
+/** how a run ended */
+enum Ending:
+  case Answered
+  case NoAnswer
+  case Rejected(why: List[Violation])
+  case OutOfTokens
+  case OutOfRounds
+
+final case class Outcome(plan: Plan, results: Map[Id, Result], ending: Ending, spent: Int, rounds: Int,
+    extensions: Int, refusedExtensions: List[List[Violation]]):
+  /** the answer: the Answer node's result, when it is Proved */
+  def answer: Option[Result] =
+    plan.nodes.collect { case n if n.kind == Kind.Answer => results.get(n.id) }.flatten.find(_.status == Status.Proved)
+
+/** THE ENGINE (SPEC §17.4): a plan is checked, then run a level at a time — the nodes whose dependencies are done, one
+ * `Exec.Run`; a result that does not fit its node's schema is retried, then Failed; a node whose dependency Failed does
+ * not run; each result is stored; after a level the orchestrator may extend the plan (an extension the rules refuse is
+ * dropped and counted); it ends with an answer, or when nothing is left to run, or out of tokens or rounds. */
+object Engine:
+  def run[R[_]](plan0: Plan, limits: Limits = Limits())(using In[Exec, R], In[Store, R], In[Planner, R]): Outcome ! R =
+    val first = plan0.check(limits)
+    if first.nonEmpty then pure(Outcome(plan0, Map.empty, Ending.Rejected(first), 0, 0, 0, Nil))
+    else loop[R](plan0, limits, Map.empty, 0, 0, 0, Nil)
+
+  private def failed(n: Node, why: String): Result = Result(n.id, Status.Failed, Value.Absent, Nil, 0, why)
+
+  private def loop[R[_]](plan: Plan, limits: Limits, done: Map[Id, Result], spent: Int, rounds: Int, ext: Int,
+      refused: List[List[Violation]])(using In[Exec, R], In[Store, R], In[Planner, R]): Outcome ! R =
+    def end(e: Ending) = pure[Outcome, R](Outcome(plan, done, e, spent, rounds, ext, refused))
+    val waiting = plan.nodes.filterNot(n => done.contains(n.id))
+    // a node whose dependency Failed does not run: it Failed too
+    val (blocked, runnable) = waiting.partition(n => n.deps.forall(done.contains) && n.deps.exists(d => done(d).status == Status.Failed))
+    val skipped = blocked.map(n => failed(n, "a dependency failed"))
+    val ready = runnable.filter(_.deps.forall(done.contains))
+    if skipped.nonEmpty then
+      skipped.foldLeft(pure(()): Unit ! R)((acc, r) => acc.flatMap(_ => Store.put[R](r)))
+        .flatMap(_ => loop[R](plan, limits, done ++ skipped.map(r => r.id -> r), spent, rounds, ext, refused))
+    else if ready.isEmpty then
+      if done.nonEmpty && Outcome(plan, done, Ending.NoAnswer, spent, rounds, ext, refused).answer.isDefined then end(Ending.Answered)
+      else end(Ending.NoAnswer)
+    else if rounds >= limits.rounds then end(Ending.OutOfRounds)
+    else
+      attempt[R](ready.map(n => Job(n, n.deps.map(d => d -> done(d)).toMap, 0)), limits).flatMap { results =>
+        val cost = results.map(_.tokens).sum
+        val done2 = done ++ results.map(r => r.id -> r)
+        results.foldLeft(pure(()): Unit ! R)((acc, r) => acc.flatMap(_ => Store.put[R](r))).flatMap { _ =>
+          val spent2 = spent + cost
+          if spent2 > limits.tokens then pure(Outcome(plan, done2, Ending.OutOfTokens, spent2, rounds + 1, ext, refused))
+          else if Outcome(plan, done2, Ending.Answered, spent2, rounds + 1, ext, refused).answer.isDefined then
+            pure(Outcome(plan, done2, Ending.Answered, spent2, rounds + 1, ext, refused))
+          else Planner.extend[R](plan, done2).flatMap { next =>
+            if next == plan then loop[R](plan, limits, done2, spent2, rounds + 1, ext, refused)
+            else
+              val v = next.check(limits.copy(minLevels = 1))
+              if v.isEmpty && done2.keySet.forall(next.byId.contains) then
+                loop[R](next, limits, done2, spent2, rounds + 1, ext + 1, refused)
+              else loop[R](plan, limits, done2, spent2, rounds + 1, ext, refused :+ (if v.isEmpty then List(Violation.Unknown(Id("(extension)"), Id("(a node already run was dropped)"))) else v)) } } }
+
+  /** a level's jobs run; those whose result does not fit its schema run again (up to `retries`), then Failed */
+  private def attempt[R[_]](jobs: Vector[Job], limits: Limits)(using In[Exec, R]): Vector[Result] ! R =
+    Exec.run[R](jobs).flatMap { got =>
+      val checked = jobs.zip(got).map((j, r) => (j, r, r.id == j.node.id && (r.status == Status.Failed || j.node.schema.accepts(r.value))))
+      val bad = checked.filter(!_._3).map(_._1)
+      val retry = bad.filter(_.attempt < limits.retries).map(j => j.copy(attempt = j.attempt + 1))
+      val gaveUp = bad.filterNot(_.attempt < limits.retries)
+      val ok = checked.filter(_._3).map(_._2)
+      val again: Vector[Result] ! R = if retry.isEmpty then pure(Vector.empty) else attempt[R](retry, limits)
+      again.map { more =>
+        val failedNow = gaveUp.map(j => failed(j.node, "the result does not fit the node's schema"))
+        // the order of the jobs
+        (ok ++ more ++ failedNow).sortBy(r => jobs.indexWhere(_.node.id == r.id))
+      } }

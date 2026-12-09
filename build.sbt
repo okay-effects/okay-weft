@@ -14,7 +14,7 @@ lazy val core = project.in(file("core"))
       "io.github.okay-effects" %% "okay-scala" % "0.1.1",
       "org.scalameta" %% "munit" % "1.2.3" % Test))
 
-lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay, llmBridge).settings(publish / skip := true)
+lazy val root = project.in(file(".")).aggregate(core, mlxBackend, models, app, inlay, llmBridge, graph).settings(publish / skip := true)
 
 /** THE MLX BACKEND: the Tensor effect on Apple's MLX through mlx-scala (JVM, FFM). A separate module: the core does
  * not depend on it, and it does not depend on okay-mlx */
@@ -73,3 +73,9 @@ lazy val llmBridge = project.in(file("llm")).dependsOn(app)
     Test / fork := true,
     javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", s"-Dokm.lib=$nativeLib/libokm.dylib", "-Xss16m"),
     Test / parallelExecution := false)
+
+/** THE INFERENCE GRAPH (SPEC §17): a model plans and extends a graph of small model calls, an engine runs it level by
+ * level. Backend-free: what does the work is a handler of the Exec effect */
+lazy val graph = project.in(file("graph")).dependsOn(core)
+  .settings(name := "okay-weft-graph",
+    libraryDependencies += "org.scalameta" %% "munit" % "1.2.3" % Test)
