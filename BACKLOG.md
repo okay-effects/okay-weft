@@ -6,3 +6,5 @@
 - **Program jars on native without the data form**: a JVM sidecar for old models, if the data form does not cover them.
 - **Chunked experts adapters inside one layer** (not only prefill pieces) for families with huge top-k.
 - **Memory pressure signal from okay-mlx** to Weft children (today each reads the system's percentage itself).
+- **Richer patches (`okay_patch`)**: token bias, logit softcap (needs a tanh op in the core), per-layer residual
+  scales, a chat-template override — each as data a family interprets, so a created model is the same on every platform.

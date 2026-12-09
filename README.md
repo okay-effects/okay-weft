@@ -274,3 +274,10 @@ Weft builds for both: `bin/weft` runs the JVM build (`appJVM`), `bin/weft-native
 (`sbt appNative/nativeLink`; same code, shared sources, platform files in `.jvm/` and `.native/`). The HTTP door is
 a small socket server shared by both. A model's own program (a jar named in `config.json`) is a JVM class and runs on
 the JVM build only.
+
+## A model's own program, as data
+
+`weft create derive` (a layer map), `weft create patch <name> --from <repo> --json '{"add_eos":[...],"logit_scale":0.5}'`
+(stop tokens replaced or added, logits scaled — `okay_patch` in config.json, `Patch`) and `weft create program` (a Scala
+class compiled into a jar: arbitrary code, JVM only) make `local/<name>` models. The first two are DATA: they run the
+same under `bin/weft` and `bin/weft-native`; a jar program needs the JVM build.

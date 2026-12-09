@@ -548,11 +548,14 @@ object LmFamily:
   /** the family a config.json names: a PROGRAM of the model's own (`okay_program`: {"jar", "class"} — a class
    * extending `LmFamily` with a constructor of the config's text, made by `weft create program`) or a built-in one */
   def parse(configText: String): LmFamily =
-    Json.fromText(configText).field("okay_program") match
+    val j = Json.fromText(configText)
+    j.field("okay_program") match
       case Some(p) =>
         val jar = java.nio.file.Path.of(p("jar").string)
         Programs.load(jar, p("class").string, configText)
-      case None => builtin(configText)
+      case None =>
+        // a program as DATA: a built-in family with a patch (the same on the JVM and native)
+        Patch(builtin(configText), j.field("okay_patch").fold(Patch(None, Set.empty, None))(Patch.parse))
 
   /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's
    * ordinary meaning, with the program's changes around it) */

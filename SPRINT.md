@@ -17,7 +17,7 @@ In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-ml
   would be thrown away are written to `DiskPrefixes` first (oldest first, those over `WEFT_DISK_FROM` tokens) and only
   then released; a later turn reads them back. Done when: a test with a forced low share (the share is injectable)
   shows entries leaving memory AND a following generate reusing the saved prefix (`reused` > 0, same tokens).
-- [ ] **Model programs as data** (okay-weft models/run): a model's own program (`okay_program` in config.json:
+- [x] **Model programs as data** (DONE 2026-12-09 as the smallest form: `okay_patch` {eos, add_eos, logit_scale}, Patch.scala, `weft create patch`; same tokens native and JVM; richer patches — token bias, softcap, per-layer scales — need ops the core lacks (tanh) and go to the backlog; jars stay JVM) (okay-weft models/run): a model's own program (`okay_program` in config.json:
   {"jar","class"}) is a JVM class loader — JVM only. Wanted: the program as DATA the same on JVM and native — a
   `Tensor`-effect program description the family interprets (the reading of `weft create program`'s output as a value,
   not a class). First: read how programs are used (Create.scala, LmFamily.parse, CreateSuite) and write the smallest

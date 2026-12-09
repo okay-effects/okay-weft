@@ -35,20 +35,21 @@ object Create:
     args.toList match
       case "derive" :: name :: _ => derive(name, need("--from"), need("--layers"))
       case "program" :: name :: _ => program(name, need("--from"), Path.of(need("--source")))
+      case "patch" :: name :: _ => patch(name, need("--from"), need("--json"))
       case _ => sys.error("usage: weft create derive <name> --from <repo> --layers <spec> | " +
-        "weft create program <name> --from <repo> --source <File.scala>")
+        "weft create program <name> --from <repo> --source <File.scala> | weft create patch <name> --from <repo> --json '{...}'")
 
   private def target(name: String): Path =
     require(nameOk.matches(name), s"a name of letters, digits, . _ - (not $name)")
     Models.hubCache.resolve(s"models--local--$name").resolve("snapshots").resolve("main")
 
   /** the new model's directory with the source's files linked, and the source's config.json text */
-  private def start(name: String, from: String): (Path, String) =
+  private def start(name: String, from: String, decoderOnly: Boolean = true): (Path, String) =
     val dst = target(name)
     val src = Main.resolve(from)
     val config = Files.readString(src.resolve("config.json"))
     val j = Json.fromText(config)
-    require(weft.models.DecoderConfig.families(j("model_type").string),
+    require(!decoderOnly || weft.models.DecoderConfig.families(j("model_type").string),
       s"derive and program start from a decoder (${weft.models.DecoderConfig.families.mkString(", ")}), not ${j("model_type")}")
     require(j.field("okay_layer_map").isEmpty && j.field("okay_program").isEmpty, s"$from is itself a derived model")
     require(!Files.exists(dst), s"local/$name exists already")
@@ -81,6 +82,18 @@ object Create:
     Files.writeString(dst.resolve("recipe.json"), Json.obj("kind" -> Json.Str("derive"), "from" -> Json.Str(from),
       "layers" -> Json.Str(spec), "applications" -> Json.num(map.size)).render)
     println(s"$name: ${map.size} applications over ${map.distinct.size} layers' weights of $from")
+    println(s"created local/$name")
+
+  /** `weft create patch`: the model's program as DATA (`okay_patch`: eos, add_eos, logit_scale — see `Patch`): the same
+   * on the JVM and natively, with no code to compile or to trust */
+  def patch(name: String, from: String, json: String): Unit =
+    val p = Json.fromText(json)
+    weft.models.Patch.parse(p) // refused here when it says what a patch cannot
+    val (dst, config) = start(name, from, decoderOnly = false)
+    require(Json.fromText(config).field("okay_patch").isEmpty, s"$from is itself patched")
+    Files.writeString(dst.resolve("config.json"), withKey(config, "okay_patch", p.render))
+    Files.writeString(dst.resolve("recipe.json"), Json.obj("kind" -> Json.Str("patch"), "from" -> Json.Str(from),
+      "patch" -> p).render)
     println(s"created local/$name")
 
   def program(name: String, from: String, source: Path): Unit =
