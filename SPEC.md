@@ -760,7 +760,7 @@ What Weft does of the optimizations okay-mlx has, and what it does not, said pla
 | okay-mlx / mlx-scala | in Weft |
 |---|---|
 | fused SwiGLU, packed delta-rule kernel, sorted experts for prompts | yes (handler peephole, kernel, `GatherQMatMul`) |
-| prefix reuse in memory | yes: several conversations (LRU by tokens, `WEFT_PREFIX_TOKENS`), a state is cut by its length; a hybrid state goes back only to where it is, so each long prompt (> `WEFT_CHECKPOINT_FROM`) leaves a checkpoint state at its end and the next turn finds it even when the answer is written differently |
+| prefix reuse in memory | yes: several conversations (LRU by tokens, `WEFT_PREFIX_TOKENS`, and by BYTES of the tensors held, shared ones counted once, `WEFT_PREFIX_GB` default 6; `Engine.heldBytes`), a state is cut by its length; a hybrid state goes back only to where it is, so each long prompt (> `WEFT_CHECKPOINT_FROM`) leaves a checkpoint state at its end and the next turn finds it even when the answer is written differently |
 | sampling (temperature, top-k, top-p, seed) | yes (`Sample`) |
 | prefix cache on disk | yes: `Tensor.save`/`load` (safetensors) and `Lm.snapshot`/`restore`; a prompt of ≥ `WEFT_DISK_FROM` (4096) tokens leaves its checkpoint in `~/.okay-weft/prefix/<model>/` (`WEFT_PREFIX_DIR`, budget `WEFT_PREFIX_DISK_GB`, default 8, 0 = off); a later engine or a restart finds it. A Qwen4 state is ~64 MB (the recurrent layers) + 24 KB a token. 8-bit snapshots: no |
 | hot experts (an expert cache) | yes: `ExpertTier` behind the backend (mlx-scala's `ExpertCache`), decode only (n·k < 64), `WEFT_EXPERT_SLOTS`; read-ahead no |

@@ -78,6 +78,8 @@ class Qwen4Suite extends munit.FunSuite:
         val plain = e.generate(next, 8, _ => (), reuse = false)
         assertEquals(a2, plain)
         println(s"a1=${tok.decode(a1)} a2=${tok.decode(a2)}")
+        println(s"held: ${e.heldBytes / 1048576} MB")
+        assert(e.heldBytes > 0 && e.heldBytes <= Engine.prefixBytes, e.heldBytes.toString)
         e.close()
 
       test("Qwen4: the MTP head's drafts change nothing but the speed (greedy, prose that does not repeat)"):

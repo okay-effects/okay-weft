@@ -320,3 +320,11 @@ object Expr:
             s.dtype == b.dtype && isFloat(s.dtype) =>
         Right((Dim.lit(n.toLong), Dim.lit(kp.toLong * 32 / bits)))
       case _ => err(s"$op: weights ${w.ty}, scales ${s.ty}, biases ${b.ty} (group $group, $bits bits)")
+
+object Bytes:
+  def of(d: DType): Int = d match
+    case DType.F32 | DType.I32 | DType.U32 => 4
+    case DType.F16 | DType.BF16 => 2
+
+  /** the memory a tensor holds when it is made (its elements times their width); 0 for a shape not yet concrete */
+  def tensor(t: T): Long = t.shape.concrete.fold(0L)(_.product) * of(t.dtype)

@@ -31,17 +31,22 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
   /** the conversations the engine can continue: a prefix of text and the state after exactly it (values of `backend`),
    * the tensors that state holds (a sweep must keep them while another conversation runs). Newest last; the oldest go
    * first when the tokens held pass `Engine.prefixTokens` */
-  private final case class Entry(tokens: Vector[Int], state: Any, held: List[T])
+  private[app] final case class Entry(tokens: Vector[Int], state: Any, held: List[T])
   private var entries = Vector.empty[Entry]
   /** how many prompt tokens the last call took from the cache instead of computing (a measure, for tests) */
   var reused = 0
+
+  /** the memory the conversations held take (tensors two of them share are counted once) */
+  def heldBytes: Long = Engine.bytesOf(entries.flatMap(_.held))
 
   private def remember(added: Vector[Entry]): Unit =
     // an old entry that is a proper prefix of the new prompt's checkpoint (or, without one, of the new text) is
     // superseded: whatever it could serve, the new one serves; then the oldest go while over the budget
     val newest = added.head.tokens
     var kept = entries.filterNot(e => e.tokens.length < newest.length && newest.startsWith(e.tokens)) ++ added
-    while kept.length > 1 && kept.map(_.tokens.length).sum > Engine.prefixTokens do kept = kept.tail
+    while kept.length > 1 &&
+      (kept.map(_.tokens.length).sum > Engine.prefixTokens || Engine.bytesOf(kept.flatMap(_.held)) > Engine.prefixBytes) do
+      kept = kept.tail
     entries = kept
 
   /** the tokens of the answer to `prompt`, each given to `onToken` as it is chosen. A prompt that begins with the
@@ -134,6 +139,10 @@ object Engine:
   def guesses: Int = sys.env.get("WEFT_GUESS").flatMap(_.toIntOption).getOrElse(8)
   /** the most tokens of conversations the engine holds states for (WEFT_PREFIX_TOKENS, default 100000: Qwen4 holds
    * ~24 KB a token) */
+  /** the memory the held states may take (`WEFT_PREFIX_GB`, default 6): a state's size is its tensors', so a long
+   * conversation of a model with a big cache costs what it costs, not a count of tokens */
+  def prefixBytes: Long = (sys.env.get("WEFT_PREFIX_GB").flatMap(_.toDoubleOption).getOrElse(6.0) * (1L << 30)).toLong
+  private[app] def bytesOf(held: Iterable[weft.T]): Long = held.toVector.distinctBy(_.id).map(weft.Bytes.tensor).sum
   def prefixTokens: Int = sys.env.get("WEFT_PREFIX_TOKENS").flatMap(_.toIntOption).getOrElse(100000)
   /** a prompt longer than this leaves a state at its end (a checkpoint: the next turn of a conversation whose answer is
    * written differently the second time still finds its prompt); WEFT_CHECKPOINT_FROM */
