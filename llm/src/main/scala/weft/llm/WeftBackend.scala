@@ -41,13 +41,17 @@ final class WeftBackend(open: () => Engine) extends Llm.Backend:
     @volatile private var endAt = 0L
     private val began = System.nanoTime()
     private val s = ask.sampling
+    /** `response_format: {"type": "weft_grammar", "name": "plan"}`: the plan grammar (SPEC §17.6) decodes the answer */
+    private val grammar: () => Option[weft.Constraint] = () =>
+      ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar") && f.field("name").exists(_.string == "plan"))
+        .map(_ => weft.graph.PlanConstraint(t => engine.chat.tokenizer.decode(Vector(t)), engine.stops))
     private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
       s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
     private val worker = mlx.submit[Unit] { () =>
       try
         val ids = Vector.newBuilder[Int]
         var shown = ""
-        val out = engine.generate(tokens, ask.maxTokens, sampling = sampling, reuse = s.seed.isEmpty, onToken = { t =>
+        val out = engine.generate(tokens, ask.maxTokens, sampling = sampling, reuse = s.seed.isEmpty, constraint = grammar, onToken = { t =>
           if firstAt == 0L then firstAt = System.nanoTime()
           ids += t
           made += 1

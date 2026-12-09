@@ -19,7 +19,8 @@ trait Generator:
   def stops: Set[Int]
   /** the tokens of the answer to `prompt`, each given to `onToken` (on the calling thread) as it is chosen */
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
-      reuse: Boolean = true): Vector[Int]
+      reuse: Boolean = true,
+      constraint: () => Option[Constraint] = () => None): Vector[Int]
   def close(): Unit
 
 /** A MODEL SERVED TO MANY AT ONCE (SPEC §16): one thread owns the MLX backend and runs `Batcher.serve`, the Weft
@@ -96,7 +97,8 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
     rest.forEach(_ => ())
 
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
-      reuse: Boolean = true): Vector[Int] =
+      reuse: Boolean = true,
+      constraint: () => Option[Constraint] = () => None): Vector[Int] =
     if closed then throw new IllegalStateException("the batch engine is closed")
     val id = counter.incrementAndGet()
     val events = LinkedBlockingQueue[Event]()

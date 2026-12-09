@@ -1,0 +1,157 @@
+package weft.graph
+
+import weft.Constraint
+
+/** THE PLAN'S GRAMMAR (SPEC §17.6): the characters a plan may be made of, one at a time, so that every text it accepts is a
+ * plan that passes `Plan.check` — not a form to be refused afterwards. Compact JSON (no whitespace), the keys in the
+ * order id, kind, how, deps, schema, goal; and with it the rules of the plan: an id is new, a dependency is an earlier
+ * node (so no cycle and none unknown), the answer is the last node and a calc/vote/pick one with a dependency (so two
+ * levels), at most 8 nodes, and a calc goal is an expression over exactly its dependencies' `$ids`.
+ *
+ * A `Mode` is a state; `next` moves it by one character or says the character is impossible; `done` says the text may end. */
+object PlanGrammar:
+  val maxNodes = 8
+  private val maxGoal = 300
+  private val maxExpr = 160
+  private val maxDepth = 6
+
+  sealed trait Mode:
+    def next(c: Char): Option[Mode]
+    def done: Boolean = false
+
+  def start: Mode = Lit("""{"nodes":[""", () => Node(Vector.empty))
+
+  /** the characters of `s`, then what follows */
+  private final case class Lit(rest: String, k: () => Mode) extends Mode:
+    def next(c: Char): Option[Mode] =
+      if rest.head != c then None else if rest.length == 1 then Some(k()) else Some(Lit(rest.tail, k))
+
+  /** one of several texts (none a prefix of another), then what that one leads to */
+  private final case class Pick(typed: String, options: Vector[(String, () => Mode)]) extends Mode:
+    def next(c: Char): Option[Mode] =
+      val t = typed + c
+      options.filter(_._1.startsWith(t)) match
+        case Vector() => None
+        case Vector((s, k)) if s == t => Some(k())
+        case some => some.find(_._1 == t).map(_._2()).orElse(Some(Pick(t, some)))
+
+  /** a new name, closed by its quote */
+  private final case class Ident(buf: String, taken: Vector[String], k: String => Mode) extends Mode:
+    def next(c: Char): Option[Mode] =
+      if c == '"' then (if buf.nonEmpty && !taken.contains(buf) then Some(k(buf)) else None)
+      else if (c.isLower && c < 128) || (buf.nonEmpty && (c.isDigit || c == '_')) then
+        val b = buf + c
+        if b.length > 12 || (b.length == 12 && taken.contains(b)) then None else Some(Ident(b, taken, k))
+      else None
+
+  /** words, closed by a quote (no backslash, no control character) */
+  private final case class Text(len: Int, minLen: Int, k: () => Mode) extends Mode:
+    def next(c: Char): Option[Mode] =
+      if c == '"' then (if len >= minLen then Some(k()) else None)
+      else if c == '\\' || c < ' ' || c == '�' || len >= maxGoal then None
+      else Some(Text(len + 1, minLen, k))
+
+  /** an arithmetic expression over `vars` (the node's dependencies), closed by a quote; after `maxExpr` characters only
+   * what leads to the end is allowed */
+  private final case class Expr(len: Int, depth: Int, where: Expr.Where, vars: Vector[String], k: () => Mode) extends Mode:
+    import Expr.*
+    private def late = len >= maxExpr - 40
+    private def ops = "+-*/^"
+    def next(c: Char): Option[Mode] =
+      def go(w: Where, d: Int = depth) = Some(Expr(len + 1, d, w, vars, k))
+      where match
+        case Operand(signed) =>
+          if c.isDigit then go(InNum(false))
+          else if c == '$' && vars.nonEmpty then go(InVar(""))
+          else if c == '(' && !late && depth < maxDepth then go(Operand(true), depth + 1)
+          else if c == '-' && !signed && !late then go(Operand(true))
+          else None
+        case InNum(dot) =>
+          if c.isDigit then go(InNum(dot))
+          else if c == '.' && !dot then go(InNum(true))
+          else after(c)
+        case InVar(buf) =>
+          if (c.isLower && c < 128 || c.isDigit || c == '_') && vars.exists(_.startsWith(buf + c)) then go(InVar(buf + c))
+          else if vars.contains(buf) then after(c)
+          else None
+        case After => after(c)
+    private def after(c: Char): Option[Mode] =
+      if ops.contains(c) && !late then Some(Expr(len + 1, depth, Operand(false), vars, k))
+      else if c == ')' && depth > 0 then Some(Expr(len + 1, depth - 1, After, vars, k))
+      else if c == '"' && depth == 0 then Some(k())
+      else None
+  private object Expr:
+    sealed trait Where
+    final case class Operand(signed: Boolean) extends Where
+    final case class InNum(dot: Boolean) extends Where
+    final case class InVar(buf: String) extends Where
+    case object After extends Where
+    def apply(vars: Vector[String], k: () => Mode): Mode = new Expr(0, 0, Operand(false), vars, k)
+
+  /** the plan so far: nodes written (their ids and whether each is complete) */
+  private def Node(ids: Vector[String]): Mode =
+    Lit("""{"id":"""" , () => Ident("", ids, id => nodeBody(ids, id)))
+
+  private def nodeBody(ids: Vector[String], id: String): Mode =
+    val last = ids.length == maxNodes - 1
+    val kinds =
+      if ids.isEmpty then Vector("assume", "derive")
+      else if last then Vector("answer")
+      else Vector("assume", "derive", "check", "merge", "answer")
+    val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(ids, id, k)))
+    Lit(""","kind":"""", () => Pick("", kindOptions))
+
+  private def afterKind(ids: Vector[String], id: String, kind: String): Mode =
+    val hows =
+      if kind == "answer" then Vector("calc", "vote", "pick")
+      else if ids.isEmpty then Vector("model", "calc")
+      else Vector("model", "calc", "vote", "pick")
+    Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(ids, id, kind, h)))))
+
+  private def afterHow(ids: Vector[String], id: String, kind: String, how: String): Mode =
+    val needs = kind == "answer" || how == "vote" || how == "pick"
+    Lit(""","deps":[""", () => deps(ids, id, kind, how, Vector.empty, if needs then 1 else 0))
+
+  /** the dependencies: earlier ids, each once; at least `min` of them */
+  private def deps(ids: Vector[String], id: String, kind: String, how: String, chosen: Vector[String], min: Int): Mode =
+    val rest = ids.filterNot(chosen.contains)
+    val lead = if chosen.isEmpty then "" else ","
+    val items = rest.map(d => (s"""$lead"$d"""", () => deps(ids, id, kind, how, chosen :+ d, min)))
+    val close = if chosen.length >= min then Vector(("]", () => afterDeps(ids, id, kind, how, chosen))) else Vector.empty
+    Pick("", close ++ items)
+
+  private def afterDeps(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String]): Mode =
+    val options = Vector("number\"", "text\"").map(s => (s, () => afterSchema(ids, id, kind, how, deps))) :+
+      ("choice:", () => Text(0, 1, () => afterSchema(ids, id, kind, how, deps)))
+    Lit(""","schema":"""", () => Pick("", options))
+
+  private def afterSchema(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String]): Mode =
+    val end: () => Mode = () => closeNode(ids :+ id, kind)
+    Lit(""","goal":"""", () => how match
+      case "calc" => Expr(deps, end)
+      case "model" => Text(0, 3, end)
+      case _ => Lit("\"", end))
+
+  private def closeNode(ids: Vector[String], kind: String): Mode =
+    Lit("}", () => if kind == "answer" then Lit("]}", () => End) else Lit(",", () => Node(ids)))
+
+  private case object End extends Mode:
+    def next(c: Char): Option[Mode] = None
+    override def done = true
+
+/** the constraint of a model's decoding: `text` gives the characters of a token (a vocabulary's entry), `stops` are the
+ * tokens that end the text — allowed only when the plan is complete, and the only ones then */
+final class PlanConstraint(text: Int => String, stops: Set[Int]) extends Constraint:
+  private var mode: PlanGrammar.Mode = PlanGrammar.start
+  private val cache = scala.collection.mutable.HashMap.empty[Int, String]
+  private def chars(t: Int): String = cache.getOrElseUpdate(t, text(t))
+
+  /** the mode after a token's characters, or none */
+  private def through(t: Int): Option[PlanGrammar.Mode] =
+    val s = chars(t)
+    if s.isEmpty then None
+    else s.foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c)))
+
+  def allows(t: Int): Boolean = if stops.contains(t) then mode.done else !mode.done && through(t).isDefined
+  def commit(t: Int): Unit = if !stops.contains(t) then through(t).foreach(m => mode = m)
+  def complete: Boolean = mode.done

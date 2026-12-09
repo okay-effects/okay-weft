@@ -61,19 +61,20 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
    * computes the whole prompt: logits are bf16, and a prefix computed in one pass and one taken from the cache differ in
    * the last bits, enough to turn a near tie of a draw — a run that must reproduce does not reuse. */
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
-      reuse: Boolean = true): Vector[Int] = synchronized {
+      reuse: Boolean = true,
+      constraint: () => Option[Constraint] = () => None): Vector[Int] = synchronized {
     val diskBest = if reuse then disk.flatMap(_.best(prompt)) else None
-    try attempt(prompt, max, onToken, sampling, reuse, diskBest)
+    try attempt(prompt, max, onToken, sampling, reuse, diskBest, constraint())
     catch
       case e: Exception if diskBest.isDefined =>
         // a saved state that does not load is dropped; the prompt is computed
         disk.foreach(d => diskBest.foreach(d.drop))
         entries = Vector.empty
-        attempt(prompt, max, onToken, sampling, reuse, None)
+        attempt(prompt, max, onToken, sampling, reuse, None, constraint())
   }
 
   private def attempt(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling, reuse: Boolean,
-      diskBest: Option[DiskPrefixes.Saved]): Vector[Int] = {
+      diskBest: Option[DiskPrefixes.Saved], constraint: Option[Constraint]): Vector[Int] = {
     // the conversations held: the one with the longest prefix the model's state can go back to (a recurrent state only
     // to where it is: a state kept at the end of a prompt serves its next turn)
     var usedPositions = 0
@@ -99,7 +100,7 @@ final class Engine(val name: String, val dir: Path, val adapter: Option[Path] = 
         usedPositions = used
         val others = entries.flatMap(_.held).toList
         lm.continue[Row](prompt.drop(used), start.map(_._1), max, stops, sampling, history = prompt.take(used),
-          guess = Engine.guesses, drafts = Engine.drafts, extra = others,
+          guess = Engine.guesses, drafts = Engine.drafts, extra = others, constraint = constraint,
           checkpoint = s => if reuse && prompt.length > Engine.checkpointFrom then
             checkpoint = Some(Entry(prompt.take(lm.length(s)), s, lm.keep(s)))).map((tokens, st) =>
           (tokens, st: Any, lm.length(st), lm.keep(st))) }

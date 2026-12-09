@@ -1,0 +1,43 @@
+package weft.graph
+
+class PlanGrammarSuite extends munit.FunSuite:
+  private val alphabet = (' ' to '~').toVector
+
+  /** a random walk through the grammar: at every step one of the characters it allows */
+  private def walk(seed: Long): String =
+    val rnd = new scala.util.Random(seed)
+    var mode = PlanGrammar.start
+    val sb = StringBuilder()
+    var steps = 0
+    while !mode.done do
+      val ok = alphabet.flatMap(c => mode.next(c).map(c -> _))
+      assert(ok.nonEmpty, s"a dead end after `${sb}`")
+      val (c, m) = ok(rnd.nextInt(ok.length))
+      sb += c; mode = m; steps += 1
+      assert(steps < 30000, s"does not end: ${sb.take(200)}")
+    sb.toString
+
+  test("whatever the grammar lets a walk write is a plan that passes the rules") {
+    for seed <- 1L to 400L do
+      val text = walk(seed)
+      val plan = PlanJson.parse(text).fold(e => fail(s"seed $seed: $e in `$text`"), identity)
+      val violations = plan.check(Planning.limits)
+      assert(violations.isEmpty, s"seed $seed: $violations in `$text`")
+      assert(plan.nodes.last.kind == Kind.Answer)
+      assert(plan.nodes.length <= PlanGrammar.maxNodes)
+  }
+
+  test("a written plan is accepted whole, and a broken one is not") {
+    val good = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price"},""" +
+      """{"id":"b","kind":"answer","how":"calc","deps":["a"],"schema":"number","goal":"$a*(2+1)"}]}"""
+    var m = PlanGrammar.start
+    for c <- good do m = m.next(c).getOrElse(fail(s"refused `$c` after ${good.take(good.indexOf(c))}"))
+    assert(m.done)
+    def refused(text: String): Boolean =
+      text.foldLeft(Option(PlanGrammar.start))((m, c) => m.flatMap(_.next(c))).isEmpty
+    assert(refused(good.replace("\"deps\":[\"a\"]", "\"deps\":[\"zz\"]")), "an unknown dependency")
+    assert(refused(good.replace("\"id\":\"b\"", "\"id\":\"a\"")), "a repeated id")
+    assert(refused(good.replace("$a*(2+1)", "Calculate the area")), "words in a calc goal")
+    assert(refused(good.replace("\"deps\":[\"a\"]", "\"deps\":[]")), "an answer without a dependency")
+    assert(refused(good.replace("$a", "$b")), "a variable that is no dependency")
+  }

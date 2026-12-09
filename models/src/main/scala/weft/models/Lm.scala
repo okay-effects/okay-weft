@@ -57,12 +57,43 @@ trait Lm:
    * of the backend that ran it and lives until a sweep does not keep it. */
   def continue[R[_]](rest: Vector[Int], from: Option[State], max: Int, stop: Set[Int],
       sampling: Sampling = Sampling.greedy, history: Vector[Int] = Vector.empty, guess: Int = 0, drafts: Int = 0, extra: List[T] = Nil,
-      checkpoint: State => Unit = _ => ())(
+      checkpoint: State => Unit = _ => (), constraint: Option[Constraint] = None)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Emit % Int, R]): (Vector[Int], State) ! R =
     require(rest.nonEmpty, "at least one token is fed to get the next one")
     var pinned: List[T] = extra
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
-    def chosen(logits: T, st: State, i: Int): Int ! R =
+    /** UNDER A CONSTRAINT: the likeliest tokens by their logits (widening: 64, 2048, the whole vocabulary), the first that
+     * the constraint allows is the draw (greedy), or a draw among the first allowed (temperature) */
+    def constrained(logits: T, st: State, i: Int, c: Constraint): Int ! R =
+      val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
+      def ranked(n: Int): Vector[(Int, Float)] ! R =
+        if n >= vocab then Tensor.read[R](logits).map(v => v.zipWithIndex.map((x, j) => (j, x)))
+        else
+          for
+            idx <- Tensor.topK[R](logits, n)
+            vals <- Tensor.takeAlong[R](logits, idx)
+            is <- Tensor.readInts[R](idx)
+            vs <- Tensor.read[R](vals)
+          yield is.zip(vs)
+      def viable(n: Int): Vector[(Int, Float)] ! R =
+        ranked(n).flatMap { cands =>
+          val ok = cands.sortBy((j, x) => (-x, j)).iterator.filter((j, _) => c.allows(j)).take(40).toVector
+          if ok.nonEmpty || n >= vocab then pure(ok) else viable(math.min(if n < 2048 then 2048 else vocab, vocab)) }
+      for
+        ok <- viable(math.min(64, vocab))
+        _ <- Tensor.sweep[R]((keep(st) ++ pinned)*)
+      yield
+        if ok.isEmpty then throw new IllegalStateException("the constraint allows no token (a dead end of its grammar)")
+        val pick =
+          if sampling.temperature <= 0 then ok.head._1
+          else
+            val top = ok.head._2
+            val w = ok.map((_, x) => math.exp((x - top) / sampling.temperature))
+            var r = new java.util.Random(sampling.seed + i).nextDouble() * w.sum
+            ok.zip(w).find { case (_, wi) => r -= wi; r <= 0 }.map(_._1._1).getOrElse(ok.head._1)
+        c.commit(pick)
+        pick
+    def chosen(logits: T, st: State, i: Int): Int ! R = if constraint.isDefined then constrained(logits, st, i, constraint.get) else
       for
         a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
           else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
@@ -70,7 +101,7 @@ trait Lm:
         t <- Tensor.readInts[R](a)
       yield t.head
     // a stop token ends the text: it is neither sent nor kept
-    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify
+    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify && constraint.isEmpty
     def loop(count: Int, token: Int, st: State, acc: Vector[Int]): (Vector[Int], State) ! R =
       if stop.contains(token) then pure((acc, st))
       else

@@ -15,7 +15,7 @@ object Planning:
     """You are the ORCHESTRATOR. You do not solve the task yourself: you write a PLAN as JSON that small executor models and
       |exact tools carry out. Reply with the JSON object only.
       |
-      |{"nodes":[{"id":"n1","kind":"derive","goal":"...","deps":[],"schema":"number","how":"model"}, ...]}
+      |{"nodes":[{"id":"n1","kind":"derive","how":"model","deps":[],"schema":"number","goal":"..."}, ...]}
       |
       |kind: derive (a step), check (verify a claim; schema choice:yes,no), merge, answer (the final node: exactly one).
       |how: "model" (a small model does the goal; it sees the original problem and the results of the deps),
@@ -26,6 +26,7 @@ object Planning:
       |schema: number | text | choice:a,b,c.
       |A "calc" node's goal is ONLY an arithmetic expression over numbers and $ids (e.g. "$a * $b / 2"), never words:
       |a step that needs words is a "model" node.
+      |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
       |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
       |Use "model" nodes to READ the problem (extract a quantity, choose or apply a formula, simulate a short procedure
@@ -33,11 +34,11 @@ object Planning:
       |independent routes (different methods) and "vote". Each model node is small and self-contained: one fact or one step.
       |
       |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
-      |{"nodes":[{"id":"price","kind":"derive","goal":"the selling price per unit","deps":[],"schema":"number","how":"model"},
-      |{"id":"cost","kind":"derive","goal":"the variable cost per unit","deps":[],"schema":"number","how":"model"},
-      |{"id":"fixed","kind":"derive","goal":"the fixed costs","deps":[],"schema":"number","how":"model"},
-      |{"id":"units","kind":"derive","goal":"$fixed / ($price - $cost)","deps":["price","cost","fixed"],"schema":"number","how":"calc"},
-      |{"id":"ans","kind":"answer","goal":"","deps":["units"],"schema":"number","how":"pick"}]}""".stripMargin
+      |{"nodes":[{"id":"price","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the selling price per unit"},
+      |{"id":"cost","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the variable cost per unit"},
+      |{"id":"fixed","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the fixed costs"},
+      |{"id":"units","kind":"derive","how":"calc","deps":["price","cost","fixed"],"schema":"number","goal":"$fixed/($price-$cost)"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["units"],"schema":"number","goal":""}]}""".stripMargin
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
 
@@ -76,7 +77,7 @@ object Run:
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val planner = new Chat(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
+  val planner = new Chat(plannerEndpoint, plannerModel, sys.env.get("WEFT_PLAN_GRAMMAR").map(_ => "plan")); val exec = new Chat(execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
   val outPath = Path.of(out)
