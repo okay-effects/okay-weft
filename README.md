@@ -258,7 +258,7 @@ Draft 0 of [SPEC.md](SPEC.md) is implemented as far as a real model on real hard
 - The Qwen family (SPEC §15.3): Qwen3/2, Qwen3.5 (hybrid Gated DeltaNet) and Qwen3.6-35B-A3B (MoE) run on one `Lm`
   interface; logits identical to mlx-scala on Qwen3, Qwen3.5 and the 35B MoE. Qwen4-35B-A3B runs too (hyper-connections, n-gram PLE from disk, sparse indexer attention), 1.3× of mlx-scala's
   decode. Of okay-mlx's optimizations Weft has hot experts, MTP drafts and lookup guesses, several conversations'
-  prefix states in memory, and batching (§16); the disk prefix cache too; not yet LoRA.
+  prefix states in memory, and batching (§16); the disk prefix cache and LoRA adapters (`<repo>+<adapter>`) too.
 - Any architecture (SPEC §15): a model is a program, state lives behind effects. `models/Paged.scala`: a KV cache
   of pages behind a `Pages` effect (memory or disk tier, prefetch), sparse attention over the chosen pages; `Concat` and
   `Relu` are kernels added the way any new operation is.
