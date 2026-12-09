@@ -459,7 +459,7 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       yield o
     def expertsOn(w: QLinear, in: T, idx: T): T ! R =
       Tensor.gatherQMatMul[R](in, w.w, w.scales, w.biases, idx, if w.group == 0 then group else w.group,
-        if w.bits == 0 then bits else w.bits)
+        if w.bits == 0 then bits else w.bits).flatMap(y => Adapter.experts[R](w, in, idx, y))
     for
       r3 <- Tensor.reshape[R](m.router, Shape(1, config.experts, hidden))
       rt <- Tensor.transpose[R](r3, 0, 2, 1)

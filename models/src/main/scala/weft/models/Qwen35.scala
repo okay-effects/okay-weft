@@ -223,7 +223,7 @@ final class Qwen35 private (val config: Qwen35Config, val embed: QLinear, val no
         val k = expertsPerToken
         def experts(w: QLinear, in: T, idx: T): T ! R =
           Tensor.gatherQMatMul[R](in, w.w, w.scales, w.biases, idx, if w.group == 0 then group else w.group,
-            if w.bits == 0 then bits else w.bits)
+            if w.bits == 0 then bits else w.bits).flatMap(y => Adapter.experts[R](w, in, idx, y))
         for
           logits <- lin[R](e.router, x)
           gates <- Tensor.softmax[R](logits)

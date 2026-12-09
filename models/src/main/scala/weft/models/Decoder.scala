@@ -248,7 +248,7 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
         val n = x.shape.dims(1).value.get.toInt
         def experts(w: QLinear, in: T, idx: T): T ! R =
           Tensor.gatherQMatMul[R](in, w.w, w.scales, w.biases, idx, if w.group == 0 then group else w.group,
-            if w.bits == 0 then bits else w.bits)
+            if w.bits == 0 then bits else w.bits).flatMap(y => Adapter.experts[R](w, in, idx, y))
         for
           logits <- lin[R](router, x)
           gates <- Tensor.softmax[R](logits)
@@ -415,7 +415,8 @@ object Decoder:
         for
           tw <- one("weight"); ts <- one("scales"); tb <- one("biases")
           a <- part("weight", tw); b <- part("scales", ts); c <- part("biases", tb)
-        yield QLinear(a, b, c)
+          l <- Adapter.attach[R](cat, whole, QLinear(a, b, c))
+        yield l
     def mlpOf(i: Int, p: String): Mlp ! R = cfg.moe match
       case Some(spec) if !spec.dense(i) =>
         val key = s"$p.${spec.key}"
@@ -436,12 +437,12 @@ object Decoder:
       for
         inN <- w(s"$p.input_layernorm.weight")
         postN <- w(s"$p.post_attention_layernorm.weight")
-        qp <- part(s"$p.self_attn.qkv_proj", 0, q)
-        kp <- part(s"$p.self_attn.qkv_proj", q, q + kv)
-        vp <- part(s"$p.self_attn.qkv_proj", q + kv, q + 2 * kv)
+        qp <- part(s"$p.self_attn.qkv_proj", 0, q).flatMap(l => Adapter.attach[R](cat, s"$p.self_attn.q_proj", l))
+        kp <- part(s"$p.self_attn.qkv_proj", q, q + kv).flatMap(l => Adapter.attach[R](cat, s"$p.self_attn.k_proj", l))
+        vp <- part(s"$p.self_attn.qkv_proj", q + kv, q + 2 * kv).flatMap(l => Adapter.attach[R](cat, s"$p.self_attn.v_proj", l))
         o <- lin(s"$p.self_attn.o_proj")
-        g <- part(s"$p.mlp.gate_up_proj", 0, cfg.intermediate)
-        u <- part(s"$p.mlp.gate_up_proj", cfg.intermediate, 2 * cfg.intermediate)
+        g <- part(s"$p.mlp.gate_up_proj", 0, cfg.intermediate).flatMap(l => Adapter.attach[R](cat, s"$p.mlp.gate_proj", l))
+        u <- part(s"$p.mlp.gate_up_proj", cfg.intermediate, 2 * cfg.intermediate).flatMap(l => Adapter.attach[R](cat, s"$p.mlp.up_proj", l))
         d <- lin(s"$p.mlp.down_proj")
       yield Layer(inN, postN, qp, kp, vp, o, None, None, Mlp.Dense(g, u, d))
     def layer(i: Int): Layer ! R =
