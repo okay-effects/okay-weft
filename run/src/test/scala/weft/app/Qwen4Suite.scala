@@ -132,6 +132,23 @@ class Qwen4Suite extends munit.FunSuite:
         Files.delete(Path.of(path))
         assertEquals(c, a)
 
+      test("Qwen4: a prompt's state saved by one engine is found by another (the disk prefix cache)"):
+        assume(sys.env.contains("WEFT_PREFIX_DIR") && sys.env.get("WEFT_DISK_FROM").exists(_.toInt <= 300),
+          "run with WEFT_PREFIX_DIR=<empty dir> WEFT_DISK_FROM=300")
+        val tok = Chat.load(dir).tokenizer
+        def ids(text: String) = tok.encode(text).toVector
+        val pa = ids("Notes on the garden, to be answered later. " * 40 + "Question A: name a colour.")
+        val e1 = Engine(repo, dir)
+        e1.generate(pa, 6, _ => ())
+        e1.close()
+        val next = pa ++ ids(" And a second colour?")
+        val e2 = Engine(repo, dir)
+        val a = e2.generate(next, 8, _ => ())
+        assertEquals(e2.reused, pa.length)
+        val plain = e2.generate(next, 8, _ => (), reuse = false)
+        e2.close()
+        assertEquals(a, plain)
+
       test("Qwen4: guesses from the text change nothing but the speed (greedy, a prompt that repeats itself)"):
         val chat = Chat.load(dir)
         val text = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. " * 3
