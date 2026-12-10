@@ -63,11 +63,12 @@ builds the teaching loop beside it, in files it does not edit. In order, each wi
 
 The graph and the solver send many short requests (a controller turn of ~100 tokens, node answers, CoT of 1–3k) to ONE
 resident Qwen4; they wait for each other.
-- [ ] **Batch in the gateway.** okay-mlx runs Weft in-process with `Engine` (one sequence at a time; "running 3" are
-  queued on one MLX thread). `BatchEngine` (SPEC §16, `stepMany`; Qwen4 has it) steps all running requests together;
-  measured 3.0–3.7× aggregate at B=4–16 on Qwen3-4B, Qwen4's MoE reads more experts a round so less. Wanted: WeftBackend
-  on `BatchEngine`, Qwen4 batch measured (`weft bench-batch`).
-- [ ] **Batch AND prefix reuse together.** BatchEngine ignores `reuse` (SPEC §16 limit), so every controller turn
+- [x] **Batch in the gateway: measured, not for Qwen4.** `Qwen4.stepMany` is a loop of single steps (the weights of the
+  experts are read per sequence; a MoE with many experts gains nothing from rows that pick different experts), so a
+  `BatchEngine` under Qwen4 would not be faster. The dense Qwen3.5-4B in okay-mlx's own batcher IS: 4 parallel 300-token
+  requests took 21.9 s against 17.8 s for one (2026-12-11, ~3.2x aggregate). Consequence: small steps go to the 4B, many at
+  once; Qwen4 only where its strength is needed (`think`).
+- [ ] **Batch AND prefix reuse together (dense models only).** BatchEngine ignores `reuse` (SPEC §16 limit), so every controller turn
   re-reads its system prompt and the problem; the solver's turns share a long prefix. §17.8 step 4.
 - [ ] **Chunked prefill in the batch**, so a 3k-token prompt does not stall the others (SPEC §16 limit).
 - [ ] **Clients in parallel**: `orchestrate`/`routed`/`agentic` run tasks one after another; N tasks at once give the
