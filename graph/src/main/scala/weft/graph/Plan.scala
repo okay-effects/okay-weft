@@ -90,6 +90,8 @@ final case class Plan(nodes: Vector[Node]):
     val shallow = if cyclic.isEmpty && unknown.isEmpty && levels.size < limits.minLevels
       then List(Violation.TooFewLevels(levels.size, limits.minLevels)) else Nil
     // a calc node is an expression over its dependencies: parsed now, so a plan that cannot run is refused before it does
-    val exprs = nodes.filter(_.how == How.Tool("calc")).flatMap { n =>
-      Calc.eval(n.goal, n.deps.map(_.value -> 1.0).toMap).left.toOption.map(w => Violation.BadExpression(n.id, w)) }
+    val exprs = nodes.flatMap { n => n.how match
+      case How.Tool(name) if Exact.standard(name).exists(_.language.writing == Writing.Direct) =>
+        Exact.standard.check(name, n.goal, n.deps.map(_.value).toSet).left.toOption.map(r => Violation.BadExpression(n.id, r.message))
+      case _ => None }
     dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs

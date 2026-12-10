@@ -19,12 +19,7 @@ object Planning:
       |
       |kind: derive (a step), check (verify a claim; schema choice:yes,no), merge, answer (the final node: exactly one).
       |how: "model" (a small model does the goal; it sees the original problem and the results of the deps),
-      |     "calc" (the goal is an arithmetic expression over earlier results written $id, e.g. "($n1 + 5) / $n2 * 100"; exact;
-      |            + - * / ^ ( ) sqrt ln exp abs min max),
-      |     "prog" (a small model WRITES a Python program for the goal and a machine RUNS it, exactly: use it for anything
-      |            procedural or combinatorial — simulate a loop or a hash table, count cases, number theory, bit and address
-      |            arithmetic, search a small space, a logic puzzle by trying all assignments — never simulate such things by "model";
-      |            the goal says WHAT to compute, in words, with the numbers; deps are available to it as variables named by id),
+      |@@TOOLS@@
       |     "vote" (the deps compute the same quantity in different ways; the majority or the median is taken),
       |     "pick" (the value of the last dep).
       |schema: number | text | choice:a,b,c.
@@ -45,7 +40,7 @@ object Planning:
       |
       |Example, problem "A program: x = 64; repeat 22 times: if x is even then x = x / 2 else x = x * 5 + 1; then print x":
       |{"nodes":[{"id":"run","kind":"derive","how":"prog","deps":[],"schema":"number","goal":"start x = 64; 22 times: if x is even x = x//2 else x = x*5+1; the final x"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin
+      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin.replace("@@TOOLS@@", Exact.standard.systems.map(l => "     \"" + l.name + "\" (" + l.use + "),").mkString("\n"))
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
 
@@ -53,7 +48,7 @@ object Planning:
    * node stays what it was */
   def demote(p: Plan): Plan = p.copy(nodes = p.nodes.map { n =>
     if n.how == How.Tool("calc") && n.kind != Kind.Answer &&
-      Calc.eval(n.goal, n.deps.map(_.value -> 1.0).toMap).isLeft then n.copy(how = How.Model("executor")) else n })
+      Exact.standard.check("calc", n.goal, n.deps.map(_.value).toSet).isLeft then n.copy(how = How.Model("executor")) else n })
 
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String): (Either[String, Plan], Int) =

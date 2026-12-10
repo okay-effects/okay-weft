@@ -104,8 +104,8 @@ object PlanGrammar:
   private def afterKind(ids: Vector[String], id: String, kind: String): Mode =
     val hows =
       if kind == "answer" then Vector("calc", "vote", "pick")
-      else if ids.isEmpty then Vector("model", "calc", "prog")
-      else Vector("model", "calc", "prog", "vote", "pick")
+      else if ids.isEmpty then "model" +: Exact.standard.names
+      else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
     Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(ids, id, kind, h)))))
 
   private def afterHow(ids: Vector[String], id: String, kind: String, how: String): Mode =
@@ -128,8 +128,9 @@ object PlanGrammar:
   private def afterSchema(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String]): Mode =
     val end: () => Mode = () => closeNode(ids :+ id, kind)
     Lit(""","goal":"""", () => how match
-      case "calc" => Expr(deps, end)
-      case "model" | "prog" => Text(0, 3, end)
+      case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps, end)
+      case "model" => Text(0, 3, end)
+      case t if Exact.standard(t).isDefined => Text(0, 3, end)
       case _ => Lit("\"", end))
 
   private def closeNode(ids: Vector[String], kind: String): Mode =

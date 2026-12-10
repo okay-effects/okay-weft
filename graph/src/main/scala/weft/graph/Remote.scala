@@ -27,7 +27,7 @@ final class Chat(val endpoint: String, val model: String, val grammar: Option[St
 /** THE EXECUTORS (SPEC §17.3 handler of `Exec`): a model node asks `chat` with the problem, the node's goal and the results
  * of its dependencies, and reads the answer by the node's schema; a `calc` node is computed; `vote` and `pick` are
  * functions over the dependencies' values. A level's model nodes run at once. */
-final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
+final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exact.standard) extends Exec.Host:
   private val system = "You are an executor: one small step of a larger plan. Do exactly the step asked, using the known " +
     "results given; be brief and careful. End with a line 'Answer: <value>' and nothing after it."
 
@@ -51,11 +51,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
   private def one(j: Job): Result =
     val n = j.node
     n.how match
-      case How.Tool("prog") => program(j)
-      case How.Tool(_) =>
-        Calc.eval(n.goal, nums(j)) match
-          case Right(x) => Result(n.id, Status.Proved, Value.Num(x), Nil, 0, s"${n.goal} = $x")
-          case Left(e) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, e)
+      case How.Tool(name) => tool(j, name)
       case How.Code("pick") =>
         val last = n.deps.lastOption.flatMap(j.inputs.get)
         last.fold(Result(n.id, Status.Failed, Value.Absent, Nil, 0, "no dependency"))(r =>
@@ -77,39 +73,47 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
           case _ => Status.Proved
         Result(n.id, status, if value == Value.Absent then Value.Str(text.takeRight(200)) else value, Nil, tokens, text)
 
-  private val coder = "You write Python programs that compute exactly what is asked; a program is run by a machine, so do not compute by hand. " +
-    "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +
-    "Put the final result in a variable named answer. Reply with the program in one code block and nothing else."
-
-  /** the PROGRAM SUBAGENT (SPEC §17.8): the model writes a program for the step, the machine runs it exactly; an error is
-   * told to the model, twice at most */
-  private def program(j: Job): Result =
+  /** A TOOL NODE (SPEC §17.8): the node names a subsystem of `exact`; its source is the goal (Direct) or written by a
+   * model from the goal (Written, the refusal told back, twice at most); the machine answers exactly */
+  private def tool(j: Job, name: String): Result =
     val n = j.node
-    val inputs = j.inputs.collect { case (id, r) if r.status != Status.Failed => id.value -> (r.value match
-      case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Prog.I(BigInt(x.toLong)) else Prog.F(x)
-      case Value.Str(s) => Prog.S(s)
-      case Value.Absent => Prog.NoneV) }
-    val known = inputs.map((k, v) => s"$k = ${Prog.show(v)}").mkString("\n")
-    val first = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
-      s"\nThe value must be ${n.schema match { case Schema.Number(_) => "a number"; case Schema.Choice(os) => "one of " + os.mkString(", "); case Schema.Text => "a short text" }}."
-    var tokens = 0
-    var log = StringBuilder()
-    def attempt(prompt: String, left: Int): Result =
-      val (text, t) = chat.ask(coder, prompt, math.max(n.budget, 1500))
-      tokens += t
-      val code = codeOf(text)
-      log ++= s"--- program\n$code\n"
-      Prog.run(code, inputs) match
-        case Right(done) =>
-          val value = valueOf(done.value, n.schema)
-          log ++= s"--- value ${Prog.show(done.value)}\n"
-          if value == Value.Absent && left > 0 then attempt(prompt + s"\n\nYour program gave ${Prog.show(done.value)}, which is not ${n.schema}. Fix it.", left - 1)
-          else Result(n.id, if value == Value.Absent then Status.Failed else Status.Proved, value, Nil, tokens, log.toString)
-        case Left(why) =>
-          log ++= s"--- error $why\n"
-          if left > 0 then attempt(prompt + s"\n\nYour program:\n$code\nfailed: $why. Write a corrected program.", left - 1)
-          else Result(n.id, Status.Failed, Value.Absent, Nil, tokens, log.toString)
-    attempt(first, 2)
+    val inputs: Map[String, Datum] = j.inputs.collect { case (id, r) if r.status != Status.Failed => id.value -> datumOf(r.value) }
+    exact(name) match
+      case None => Result(n.id, Status.Failed, Value.Absent, Nil, 0, s"no subsystem `$name`")
+      case Some(sys) => sys.language.writing match
+        case Writing.Direct =>
+          val numeric = nums(j).map((k, v) => k -> Datum.Num(v))
+          sys.run(Request(name, n.goal, numeric, Budget())) match
+            case Right(a) => Result(n.id, Status.Proved, valueOf(a.value, n.schema), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
+            case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message)
+        case Writing.Written(writer) =>
+          val known = inputs.map((k, v) => s"$k = ${Datum.show(v)}").mkString("\n")
+          val first = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
+            s"\nThe value must be ${n.schema match { case Schema.Number(_) => "a number"; case Schema.Choice(os) => "one of " + os.mkString(", "); case Schema.Text => "a short text" }}."
+          var tokens = 0
+          val log = StringBuilder()
+          def attempt(prompt: String, left: Int): Result =
+            val (text, t) = chat.ask(writer, prompt, math.max(n.budget, 1500))
+            tokens += t
+            val code = codeOf(text)
+            log ++= s"--- source\n$code\n"
+            sys.run(Request(name, code, inputs, Budget())) match
+              case Right(a) =>
+                val value = valueOf(a.value, n.schema)
+                log ++= s"--- value ${Datum.show(a.value)} (${a.steps} steps, ${a.millis} ms, ${a.device})\n"
+                if value == Value.Absent && left > 0 then
+                  attempt(prompt + s"\n\nYour source gave ${Datum.show(a.value)}, which is not ${n.schema}. Fix it.", left - 1)
+                else Result(n.id, if value == Value.Absent then Status.Failed else Status.Proved, value, Nil, tokens, log.toString)
+              case Left(r) =>
+                log ++= s"--- refused ${r.message}\n"
+                if left > 0 then attempt(prompt + s"\n\nYour source:\n$code\nwas refused: ${r.message}. Write a corrected one.", left - 1)
+                else Result(n.id, Status.Failed, Value.Absent, Nil, tokens, log.toString)
+          attempt(first, 2)
+
+  private def datumOf(v: Value): Datum = v match
+    case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Datum.Int(BigInt(x.toLong)) else Datum.Num(x)
+    case Value.Str(t) => Datum.Str(t)
+    case Value.Absent => Datum.Nothing
 
   /** the program in a model's reply: the first fenced block, else the whole text */
   private def codeOf(text: String): String =
@@ -121,14 +125,10 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
       val end = body.indexOf("```")
       (if end < 0 then body else body.substring(0, end)).trim
 
-  private def valueOf(v: Prog.V, s: Schema): Value = (v, s) match
-    case (Prog.I(i), _) => Value.Num(i.toDouble)
-    case (Prog.F(f), _) => Value.Num(f)
-    case (Prog.B(b), _) => Value.Num(if b then 1 else 0)
-    case (Prog.Q(a, d), _) => Value.Num(a.toDouble / d.toDouble)
-    case (Prog.S(t), Schema.Number(_)) => read(t, s)
-    case (x, Schema.Number(_)) => read(Prog.show(x), s)
-    case (x, _) => read("Answer: " + Prog.show(x), s)
+  private def valueOf(d: Datum, s: Schema): Value = (d, s) match
+    case (Datum.Str(t), Schema.Number(_)) => read(t, s)
+    case (x, Schema.Number(_)) => Datum.number(x).fold(read(Datum.show(x), s))(Value.Num(_))
+    case (x, _) => read("Answer: " + Datum.show(x), s)
 
   private def ask(s: Schema): String = s match
     case Schema.Number(u) => s"End with 'Answer: <a number${if u.nonEmpty then s" in $u" else ""}>'."

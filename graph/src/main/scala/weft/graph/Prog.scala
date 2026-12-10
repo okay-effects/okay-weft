@@ -394,8 +394,9 @@ object Prog:
   private case object ContinueF extends Flow
 
   // ---- the machine
-  final class Machine(fuel: Long, val input: Map[String, V] = Map.empty):
+  final class Machine(fuel: Long, val input: Map[String, V] = Map.empty, deadline: Long = Long.MaxValue):
     private var steps = 0L
+    def stepsTaken: Long = steps
     private var depth = 0
     val out = mutable.ArrayBuffer.empty[String]
     private lazy val lib = new Lib(this)
@@ -406,6 +407,7 @@ object Prog:
     private def tick(): Unit =
       steps += 1
       if steps > fuel then throw Error("out of steps (the program runs too long)")
+      if (steps & 4095L) == 0L && System.nanoTime() > deadline then throw Error("out of time (the program runs too long)")
 
     def run(prog: List[Stmt]): Option[V] =
       var last: Option[V] = None
@@ -732,17 +734,32 @@ object Prog:
   /** the outcome of a program: its value (as text and number if it is one) and what it printed, or why it failed */
   final case class Done(value: V, printed: String)
 
-  def run(source: String, input: Map[String, V] = Map.empty, fuel: Long = 3_000_000L): Either[String, Done] =
+  /** the source looked at without running it */
+  def parse(source: String): Either[String, Unit] =
+    try { new Parser(lex(source)).program(); Right(()) } catch case Error(msg) => Left(msg)
+
+  enum Failure:
+    case Parse(why: String)
+    case Runtime(why: String)
+    case Budget(what: String)
+
+  /** the program run within `fuel` steps and `millis` milliseconds: its value, what it printed, the steps it took */
+  def execute(source: String, input: Map[String, V], fuel: Long, millis: Long): Either[Failure, (V, String, Long)] =
+    val ast = try new Parser(lex(source)).program() catch case Error(msg) => return Left(Failure.Parse(msg))
+    val m = new Machine(fuel, input, System.nanoTime() + millis * 1_000_000L)
     try
-      val ast = new Parser(lex(source)).program()
-      val m = new Machine(fuel, input)
       m.run(ast) match
-        case Some(v) => Right(Done(v, m.printed))
-        case None => Left("the program gives no value: put the result in `answer`, or print it")
+        case Some(v) => Right((v, m.printed, m.stepsTaken))
+        case None => Left(Failure.Runtime("the program gives no value: put the result in `answer`, or print it"))
     catch
-      case Error(msg) => Left(msg)
-      case e: StackOverflowError => Left("recursion too deep")
-      case e: ArithmeticException => Left(e.getMessage)
-      case e: IndexOutOfBoundsException => Left("index out of range")
-      case e: NoSuchElementException => Left("missing value")
-      case e: OutOfMemoryError => Left("too large")
+      case Error(msg) if msg.startsWith("out of steps") || msg.startsWith("out of time") => Left(Failure.Budget(msg))
+      case Error(msg) => Left(Failure.Runtime(msg))
+      case _: StackOverflowError => Left(Failure.Runtime("recursion too deep"))
+      case e: ArithmeticException => Left(Failure.Runtime(e.getMessage))
+      case _: IndexOutOfBoundsException => Left(Failure.Runtime("index out of range"))
+      case _: NoSuchElementException => Left(Failure.Runtime("missing value"))
+      case _: OutOfMemoryError => Left(Failure.Runtime("too large"))
+
+  def run(source: String, input: Map[String, V] = Map.empty, fuel: Long = 3_000_000L): Either[String, Done] =
+    execute(source, input, fuel, 10_000L).map((v, out, _) => Done(v, out)).left.map {
+      case Failure.Parse(w) => w; case Failure.Runtime(w) => w; case Failure.Budget(w) => w }
