@@ -31,3 +31,21 @@ In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-ml
 - [x] okay-mlx `channels.sh build` relinks the native weft (2026-12-09).
 - [x] Docs: README of Weft — cross build, bin/weft-native, memory knobs (2026-12-09).
 - [ ] MTP drafts re-measured on a quiet machine (a script that refuses under load); off by default if no gain.
+
+## Now: small models taught by exact checks (opened 2026-12-10; the owner: "programs in weights and training small
+## models for a project — Weft as the one way to run and patch them; the orchestra uses neuro-symbolic subsystems and
+## subagents")
+
+The other session owns the orchestra's symbolic side (Prog = the program subagent, `calc`, planner prompt); this one
+builds the teaching loop beside it, in files it does not edit. In order, each with its measure:
+
+- [x] Record: `ORCH_SFT=<file>` makes `orchestrate` write every planner/executor exchange per task (Chat.tapped).
+- [x] Distill (okay-orchestra `Distill.scala`): keep the exchanges of tasks the checker accepted, as prompt/completion
+  lines (`repair` marks a retry). The exact check is the teacher.
+- [ ] Collect on training seeds (NOT the held-out seed 7): Qwen4 plans + executes, `prog` nodes written by the executor.
+- [ ] Train a LoRA on the program-writing exchanges (mlx-scala `Lora`, Qwen3.5-4B / 0.6B), save as an adapter;
+  Weft serves it as `<repo>+<adapter>` (SPEC §16 adapters).
+- [ ] Held-out run (seed 7, same 39 tasks): the small model with the adapter against itself without, and against
+  Qwen4; report per area; the adapter is promoted only if no area falls (SPEC §17.7).
+- [ ] Planner next (grammar-decoded, 17.6 step 4), then programs-in-weights (okay-inlay blocks) for the steps a
+  program does exactly (counting, lookup) — after the first loop is measured.

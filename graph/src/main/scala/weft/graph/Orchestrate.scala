@@ -95,13 +95,21 @@ object Run:
   // failed node, the final node)
   val trace = sys.env.get("ORCH_TRACE").map(f => Files.newBufferedWriter(Path.of(f),
     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  // ORCH_SFT: every exchange of every task (planner and executors), for teaching small models (Distill in okay-orchestra
+  // keeps those of the tasks the checker accepts)
+  val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   var planTokens = 0; var execTokens = 0; var answered = 0
   for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
     val t0 = System.nanoTime()
     def attempt[A](tries: Int)(f: => A): Either[String, A] =
       try Right(f) catch case e: Exception =>
         if tries > 1 then { Thread.sleep(20000); attempt(tries - 1)(f) } else Left(s"error: ${e.getMessage}")
-    val (planned, pt) = attempt(3)(Planning.plan(planner, problem)) match
+    val seen = scala.collection.mutable.ArrayBuffer.empty[Json]
+    def tap(role: String)(s: String, u: String, r: String): Unit = seen.synchronized {
+      seen += Json.obj("role" -> Json.str(role), "system" -> Json.str(s), "user" -> Json.str(u), "reply" -> Json.str(r)) }
+    val (plannerT, execT) = if sft.isDefined then (planner.tapped(tap("planner")), exec.tapped(tap("executor"))) else (planner, exec)
+    val (planned, pt) = attempt(3)(Planning.plan(plannerT, problem)) match
       case Right(r) => r
       case Left(e) => (Left(e), 0)
     planTokens += pt
@@ -109,7 +117,7 @@ object Run:
     val (answer, et, nodes, ending) = planned match
       case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
       case Right(plan) =>
-        val (o, _) = Run.execute(plan, new RemoteExec(exec, problem), Planning.limits)
+        val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits)
         val a = o.answer.map(_.value match
           case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
           case Value.Str(s) => s
@@ -131,6 +139,7 @@ object Run:
           }))
         (a, o.spent, plan.nodes.size, o.ending.toString)
     execTokens += et; if answer.nonEmpty then answered += 1
+    sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() }
     trace.foreach { tw =>
       val line = if traced != null then traced
         else Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
@@ -142,4 +151,5 @@ object Run:
     System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())
+  sft.foreach(_.close())
   System.err.println(s"done: $answered answered; tokens planner $planTokens, executors $execTokens")
