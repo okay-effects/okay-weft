@@ -58,3 +58,20 @@ builds the teaching loop beside it, in files it does not edit. In order, each wi
   Qwen4; report per area; the adapter is promoted only if no area falls (SPEC §17.7).
 - [ ] Planner next (grammar-decoded, 17.6 step 4), then programs-in-weights (okay-inlay blocks) for the steps a
   program does exactly (counting, lookup) — after the first loop is measured.
+
+### Throughput of the graph (found 2026-12-11, in order of expected gain; measure each on a quiet machine)
+
+The graph and the solver send many short requests (a controller turn of ~100 tokens, node answers, CoT of 1–3k) to ONE
+resident Qwen4; they wait for each other.
+- [ ] **Batch in the gateway.** okay-mlx runs Weft in-process with `Engine` (one sequence at a time; "running 3" are
+  queued on one MLX thread). `BatchEngine` (SPEC §16, `stepMany`; Qwen4 has it) steps all running requests together;
+  measured 3.0–3.7× aggregate at B=4–16 on Qwen3-4B, Qwen4's MoE reads more experts a round so less. Wanted: WeftBackend
+  on `BatchEngine`, Qwen4 batch measured (`weft bench-batch`).
+- [ ] **Batch AND prefix reuse together.** BatchEngine ignores `reuse` (SPEC §16 limit), so every controller turn
+  re-reads its system prompt and the problem; the solver's turns share a long prefix. §17.8 step 4.
+- [ ] **Chunked prefill in the batch**, so a 3k-token prompt does not stall the others (SPEC §16 limit).
+- [ ] **Clients in parallel**: `orchestrate`/`routed`/`agentic` run tasks one after another; N tasks at once give the
+  batch its rows (only worth it after the first item).
+- [ ] **A small model where the step is small**: controller turns and `prog` writers on Qwen3.5-4B (130 tok/s) beside
+  Qwen4 for `think`; both resident = 22 + 3 GB (the ceiling allows). Accuracy to be measured per instrument.
+- [ ] **MTP drafts on Qwen4** (speculative decoding) re-measured; the CoT is long and predictable.
