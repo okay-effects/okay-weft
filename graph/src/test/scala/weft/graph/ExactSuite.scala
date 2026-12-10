@@ -8,6 +8,17 @@ class ExactSuite extends munit.FunSuite:
     assertEquals(reg("calc").map(_.language.writing), Some(Writing.Direct))
   }
 
+  test("a model node whose goal is an exact expression is made a calc node; a check stays the model's") {
+    val text = """{"nodes":[{"id":"n1","kind":"derive","how":"model","deps":[],"schema":"number","goal":"2 + 3"},
+      {"id":"chk","kind":"check","how":"model","deps":["n1"],"schema":"choice:yes,no","goal":"$n1 > 4"},
+      {"id":"ans","kind":"answer","how":"pick","deps":["n1"],"schema":"number","goal":""}]}"""
+    val plan = PlanJson.parse(text).fold(e => fail(e), identity)
+    val out = Planning.promote(plan)
+    assertEquals(out.nodes.head.how, How.Tool("calc"))
+    assertEquals(out.nodes(1).how, How.Model("executor"))
+    assertEquals(out.nodes(2).how, How.Code("pick"))
+  }
+
   test("calc and prog answer through one interface, exactly") {
     val c = reg.run(Request("calc", "$a * 2 + 1", Map("a" -> Datum.Num(20))))
     assertEquals(c.map(a => Datum.show(a.value)), Right("41"))

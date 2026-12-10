@@ -50,11 +50,18 @@ object Planning:
     if n.how == How.Tool("calc") && n.kind != Kind.Answer &&
       Exact.standard.check("calc", n.goal, n.deps.map(_.value).toSet).isLeft then n.copy(how = How.Model("executor")) else n })
 
+  /** the other way: a model node whose goal is an expression the exact subsystems accept is exact work, not a model's,
+   * made a calc node (the planner is told to do this; when it does not, this does). A derive node only - a check's
+   * "no" is the model's judgement */
+  def promote(p: Plan): Plan = p.copy(nodes = p.nodes.map { n =>
+    if n.how.isInstanceOf[How.Model] && n.kind == Kind.Derive &&
+      Exact.standard.check("calc", n.goal, n.deps.map(_.value).toSet).isRight then n.copy(how = How.Tool("calc")) else n })
+
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000)
-      val r = PlanJson.parse(text).map(demote).flatMap { p =>
+      val r = PlanJson.parse(text).map(p => promote(demote(p))).flatMap { p =>
         val v = p.check(limits)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
