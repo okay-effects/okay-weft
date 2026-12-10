@@ -40,7 +40,7 @@ object Solver:
       |- answer as soon as the result is solid: two routes agree, or one exact computation. Do not spend steps for nothing.
       |Answer with the value alone (a number, or the word asked for).""".stripMargin
 
-  private val thinker = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
+  private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
     "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'."
 
   final case class Note(step: Int, instrument: String, ask: String, value: Value, why: String)
@@ -65,11 +65,12 @@ object Solver:
   final case class Run(answer: String, steps: Vector[Note], tokens: Int, ending: String)
 
   /** one problem: the controller picks instruments until it answers or the caps are met */
-  def solve(controller: Chat, executor: Chat, planner: Chat, problem: String, maxSteps: Int = 6, tokenCap: Int = 30000): Run =
+  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 6, tokenCap: Int = 30000): Run =
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
     var result: Option[Run] = None
-    val remote = new RemoteExec(executor, problem)
+    val remote = new RemoteExec(coder, problem)
+    val planned = new RemoteExec(thinker, problem)
     def finish(a: String, how: String) = result = Some(Run(a, ns, tokens, how))
     while result.isEmpty do
       step += 1
@@ -90,7 +91,7 @@ object Solver:
               val goal = if kind == "think" then str(o, "goal")
                 else s"Solve the problem from scratch by a DIFFERENT method than the claim `${str(o, "claim")}` came from, and say what you get."
               val ctx = s"Problem:\n$problem\n\n" + (if kind == "think" && ns.nonEmpty then s"Known so far:\n${notes(ns)}\n\n" else "") + s"Question: $goal"
-              val (text, tk) = executor.ask(thinker, ctx, 3500)
+              val (text, tk) = thinker.ask(thinkerSystem, ctx, 3500)
               tokens += tk
               val why = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("why:")).map(_.trim.drop(4).trim).getOrElse("")
               val v = RemoteExec.read(text, Schema.Text)
@@ -109,7 +110,7 @@ object Solver:
               tokens += pt
               p match
                 case Right(plan) =>
-                  val (out, _) = weft.graph.Run.execute(plan, remote, Planning.limits)
+                  val (out, _) = weft.graph.Run.execute(plan, planned, Planning.limits)
                   tokens += out.spent
                   ns = ns :+ Note(step, "plan", str(o, "goal"), out.answer.map(_.value).getOrElse(Value.Absent), "by decomposition")
                 case Left(why) => ns = ns :+ Note(step, "plan", str(o, "goal"), Value.Absent, s"no plan: ${why.take(100)}")
@@ -118,38 +119,49 @@ object Solver:
 
   extension (s: String) private def ifEmpty(t: String): String = if s.trim.isEmpty then t else s
 
+/** Roles may live on different models (a big one to think, a small batched one to steer and to write programs):
+ * `ORCH_CODER="<endpoint> <model>"` writes the programs (default: the executor); `ORCH_CONTROLLER_*` are the first two
+ * arguments. `ORCH_PAR=n` runs n tasks at once (a batching gateway steps them together). */
 @main def agentic(controllerEndpoint: String, controllerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
   val controller = new Chat(controllerEndpoint, controllerModel)
   val planner = new Chat(controllerEndpoint, controllerModel, Chat.grammarFor(controllerModel))
-  val exec = new Chat(execEndpoint, execModel)
+  val thinker = new Chat(execEndpoint, execModel)
+  val coder = sys.env.get("ORCH_CODER").map(_.trim.split("\\s+")).filter(_.length == 2)
+    .map(a => new Chat(a(0), a(1))).getOrElse(thinker)
+  val par = sys.env.get("ORCH_PAR").flatMap(_.toIntOption).filter(_ > 0).getOrElse(1)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
   val outPath = Path.of(out)
   val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
     .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
-  val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
-  val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
-    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
-  val trace = sys.env.get("ORCH_TRACE").map(f => Files.newBufferedWriter(Path.of(f),
-    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
-  var answered = 0
-  for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
+  def open(f: String) = Files.newBufferedWriter(Path.of(f), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+  val w = open(out)
+  val sft = sys.env.get("ORCH_SFT").map(open)
+  val trace = sys.env.get("ORCH_TRACE").map(open)
+  val answered = java.util.concurrent.atomic.AtomicInteger(0)
+  val pool = java.util.concurrent.Executors.newFixedThreadPool(par)
+  def work(id: String, problem: String, n: Int): Unit =
     val t0 = System.nanoTime()
     val seen = scala.collection.mutable.ArrayBuffer.empty[Json]
     def tap(role: String)(s: String, u: String, r: String): Unit = seen.synchronized {
       seen += Json.obj("role" -> Json.str(role), "system" -> Json.str(s), "user" -> Json.str(u), "reply" -> Json.str(r)) }
-    val r = try Solver.solve(controller.tapped(tap("controller")), exec.tapped(tap("executor")), planner.tapped(tap("planner")), problem)
+    val r = try Solver.solve(controller.tapped(tap("controller")), thinker.tapped(tap("thinker")), coder.tapped(tap("coder")),
+        planner.tapped(tap("planner")), problem)
       catch case e: Exception => Solver.Run("", Vector.empty, 0, s"error: ${e.getMessage}")
-    if r.answer.nonEmpty then answered += 1
-    seen.synchronized { sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() } }
-    trace.foreach { tw => tw.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "ending" -> Json.str(r.ending),
-      "steps" -> Json.Arr(r.steps.map(s => Json.obj("step" -> Json.num(s.step), "instrument" -> Json.str(s.instrument),
-        "ask" -> Json.str(s.ask), "value" -> Json.str(Hybrid.text(s.value)), "why" -> Json.str(s.why)))))
-      .render + "\n"); tw.flush() }
-    w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "tokens" -> Json.num(r.tokens),
-      "planner" -> Json.num(0), "executors" -> Json.num(r.tokens), "nodes" -> Json.num(r.steps.size),
-      "ending" -> Json.str(r.ending)).render + "\n"); w.flush()
+    if r.answer.nonEmpty then answered.incrementAndGet()
+    outPath.synchronized {
+      sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.synchronized(seen.toVector))).render + "\n"); sw.flush() }
+      trace.foreach { tw => tw.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "ending" -> Json.str(r.ending),
+        "steps" -> Json.Arr(r.steps.map(s => Json.obj("step" -> Json.num(s.step), "instrument" -> Json.str(s.instrument),
+          "ask" -> Json.str(s.ask), "value" -> Json.str(Hybrid.text(s.value)), "why" -> Json.str(s.why)))))
+        .render + "\n"); tw.flush() }
+      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "tokens" -> Json.num(r.tokens),
+        "planner" -> Json.num(0), "executors" -> Json.num(r.tokens), "nodes" -> Json.num(r.steps.size),
+        "ending" -> Json.str(r.ending)).render + "\n"); w.flush() }
     System.err.println(f"[${n + 1}/${tasks.size}] $id: ${r.answer} (${r.ending}, ${r.steps.map(_.instrument).mkString(">")}, ${r.tokens} tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+  val jobs = for ((id, problem), n) <- tasks.zipWithIndex if !done(id) yield pool.submit(new Runnable { def run(): Unit = work(id, problem, n) })
+  jobs.foreach(_.get())
+  pool.shutdown()
   w.close(); sft.foreach(_.close()); trace.foreach(_.close())
-  System.err.println(s"done: $answered answered")
+  System.err.println(s"done: ${answered.get} answered")
