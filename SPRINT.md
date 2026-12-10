@@ -24,6 +24,15 @@ In order; each: its test, commit + push, `sbt appNative/nativeLink`, the okay-ml
   data form that covers them in specs; then the interpreter, then `weft create` writing it; the jar path stays for
   old models. Done when: a created program runs under `bin/weft-native` with the same tokens as under the JVM.
 
+## Now: ideas from LookAtMyQuant (opened 2026-12-10; the plan and measures live in okay-mlx/SPRINT.md)
+
+- [x] **`Resident(experts, alpha)`** (2d4f180, SPEC §15.1 table): the router leans to the experts in a hot slot now;
+  `WEFT_EXPERT_FAVOUR` = alpha, 0 = off; reference = ones; MlxSuite: ones without a tier, 1 + alpha with one. NOT
+  measured: the gateway runs the published weft jars, so it reaches the gateway at the next weft release.
+- [ ] Measure it with the Qwen4 hot tier (`WEFT_EXPERT_SLOTS=32`): hits/misses (`WEFT_PROFILE`), tok/s, tokens against
+  alpha 0 — after mlx-scala's `qwen4Lean` gives the target alpha.
+- [ ] Bits by sensitivity (KL per group + knapsack) as a `weft create` step on the experts; PLE table pressure.
+
 ## Next (in order, from the 2026-12-09 review)
 
 - [~] Native build checked: core/models/app suites pass on native (2026-12-09: 29+16+4); speed vs JVM on a quiet machine still to measure.
