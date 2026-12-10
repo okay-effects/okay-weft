@@ -77,10 +77,17 @@ final class Lib(m: Machine):
 
   /** Python's format spec for a number or text: `[<>^][width][,][.precision][dfgeEs%]` */
   def format(v: V, spec: String): String =
-    val m = """([<>^])?(\d+)?(,)?(?:\.(\d+))?([dfgeEs%])?""".r.unapplySeq(spec).getOrElse(err(s"unsupported format `$spec`"))
-    val List(align, width, comma, prec, kind) = m
+    val m = """([<>^])?(0)?(\d+)?(,)?(?:\.(\d+))?([dfgeEs%])?""".r.unapplySeq(spec).getOrElse(err(s"unsupported format `$spec`"))
+    val List(align, zero, width, comma, prec, kind) = m
     val p = Option(prec).map(_.toInt)
-    def sci(x: Double, digits: Int): String = String.format(java.util.Locale.ROOT, "%." + digits + "e", Double.box(x))
+    def sci(x: Double, digits: Int): String =
+      if x == 0 then "0" + (if digits > 0 then "." + "0" * digits else "") + "e+00"
+      else
+        val bd = new java.math.BigDecimal(x).round(new java.math.MathContext(digits + 1, java.math.RoundingMode.HALF_EVEN))
+        val exp = bd.precision - bd.scale - 1
+        val ds = bd.unscaledValue.abs.toString.padTo(digits + 1, '0')
+        (if x < 0 then "-" else "") + ds.head + (if digits > 0 then "." + ds.tail else "") +
+          "e" + (if exp < 0 then "-" else "+") + (if math.abs(exp) < 10 then "0" else "") + math.abs(exp)
     def fixed(x: Double, digits: Int): String = new java.math.BigDecimal(x).setScale(digits, java.math.RoundingMode.HALF_EVEN).toPlainString
     val body = Option(kind).getOrElse(if p.isDefined then "g" else "s") match
       case "s" => Prog.show(v)
@@ -105,6 +112,8 @@ final class Lib(m: Machine):
     else body
     val w = Option(width).map(_.toInt).getOrElse(0)
     if grouped.length >= w then grouped
+    else if zero != null && align == null then
+      val neg = grouped.startsWith("-"); (if neg then "-" else "") + "0" * (w - grouped.length) + grouped.stripPrefix("-")
     else (Option(align).getOrElse(if v.isInstanceOf[S] then "<" else ">")) match
       case "<" => grouped + " " * (w - grouped.length)
       case "^" => val l = (w - grouped.length) / 2; " " * l + grouped + " " * (w - grouped.length - l)

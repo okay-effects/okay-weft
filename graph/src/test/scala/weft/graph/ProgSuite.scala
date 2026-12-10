@@ -76,3 +76,9 @@ class ProgSuite extends munit.FunSuite:
     assertEquals(val_(head + "print(f'{I:.2f}')"), "18.21")
     assertEquals(val_(head + "answer = I"), "18.20533227218464")
   }
+
+  test("f-strings, format specs and printf") {
+    assertEquals(val_("x = 1234.5678\nf'{x:.2f}|{x:,.1f}|{x:.3g}|{x:e}|{3:03d}'"), "1234.57|1,234.6|1.23e+03|1.234568e+03|003")
+    assertEquals(val_("'%d items at %.2f' % (3, 2.5)"), "3 items at 2.50")
+    assertEquals(val_("f'{1 + 2} and {{x}}'"), "3 and {x}")
+  }
