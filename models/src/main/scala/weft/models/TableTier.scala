@@ -37,23 +37,16 @@ object Located:
  * (`Expr.QRows`) are read by byte range from its files and dequantized on the host (affine: q · scale + bias a group).
  * The weights themselves are not served: this is only the tier of tables. */
 final class TableTier(files: Map[String, Located]) extends WeightSource:
-  private val channels = scala.collection.mutable.HashMap.empty[Path, FileChannel]
-  private def channel(f: Path): FileChannel =
-    channels.synchronized(channels.getOrElseUpdate(f, FileChannel.open(f, StandardOpenOption.READ)))
+  /** the dequantized rows read, the most recently used `TableTier.keptRows` of them: an n-gram bucket a text repeats
+   * is read once */
+  private val kept = new java.util.LinkedHashMap[(String, Int), Array[Double]](16, 0.75f, true):
+    override def removeEldestEntry(e: java.util.Map.Entry[(String, Int), Array[Double]]): Boolean =
+      size() > TableTier.keptRows
 
   def load(name: String, ty: Ty): Vector[Double] =
     throw new NoSuchElementException(s"$name: this tier serves rows of tables only")
 
-  private def read(t: Located, row: Long, bytes: Int): ByteBuffer =
-    val b = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    val ch = channel(t.path)
-    var at = t.offset + row * bytes
-    while b.hasRemaining do
-      val r = ch.read(b, at)
-      require(r > 0, "short read")
-      at += r
-    b.flip()
-    b
+  private def read(t: Located, row: Long, bytes: Int): ByteBuffer = TableTier.reader(t.path, t.offset + row * bytes, bytes)
 
   override def rows(table: String, idx: Vector[Int], width: Int, group: Int, bits: Int, shardRows: Int): Vector[Double] =
     require(bits == 4 && width % 8 == 0, "tables of 4 bits")
@@ -61,7 +54,7 @@ final class TableTier(files: Map[String, Located]) extends WeightSource:
     val out = new Array[Double](idx.length * width)
     def at(s: Int, part: String) = files.getOrElse(s"$table.$s.$part", throw new NoSuchElementException(s"no $table.$s.$part"))
     // the reads are small random ones on a disk that answers many at once: one task a row, in parallel
-    val work = (r: Int, j: Int) =>
+    def fill(r: Int, j: Int): Unit =
       val s = r / shardRows
       val local = (r % shardRows).toLong
       val words = read(at(s, "weight"), local, width / 8 * 4).asIntBuffer
@@ -75,5 +68,31 @@ final class TableTier(files: Map[String, Located]) extends WeightSource:
         val bias = java.lang.Float.intBitsToFloat(biases.get(g).toInt << 16)
         out(j * width + k) = (q * scale + bias).toDouble
         k += 1
+      val row = java.util.Arrays.copyOfRange(out, j * width, (j + 1) * width)
+      kept.synchronized { kept.put((table, r), row); () }
+    val work = (r: Int, j: Int) =>
+      val hit = kept.synchronized(kept.get((table, r)))
+      if hit != null then System.arraycopy(hit, 0, out, j * width, width)
+      else fill(r, j)
     java.util.stream.IntStream.range(0, idx.length).parallel().forEach(j => work(idx(j), j))
     out.toVector
+
+object TableTier:
+  /** how the bytes of a table's row are read: `bytes` of a file at an offset. The default is a plain `FileChannel`
+   * (the OS keeps the pages); the app sets one that bypasses the OS's cache (mlx-scala's `Rows.read`, F_NOCACHE) */
+  @volatile var reader: (Path, Long, Int) => ByteBuffer = plain
+
+  private val channels = scala.collection.mutable.HashMap.empty[Path, FileChannel]
+  private def plain(file: Path, at: Long, bytes: Int): ByteBuffer =
+    val ch = channels.synchronized(channels.getOrElseUpdate(file, FileChannel.open(file, StandardOpenOption.READ)))
+    val b = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    var pos = at
+    while b.hasRemaining do
+      val r = ch.read(b, pos)
+      require(r > 0, "short read")
+      pos += r
+    b.flip()
+    b
+
+  /** the dequantized rows kept (WEFT_PLE_ROWS, default 65536 over all the layers; 0: none) */
+  val keptRows: Int = sys.env.get("WEFT_PLE_ROWS").flatMap(_.toIntOption).getOrElse(65536)

@@ -16,6 +16,8 @@ object Open:
   def backend(dir: Path, family: LmFamily, adapter: Option[Path] = None, slots: Int = sys.env.get("WEFT_EXPERT_SLOTS").flatMap(_.toIntOption).getOrElse(0))
       : MlxBackend =
     _root_.mlx.Mlx.init()
+    // the tables' rows read without the OS keeping their pages (F_NOCACHE: they would push the experts' pages out)
+    weft.models.TableTier.reader = (file, at, bytes) => _root_.mlx.llm.Rows.read(file, at, bytes)
     val scope = new Scope
     given Scope = scope
     val all = SafeTensors.shards(dir).flatMap(p => SafeTensors.load(p, SafeTensors.mappedByDefault)).toMap
