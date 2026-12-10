@@ -84,6 +84,10 @@ object Run:
   val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
     .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
   val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+  // ORCH_TRACE: a line a task with the plan and each node's result (where a wrong answer came from: a bad plan, a
+  // failed node, the final node)
+  val trace = sys.env.get("ORCH_TRACE").map(f => Files.newBufferedWriter(Path.of(f),
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   var planTokens = 0; var execTokens = 0; var answered = 0
   for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
     val t0 = System.nanoTime()
@@ -94,6 +98,7 @@ object Run:
       case Right(r) => r
       case Left(e) => (Left(e), 0)
     planTokens += pt
+    var traced: Json = null
     val (answer, et, nodes, ending) = planned match
       case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
       case Right(plan) =>
@@ -102,10 +107,32 @@ object Run:
           case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
           case Value.Str(s) => s
           case Value.Absent => "").getOrElse("")
+        def value(v: Value): String = v match
+          case Value.Num(x) => x.toString
+          case Value.Str(s) => s
+          case Value.Absent => ""
+        traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
+          "nodes" -> Json.Arr(plan.nodes.map { nd =>
+            val r = o.results.get(nd.id)
+            Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
+              "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
+              "deps" -> Json.Arr(nd.deps.map(d => Json.str(d.toString)).toVector),
+              "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
+              "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
+              "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
+              "trace" -> Json.str(r.map(_.trace.take(500)).getOrElse("")))
+          }))
         (a, o.spent, plan.nodes.size, o.ending.toString)
     execTokens += et; if answer.nonEmpty then answered += 1
+    trace.foreach { tw =>
+      val line = if traced != null then traced
+        else Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
+          "nodes" -> Json.Arr(Vector.empty[Json]))
+      tw.write(line.render + "\n"); tw.flush()
+    }
     w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + et), "planner" -> Json.num(pt),
       "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
     System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
+  trace.foreach(_.close())
   System.err.println(s"done: $answered answered; tokens planner $planTokens, executors $execTokens")
