@@ -45,6 +45,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
   private def one(j: Job): Result =
     val n = j.node
     n.how match
+      case How.Tool("prog") => program(j)
       case How.Tool(_) =>
         Calc.eval(n.goal, nums(j)) match
           case Right(x) => Result(n.id, Status.Proved, Value.Num(x), Nil, 0, s"${n.goal} = $x")
@@ -69,6 +70,59 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
           case (_, Value.Absent) => Status.Failed
           case _ => Status.Proved
         Result(n.id, status, if value == Value.Absent then Value.Str(text.takeRight(200)) else value, Nil, tokens, text)
+
+  private val coder = "You write Python programs that compute exactly what is asked; a program is run by a machine, so do not compute by hand. " +
+    "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +
+    "Put the final result in a variable named answer. Reply with the program in one code block and nothing else."
+
+  /** the PROGRAM SUBAGENT (SPEC §17.8): the model writes a program for the step, the machine runs it exactly; an error is
+   * told to the model, twice at most */
+  private def program(j: Job): Result =
+    val n = j.node
+    val inputs = j.inputs.collect { case (id, r) if r.status != Status.Failed => id.value -> (r.value match
+      case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Prog.I(BigInt(x.toLong)) else Prog.F(x)
+      case Value.Str(s) => Prog.S(s)
+      case Value.Absent => Prog.NoneV) }
+    val known = inputs.map((k, v) => s"$k = ${Prog.show(v)}").mkString("\n")
+    val first = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
+      s"\nThe value must be ${n.schema match { case Schema.Number(_) => "a number"; case Schema.Choice(os) => "one of " + os.mkString(", "); case Schema.Text => "a short text" }}."
+    var tokens = 0
+    var log = StringBuilder()
+    def attempt(prompt: String, left: Int): Result =
+      val (text, t) = chat.ask(coder, prompt, math.max(n.budget, 1500))
+      tokens += t
+      val code = codeOf(text)
+      log ++= s"--- program\n$code\n"
+      Prog.run(code, inputs) match
+        case Right(done) =>
+          val value = valueOf(done.value, n.schema)
+          log ++= s"--- value ${Prog.show(done.value)}\n"
+          if value == Value.Absent && left > 0 then attempt(prompt + s"\n\nYour program gave ${Prog.show(done.value)}, which is not ${n.schema}. Fix it.", left - 1)
+          else Result(n.id, if value == Value.Absent then Status.Failed else Status.Proved, value, Nil, tokens, log.toString)
+        case Left(why) =>
+          log ++= s"--- error $why\n"
+          if left > 0 then attempt(prompt + s"\n\nYour program:\n$code\nfailed: $why. Write a corrected program.", left - 1)
+          else Result(n.id, Status.Failed, Value.Absent, Nil, tokens, log.toString)
+    attempt(first, 2)
+
+  /** the program in a model's reply: the first fenced block, else the whole text */
+  private def codeOf(text: String): String =
+    val i = text.indexOf("```")
+    if i < 0 then text.trim
+    else
+      val rest = text.substring(i + 3)
+      val body = rest.dropWhile(_ != '\n').drop(1)
+      val end = body.indexOf("```")
+      (if end < 0 then body else body.substring(0, end)).trim
+
+  private def valueOf(v: Prog.V, s: Schema): Value = (v, s) match
+    case (Prog.I(i), _) => Value.Num(i.toDouble)
+    case (Prog.F(f), _) => Value.Num(f)
+    case (Prog.B(b), _) => Value.Num(if b then 1 else 0)
+    case (Prog.Q(a, d), _) => Value.Num(a.toDouble / d.toDouble)
+    case (Prog.S(t), Schema.Number(_)) => read(t, s)
+    case (x, Schema.Number(_)) => read(Prog.show(x), s)
+    case (x, _) => read("Answer: " + Prog.show(x), s)
 
   private def ask(s: Schema): String = s match
     case Schema.Number(u) => s"End with 'Answer: <a number${if u.nonEmpty then s" in $u" else ""}>'."

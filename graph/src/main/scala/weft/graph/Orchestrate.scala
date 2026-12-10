@@ -21,6 +21,10 @@ object Planning:
       |how: "model" (a small model does the goal; it sees the original problem and the results of the deps),
       |     "calc" (the goal is an arithmetic expression over earlier results written $id, e.g. "($n1 + 5) / $n2 * 100"; exact;
       |            + - * / ^ ( ) sqrt ln exp abs min max),
+      |     "prog" (a small model WRITES a Python program for the goal and a machine RUNS it, exactly: use it for anything
+      |            procedural or combinatorial — simulate a loop or a hash table, count cases, number theory, bit and address
+      |            arithmetic, search a small space, a logic puzzle by trying all assignments — never simulate such things by "model";
+      |            the goal says WHAT to compute, in words, with the numbers; deps are available to it as variables named by id),
       |     "vote" (the deps compute the same quantity in different ways; the majority or the median is taken),
       |     "pick" (the value of the last dep).
       |schema: number | text | choice:a,b,c.
@@ -29,8 +33,7 @@ object Planning:
       |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
       |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
-      |Use "model" nodes to READ the problem (extract a quantity, choose or apply a formula, simulate a short procedure
-      |step by step); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
+      |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
       |independent routes (different methods) and "vote". Each model node is small and self-contained: one fact or one step.
       |
       |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
@@ -38,7 +41,11 @@ object Planning:
       |{"id":"cost","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the variable cost per unit"},
       |{"id":"fixed","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the fixed costs"},
       |{"id":"units","kind":"derive","how":"calc","deps":["price","cost","fixed"],"schema":"number","goal":"$fixed/($price-$cost)"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["units"],"schema":"number","goal":""}]}""".stripMargin
+      |{"id":"ans","kind":"answer","how":"pick","deps":["units"],"schema":"number","goal":""}]}
+      |
+      |Example, problem "A program: x = 64; repeat 22 times: if x is even then x = x / 2 else x = x * 5 + 1; then print x":
+      |{"nodes":[{"id":"run","kind":"derive","how":"prog","deps":[],"schema":"number","goal":"start x = 64; 22 times: if x is even x = x//2 else x = x*5+1; the final x"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
 

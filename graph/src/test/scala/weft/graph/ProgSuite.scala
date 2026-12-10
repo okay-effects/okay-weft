@@ -1,0 +1,69 @@
+package weft.graph
+
+class ProgSuite extends munit.FunSuite:
+  private def val_(src: String): String = Prog.run(src).fold(e => s"ERROR: $e", d => Prog.show(d.value))
+
+  test("arithmetic is exact: big integers, floor division, modulo of negatives, powers") {
+    assertEquals(val_("2**100"), "1267650600228229401496703205376")
+    assertEquals(val_("(-7) // 2"), "-4")
+    assertEquals(val_("(-7) % 3"), "2")
+    assertEquals(val_("pow(23, 360, 7)"), "1")
+    assertEquals(val_("7 / 2"), "3.5")
+  }
+
+  test("loops, conditionals, functions, answer and the last expression") {
+    assertEquals(val_("x = 0\nfor i in range(10):\n    if i % 2 == 0:\n        x += i\nanswer = x"), "20")
+    assertEquals(val_("def f(n):\n    return 1 if n < 2 else n * f(n - 1)\nf(20)"), "2432902008176640000")
+    assertEquals(val_("x = 64\nfor _ in range(22):\n    if x % 2 == 0:\n        x = x // 2\n    else:\n        x = x * 5 + 1\nprint(x)"), "3")
+    assertEquals(val_("i = 0\nwhile True:\n    i += 3\n    if i > 10: break\ni"), "12")
+  }
+
+  test("the loop-count and counting tasks") {
+    val expected = (for i <- 0 until 16; j <- i until 16 if (i + j) % 4 == 2 yield 1).sum
+    assertEquals(val_("count = 0\nfor i in range(0, 16):\n    for j in range(i, 16):\n        if (i + j) % 4 == 2:\n            count += 1\ncount"), expected.toString)
+  }
+
+  test("comprehensions, sorting, dictionaries, sets, slicing, strings") {
+    assertEquals(val_("sum([x * x for x in range(1, 11) if x % 2])"), "165")
+    assertEquals(val_("sorted([3, 1, 2], reverse=True)"), "[3, 2, 1]")
+    assertEquals(val_("d = {}\nfor w in 'a b a c a b'.split():\n    d[w] = d.get(w, 0) + 1\nd"), "{'a': 3, 'b': 2, 'c': 1}")
+    assertEquals(val_("len({x % 5 for x in range(100)})"), "5")
+    assertEquals(val_("[1, 2, 3, 4, 5][1:4]"), "[2, 3, 4]")
+    assertEquals(val_("'-'.join(['a', 'b'])"), "a-b")
+    assertEquals(val_("xs = []\nxs.append(3)\nxs.append(4)\nxs"), "[3, 4]")
+  }
+
+  test("itertools, math, fractions") {
+    assertEquals(val_("len(list(permutations(range(5))))"), "120")
+    assertEquals(val_("len(list(combinations(range(6), 3)))"), "20")
+    assertEquals(val_("from math import comb\ncomb(10, 3)"), "120")
+    assertEquals(val_("math.sqrt(16)"), "4.0")
+    assertEquals(val_("Fraction(1, 3) + Fraction(1, 6)"), "1/2")
+    assertEquals(val_("from fractions import Fraction\nFraction(3, 4) * 2"), "3/2")
+  }
+
+  test("a hash table with linear probing, written as a program") {
+    val src =
+      """size = 19
+        |table = [None] * size
+        |last = None
+        |for k in [886, 321, 133, 883, 89, 901, 145, 102, 728, 616, 556]:
+        |    i = k % size
+        |    while table[i] is not None:
+        |        i = (i + 1) % size
+        |    table[i] = k
+        |    last = i
+        |answer = last""".stripMargin
+    assert(Prog.run(src).isRight, Prog.run(src).toString)
+  }
+
+  test("errors are said, and a program that runs too long is stopped") {
+    assert(val_("1 / 0").startsWith("ERROR"))
+    assert(val_("x = ").startsWith("ERROR"))
+    assert(val_("while True:\n    pass").contains("out of steps"))
+    assert(val_("y").contains("not defined"))
+  }
+
+  test("the values the programs are given") {
+    assertEquals(Prog.run("a * b", Map("a" -> Prog.I(6), "b" -> Prog.I(7))).map(d => Prog.show(d.value)), Right("42"))
+  }

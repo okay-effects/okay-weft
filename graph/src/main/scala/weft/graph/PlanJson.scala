@@ -25,6 +25,7 @@ object PlanJson:
           val deps = n.field("deps").map(_.list.map(d => Id(d.string)).toList).getOrElse(Nil)
           val how = n.field("how").map(_.string.toLowerCase).getOrElse("model") match
             case "model" => How.Model("executor")
+            case "prog" => How.Tool("prog")
             case "orchestrator" => How.Model("orchestrator")
             case "calc" => How.Tool("calc")
             case h @ ("vote" | "pick") => How.Code(h)
@@ -34,7 +35,7 @@ object PlanJson:
             case Some(Json.Str(s)) => schemaOf(s, "", Nil)
             case Some(o) => schemaOf(o("type").string, o.field("unit").map(_.string).getOrElse(""),
               o.field("options").map(_.list.map(_.string).toList).getOrElse(Nil))
-          val budget = n.field("budget").map(_.int).getOrElse(if how == How.Model("executor") then executorBudget else 0)
+          val budget = n.field("budget").map(_.int).getOrElse(if how == How.Model("executor") || how == How.Tool("prog") then executorBudget else 0)
           Node(id, kind, n.field("goal").map(_.string).getOrElse(""), deps, schema, budget, how)
         }
         Right(Plan(nodes))
