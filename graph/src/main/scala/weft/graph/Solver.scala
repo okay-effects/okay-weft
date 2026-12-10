@@ -93,7 +93,7 @@ object Solver:
               val (text, tk) = executor.ask(thinker, ctx, 3500)
               tokens += tk
               val why = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("why:")).map(_.trim.drop(4).trim).getOrElse("")
-              val v = remote.read(text, Schema.Text)
+              val v = RemoteExec.read(text, Schema.Text)
               val agreed = if kind == "verify" then
                 if Hybrid.canon(v) == Hybrid.canon(Value.Str(str(o, "claim"))) then "agrees with the claim" else "DIFFERS from the claim"
               else ""

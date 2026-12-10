@@ -67,7 +67,8 @@ class ExactSuite extends munit.FunSuite:
 
   test("the engine answers a calc node through the Exact effect: a handler around it sees every call") {
     import okay.scala3.*
-    type App[X] = (Exec + Exact + Store + Planner)[X]
+    type App[X] = (Exec + Write + Exact + Store + Planner)[X]
+    type WESP[X] = (Write + Exact + Store + Planner)[X]
     type ESP[X] = (Exact + Store + Planner)[X]
     type SP[X] = (Store + Planner)[X]
     type P[X] = Planner[X]
@@ -86,7 +87,35 @@ class ExactSuite extends munit.FunSuite:
     val st = new Store.Memory
     val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
       Exact.handler[ESP, SP, Outcome](Exact.Registry(Vector(counting)))(
-        Exec.handler[App, ESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1)))))))
+        Write.handler[WESP, ESP, Outcome](Write.none)(
+          Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
     assertEquals(out.answer.map(_.value), Some(Value.Num(42.5)))
     assertEquals(seen.toList, List("6 * 7", "$a + 0.5"))
+  }
+
+  test("a prog node: the engine asks for a source (Write), runs it (Exact), tells the refusal back, and takes the value") {
+    import okay.scala3.*
+    type App[X] = (Exec + Write + Exact + Store + Planner)[X]
+    type WESP[X] = (Write + Exact + Store + Planner)[X]
+    type ESP[X] = (Exact + Store + Planner)[X]
+    type SP[X] = (Store + Planner)[X]
+    type P[X] = Planner[X]
+    val asked = scala.collection.mutable.Buffer.empty[Write.Request]
+    // the first source does not parse, the second is right
+    val writer: Write.Host = rs => rs.map { r =>
+      asked += r
+      if r.history.isEmpty then Write.Reply("```python\nanswer = (\n```", 10) else Write.Reply("```python\nanswer = 6 * 7\n```", 12) }
+    val noExec: Exec.Host = jobs => jobs.map(j => Result(j.node.id, Status.Proved, j.inputs.values.head.value, Nil, 0, "picked"))
+    val plan = Plan(Vector(
+      Node(Id("p"), Kind.Derive, "six times seven", Nil, Schema.Number(""), 0, How.Tool("prog")),
+      Node(Id("ans"), Kind.Answer, "", List(Id("p")), Schema.Number(""), 0, How.Code("pick"))))
+    val st = new Store.Memory
+    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
+      Exact.handler[ESP, SP, Outcome](Exact.standard)(
+        Write.handler[WESP, ESP, Outcome](writer)(
+          Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
+    assertEquals(out.answer.map(_.value), Some(Value.Num(42.0)))
+    assertEquals(asked.size, 2)
+    assert(asked(1).history.contains("was refused"), asked(1).history)
+    assertEquals(out.results(Id("p")).tokens, 22)
   }

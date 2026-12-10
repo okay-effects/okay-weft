@@ -75,7 +75,7 @@ final case class Outcome(plan: Plan, results: Map[Id, Result], ending: Ending, s
  * not run; each result is stored; after a level the orchestrator may extend the plan (an extension the rules refuse is
  * dropped and counted); it ends with an answer, or when nothing is left to run, or out of tokens or rounds. */
 object Engine:
-  def run[R[_]](plan0: Plan, limits: Limits = Limits())(using In[Exec, R], In[Exact, R], In[Store, R], In[Planner, R]): Outcome ! R =
+  def run[R[_]](plan0: Plan, limits: Limits = Limits())(using In[Exec, R], In[Write, R], In[Exact, R], In[Store, R], In[Planner, R]): Outcome ! R =
     val first = plan0.check(limits)
     if first.nonEmpty then pure(Outcome(plan0, Map.empty, Ending.Rejected(first), 0, 0, 0, Nil))
     else loop[R](plan0, limits, Map.empty, 0, 0, 0, Nil)
@@ -83,7 +83,7 @@ object Engine:
   private def failed(n: Node, why: String): Result = Result(n.id, Status.Failed, Value.Absent, Nil, 0, why)
 
   private def loop[R[_]](plan: Plan, limits: Limits, done: Map[Id, Result], spent: Int, rounds: Int, ext: Int,
-      refused: List[List[Violation]])(using In[Exec, R], In[Exact, R], In[Store, R], In[Planner, R]): Outcome ! R =
+      refused: List[List[Violation]])(using In[Exec, R], In[Write, R], In[Exact, R], In[Store, R], In[Planner, R]): Outcome ! R =
     def end(e: Ending) = pure[Outcome, R](Outcome(plan, done, e, spent, rounds, ext, refused))
     val waiting = plan.nodes.filterNot(n => done.contains(n.id))
     // a node whose dependency Failed does not run: it Failed too
@@ -117,14 +117,18 @@ object Engine:
   /** A LEVEL'S JOBS, each where it belongs: a node whose subsystem takes its goal as the source (calc) is answered here,
    * by `Exact.Run` — an operation of the program, so a handler around the engine sees every one (audit, a budget, a
    * cache, a journal); the others go to `Exec` in one batch, as before. The results are in the jobs' order. */
-  private def dispatch[R[_]](jobs: Vector[Job])(using In[Exec, R], In[Exact, R]): Vector[Result] ! R =
+  private def dispatch[R[_]](jobs: Vector[Job])(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
     Exact.systems[R].flatMap { langs =>
       val direct = langs.filter(_.writing == Writing.Direct).map(_.name).toSet
+      val written = langs.filter(_.writing.isInstanceOf[Writing.Written]).map(_.name).toSet
       def isDirect(j: Job) = j.node.how match { case How.Tool(n) => direct(n); case _ => false }
-      val (mine, others) = jobs.partition(isDirect)
+      def isWritten(j: Job) = j.node.how match { case How.Tool(n) => written(n); case _ => false }
+      val (mine, rest) = jobs.partition(isDirect)
+      val (writing, others) = rest.partition(isWritten)
       val viaExec: Vector[Result] ! R = if others.isEmpty then pure(Vector.empty) else Exec.run[R](others)
       mine.foldLeft(pure(Vector.empty[Result]): Vector[Result] ! R)((acc, j) => acc.flatMap(rs => solve[R](j).map(rs :+ _)))
-        .flatMap(solved => viaExec.map(ran => (solved ++ ran).sortBy(r => jobs.indexWhere(_.node.id == r.id)))) }
+        .flatMap(solved => Written.solve[R](writing, langs).flatMap(wrote => viaExec.map(ran =>
+          (solved ++ wrote ++ ran).sortBy(r => jobs.indexWhere(_.node.id == r.id))))) }
 
   /** one calc-like node: its goal is the source, its dependencies' values the inputs */
   private def solve[R[_]](j: Job)(using In[Exact, R]): Result ! R =
@@ -142,7 +146,7 @@ object Engine:
       case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message) }
 
   /** a level's jobs run; those whose result does not fit its schema run again (up to `retries`), then Failed */
-  private def attempt[R[_]](jobs: Vector[Job], limits: Limits)(using In[Exec, R], In[Exact, R]): Vector[Result] ! R =
+  private def attempt[R[_]](jobs: Vector[Job], limits: Limits)(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
     dispatch[R](jobs).flatMap { got =>
       val checked = jobs.zip(got).map((j, r) => (j, r, r.id == j.node.id && (r.status == Status.Failed || j.node.schema.accepts(r.value))))
       val bad = checked.filter(!_._3).map(_._1)

@@ -27,9 +27,26 @@ final class Chat(val endpoint: String, val model: String, val grammar: Option[St
 /** THE EXECUTORS (SPEC §17.3 handler of `Exec`): a model node asks `chat` with the problem, the node's goal and the results
  * of its dependencies, and reads the answer by the node's schema; a `calc` node is computed; `vote` and `pick` are
  * functions over the dependencies' values. A level's model nodes run at once. */
-final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exact.standard) extends Exec.Host:
+final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exact.standard) extends Exec.Host, Write.Host:
+  import RemoteExec.read
   private val system = "You are an executor: one small step of a larger plan. Do exactly the step asked, using the known " +
     "results given; be brief and careful. End with a line 'Answer: <value>' and nothing after it."
+
+  /** the sources the engine asks for (`Write`): one model call each, a level's at once */
+  def ask(rs: Vector[Write.Request]): Vector[Write.Reply] =
+    val out = new Array[Write.Reply](rs.length)
+    val ts = rs.indices.map { i => Thread(new Runnable { def run(): Unit =
+      out(i) = try
+        val r = rs(i)
+        val known = r.variables.map((k, v) => s"$k = $v").mkString("\n")
+        val user = s"Problem:\n$problem\n\nYour step: ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
+          s"\nThe value must be ${r.expect}." + r.history
+        val (text, t) = chat.ask(r.system, user, r.budget)
+        Write.Reply(text, t)
+      catch case e: Exception => Write.Reply(s"# no source: ${e.getMessage}", 0) }) }
+    ts.foreach(_.start())
+    ts.foreach(_.join())
+    out.toVector
 
   def run(jobs: Vector[Job]): Vector[Result] =
     val out = new Array[Result](jobs.length)
@@ -140,15 +157,6 @@ final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exac
     case Value.Str(s) => s
     case Value.Absent => "(none)"
 
-  /** the value a reply gives by a schema; `Absent` when it gives none */
-  def read(text: String, s: Schema): Value =
-    val tail = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("answer:")).map(_.trim.drop(7).trim).getOrElse(text.trim)
-    s match
-      case Schema.Number(_) =>
-        """-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?""".r.findAllIn(tail.replace(",", "")).toList.lastOption.flatMap(_.toDoubleOption).fold(Value.Absent: Value)(Value.Num(_))
-      case Schema.Choice(os) => os.find(o => tail.toLowerCase.contains(o.toLowerCase)).fold(Value.Absent: Value)(Value.Str(_))
-      case Schema.Text => if tail.isEmpty then Value.Absent else Value.Str(tail.stripPrefix("**").stripSuffix("**").trim)
-
   /** the majority among numbers equal to 3 digits (else the median), or among words */
   private def vote(vs: Vector[Value]): Value =
     val xs = vs.collect { case Value.Num(x) => x }
@@ -164,3 +172,14 @@ final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exac
 object Chat:
   /** a planner run by Weft (`weft/<repo>` at okay-mlx's gateway) is decoded under the plan grammar; others cannot be */
   def grammarFor(model: String): Option[String] = if model.startsWith("weft/") then Some("plan") else None
+
+object RemoteExec:
+  /** the value a reply gives by a schema; `Absent` when it gives none */
+  def read(text: String, s: Schema): Value =
+    val tail = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("answer:")).map(_.trim.drop(7).trim).getOrElse(text.trim)
+    s match
+      case Schema.Number(_) =>
+        """-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?""".r.findAllIn(tail.replace(",", "")).toList.lastOption.flatMap(_.toDoubleOption).fold(Value.Absent: Value)(Value.Num(_))
+      case Schema.Choice(os) => os.find(o => tail.toLowerCase.contains(o.toLowerCase)).fold(Value.Absent: Value)(Value.Str(_))
+      case Schema.Text => if tail.isEmpty then Value.Absent else Value.Str(tail.stripPrefix("**").stripSuffix("**").trim)
+

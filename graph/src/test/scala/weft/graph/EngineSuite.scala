@@ -3,7 +3,8 @@ package weft.graph
 import okay.scala3.*
 
 class EngineSuite extends munit.FunSuite:
-  type App[X] = (Exec + Exact + Store + Planner)[X]
+  type App[X] = (Exec + Write + Exact + Store + Planner)[X]
+  type WESP[X] = (Write + Exact + Store + Planner)[X]
   type ESP[X] = (Exact + Store + Planner)[X]
   type SP[X] = (Store + Planner)[X]
   type P[X] = Planner[X]
@@ -21,7 +22,8 @@ class EngineSuite extends munit.FunSuite:
     val st = new Store.Memory
     val out = run(Planner.handler[P, Pure, Outcome](pl)(Store.handler[SP, P, Outcome](st)(
       Exact.handler[ESP, SP, Outcome](Exact.standard)(
-        Exec.handler[App, ESP, Outcome](ex)(Engine.run[App](p, limits))))))
+        Write.handler[WESP, ESP, Outcome](Write.none)(
+          Exec.handler[App, WESP, Outcome](ex)(Engine.run[App](p, limits)))))))
     (out, st)
 
   private def scripted(f: Job => Result): (Exec.Host, scala.collection.mutable.Buffer[Vector[Job]]) =

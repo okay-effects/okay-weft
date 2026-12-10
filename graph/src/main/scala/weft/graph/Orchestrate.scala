@@ -76,16 +76,19 @@ object Planning:
         (r2, t1 + t2)
 
 object Run:
-  type App[X] = (Exec + Exact + Store + Planner)[X]
+  type App[X] = (Exec + Write + Exact + Store + Planner)[X]
+  type WESP[X] = (Write + Exact + Store + Planner)[X]
   type ESP[X] = (Exact + Store + Planner)[X]
   type SP[X] = (Store + Planner)[X]
   type P[X] = Planner[X]
 
   def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
+    val writer = exec match { case w: Write.Host => w; case _ => Write.none }
     val st = new Store.Memory
     val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
       Exact.handler[ESP, SP, Outcome](Exact.standard)(
-        Exec.handler[App, ESP, Outcome](exec)(Engine.run[App](plan, limits))))))
+        Write.handler[WESP, ESP, Outcome](writer)(
+          Exec.handler[App, WESP, Outcome](exec)(Engine.run[App](plan, limits)))))))
     (out, st)
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
