@@ -1,0 +1,24 @@
+package weft.graph
+
+class SolverSuite extends munit.FunSuite:
+  import Solver.*
+
+  test("the controller's reply is read as an action, in prose or in a fence") {
+    assert(action("""{"do":"think","goal":"what is 2+2"}""").isRight)
+    assert(action("Sure.\n```json\n{\"do\":\"compute\",\"goal\":\"count\"}\n```").isRight)
+    assert(action("""{"do":"answer","value":4}""").isRight)
+  }
+
+  test("a reply that is no action says why") {
+    assert(action("I think it is 4").isLeft)
+    assert(action("""{"do":"fly"}""").isLeft)
+    assert(action("{not json}").isLeft)
+  }
+
+  test("the notes are short lines, one a step") {
+    val ns = Vector(Note(1, "think", "q" * 400, Value.Num(8), "by a formula"), Note(2, "verify", "q", Value.Str("8"), "agrees"))
+    val s = notes(ns)
+    assertEquals(s.linesIterator.size, 2)
+    assert(s.length < 500, s.length)
+    assertEquals(notes(Vector.empty), "(none yet)")
+  }

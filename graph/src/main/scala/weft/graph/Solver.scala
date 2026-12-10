@@ -1,0 +1,155 @@
+package weft.graph
+
+import okay.effects.json.Json
+
+import java.nio.file.{Files, Path}
+
+/** A MODEL THAT CHOOSES ITS OWN WAY (SPEC §17.13). A plan fixed in advance by a planner that has not yet seen the problem
+ * worked, loses to one long chain of thought where the problem is read and a formula chosen (RESULTS.md). The
+ * monolith's strength is one flow that keeps what it learned; its weakness is a context that only grows. Here ONE
+ * controller model keeps a SHORT context — the problem and a few lines of notes, one per step — and each step it chooses
+ * the instrument:
+ *   think   a full chain of thought on a focused question (no "be brief": the model reasons as far as it needs); only a
+ *           conclusion and one line of why come back, the whole reasoning goes to the trace;
+ *   compute a program the model writes and a machine runs, exact: counting, iteration, search, number theory;
+ *   verify  a claim re-derived from scratch by a DIFFERENT method, compared exactly with the claim;
+ *   plan    the orchestrator's decomposition, for a problem of many independent parts;
+ *   answer  done.
+ * It may change its mind: a result that disagrees with another is a reason for a third route, not for the same one
+ * again. The engine, not the model's trust, bounds it: a step cap and a token cap, and an answer no instrument backed is
+ * said so. The choices are data (the notes), so a run teaches (Distill) the next controller which instrument fits which
+ * problem. */
+object Solver:
+  val system: String =
+    """You solve a problem by choosing, step by step, an INSTRUMENT. You keep a short list of notes; you never carry a long
+      |reasoning yourself. Each turn reply with ONE JSON object and nothing else:
+      |  {"do":"think","goal":"<a focused question; one chain of thought answers it>"}
+      |  {"do":"compute","goal":"<what to compute, in words, with the numbers; a program is written and RUN by a machine>"}
+      |  {"do":"verify","claim":"<the answer so far>"}   (re-derived from scratch by a different method and compared)
+      |  {"do":"plan","goal":"<the problem, when it has several independent parts>"}
+      |  {"do":"answer","value":"<the final answer, the value only>"}
+      |Choose by the kind of work:
+      |- reading a situation, choosing a formula, a derivation, a unit conversion: think (one question, the whole problem is
+      |  fine for a short one).
+      |- counting cases, simulating a loop or a process, number theory, modular arithmetic, exhaustive search, bit/address
+      |  arithmetic: compute. A machine does these exactly; a model reasoning in its head does not.
+      |- after a result: if you are not sure of it, or two notes differ, get an independent result with a DIFFERENT instrument
+      |  (a think answer is checked by compute, a compute answer by think), then decide. Do not repeat the same instrument on
+      |  the same question hoping for another answer.
+      |- when a note shows you were wrong, say so by your next step: change the question or the instrument.
+      |- answer as soon as the result is solid: two routes agree, or one exact computation. Do not spend steps for nothing.
+      |Answer with the value alone (a number, or the word asked for).""".stripMargin
+
+  private val thinker = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
+    "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'."
+
+  final case class Note(step: Int, instrument: String, ask: String, value: Value, why: String)
+
+  /** the controller's reply as an action, or why it is not one */
+  def action(text: String): Either[String, Json] =
+    val i = text.indexOf('{'); val j = text.lastIndexOf('}')
+    if i < 0 || j < i then Left("no JSON object") else
+      try
+        val o = Json.fromText(text.substring(i, j + 1))
+        o.field("do").collect { case Json.Str(s) if Set("think", "compute", "verify", "plan", "answer")(s) => o }
+          .toRight("do is think, compute, verify, plan or answer")
+      catch case e: Exception => Left(s"not JSON: ${e.getMessage.take(80)}")
+
+  private def str(o: Json, k: String): String = o.field(k).collect { case Json.Str(s) => s; case Json.Num(n) => n.toString }.getOrElse("")
+
+  def notes(ns: Vector[Note]): String =
+    if ns.isEmpty then "(none yet)"
+    else ns.map(n => s"[${n.step}] ${n.instrument}: ${n.ask.take(160)} -> ${Hybrid.text(n.value).take(120)}" +
+      (if n.why.nonEmpty then s" (${n.why.take(160)})" else "")).mkString("\n")
+
+  final case class Run(answer: String, steps: Vector[Note], tokens: Int, ending: String)
+
+  /** one problem: the controller picks instruments until it answers or the caps are met */
+  def solve(controller: Chat, executor: Chat, planner: Chat, problem: String, maxSteps: Int = 6, tokenCap: Int = 30000): Run =
+    var ns = Vector.empty[Note]; var tokens = 0; var step = 0
+    var told = ""
+    var result: Option[Run] = None
+    val remote = new RemoteExec(executor, problem)
+    def finish(a: String, how: String) = result = Some(Run(a, ns, tokens, how))
+    while result.isEmpty do
+      step += 1
+      if step > maxSteps || tokens > tokenCap then
+        // no answer chosen: what the notes agree on, else the last value
+        val d = Hybrid.decide(ns.reverse.map(n => n.instrument -> n.value).toList)
+        finish(d.answer, if step > maxSteps then "out of steps" else "out of tokens")
+      else
+        val (reply, t) = controller.ask(system, s"Problem:\n$problem\n\nNotes so far:\n${notes(ns)}\n$told\nYour next step:", 400)
+        tokens += t; told = ""
+        action(reply) match
+          case Left(why) => told = s"\n(Your last reply was not an action: $why. Reply with one JSON object.)\n"
+          case Right(o) => str(o, "do") match
+            case "answer" =>
+              val v = str(o, "value")
+              finish(v, if ns.nonEmpty then "answered" else "answered unaided")
+            case kind @ ("think" | "verify") =>
+              val goal = if kind == "think" then str(o, "goal")
+                else s"Solve the problem from scratch by a DIFFERENT method than the claim `${str(o, "claim")}` came from, and say what you get."
+              val ctx = s"Problem:\n$problem\n\n" + (if kind == "think" && ns.nonEmpty then s"Known so far:\n${notes(ns)}\n\n" else "") + s"Question: $goal"
+              val (text, tk) = executor.ask(thinker, ctx, 3500)
+              tokens += tk
+              val why = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("why:")).map(_.trim.drop(4).trim).getOrElse("")
+              val v = remote.read(text, Schema.Text)
+              val agreed = if kind == "verify" then
+                if Hybrid.canon(v) == Hybrid.canon(Value.Str(str(o, "claim"))) then "agrees with the claim" else "DIFFERS from the claim"
+              else ""
+              ns = ns :+ Note(step, kind, goal, v, (agreed + " " + why).trim)
+            case "compute" =>
+              val node = Node(Id(s"s$step"), Kind.Derive, str(o, "goal"), Nil, Schema.Text, 1500, How.Tool("prog"))
+              val r = remote.run(Vector(Job(node, Map.empty, 0))).head
+              tokens += r.tokens
+              ns = ns :+ Note(step, "compute", node.goal, r.value,
+                if r.status == Status.Failed then "the program failed: " + r.trace.takeRight(160) else "run by a machine, exact")
+            case "plan" =>
+              val (p, pt) = try Planning.plan(planner, str(o, "goal").ifEmpty(problem)) catch case e: Exception => (Left(e.getMessage), 0)
+              tokens += pt
+              p match
+                case Right(plan) =>
+                  val (out, _) = weft.graph.Run.execute(plan, remote, Planning.limits)
+                  tokens += out.spent
+                  ns = ns :+ Note(step, "plan", str(o, "goal"), out.answer.map(_.value).getOrElse(Value.Absent), "by decomposition")
+                case Left(why) => ns = ns :+ Note(step, "plan", str(o, "goal"), Value.Absent, s"no plan: ${why.take(100)}")
+            case other => told = s"\n(unknown action $other)\n"
+    result.get
+
+  extension (s: String) private def ifEmpty(t: String): String = if s.trim.isEmpty then t else s
+
+@main def agentic(controllerEndpoint: String, controllerModel: String, execEndpoint: String, execModel: String,
+    tasksFile: String, out: String, limit: String = "1000"): Unit =
+  val controller = new Chat(controllerEndpoint, controllerModel)
+  val planner = new Chat(controllerEndpoint, controllerModel, Chat.grammarFor(controllerModel))
+  val exec = new Chat(execEndpoint, execModel)
+  val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
+    val j = Json.fromText(l); (j("id").string, j("prompt").string) }
+  val outPath = Path.of(out)
+  val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
+    .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
+  val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+  val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  val trace = sys.env.get("ORCH_TRACE").map(f => Files.newBufferedWriter(Path.of(f),
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  var answered = 0
+  for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
+    val t0 = System.nanoTime()
+    val seen = scala.collection.mutable.ArrayBuffer.empty[Json]
+    def tap(role: String)(s: String, u: String, r: String): Unit = seen.synchronized {
+      seen += Json.obj("role" -> Json.str(role), "system" -> Json.str(s), "user" -> Json.str(u), "reply" -> Json.str(r)) }
+    val r = try Solver.solve(controller.tapped(tap("controller")), exec.tapped(tap("executor")), planner.tapped(tap("planner")), problem)
+      catch case e: Exception => Solver.Run("", Vector.empty, 0, s"error: ${e.getMessage}")
+    if r.answer.nonEmpty then answered += 1
+    seen.synchronized { sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() } }
+    trace.foreach { tw => tw.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "ending" -> Json.str(r.ending),
+      "steps" -> Json.Arr(r.steps.map(s => Json.obj("step" -> Json.num(s.step), "instrument" -> Json.str(s.instrument),
+        "ask" -> Json.str(s.ask), "value" -> Json.str(Hybrid.text(s.value)), "why" -> Json.str(s.why)))))
+      .render + "\n"); tw.flush() }
+    w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "tokens" -> Json.num(r.tokens),
+      "planner" -> Json.num(0), "executors" -> Json.num(r.tokens), "nodes" -> Json.num(r.steps.size),
+      "ending" -> Json.str(r.ending)).render + "\n"); w.flush()
+    System.err.println(f"[${n + 1}/${tasks.size}] $id: ${r.answer} (${r.ending}, ${r.steps.map(_.instrument).mkString(">")}, ${r.tokens} tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+  w.close(); sft.foreach(_.close()); trace.foreach(_.close())
+  System.err.println(s"done: $answered answered")
