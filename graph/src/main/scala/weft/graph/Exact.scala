@@ -193,7 +193,9 @@ object ProgSystem extends Subsystem:
     "a small model WRITES a Python program for the goal and a machine RUNS it, exactly: use it for anything procedural or " +
       "combinatorial — simulate a loop or a hash table, count cases, number theory, bit and address arithmetic, search a small " +
       "space, a logic puzzle by trying all assignments, a physics or finance formula with units — never do such things by \"model\"; " +
-      "the goal says WHAT to compute, in words, with the numbers; the results of deps are variables named by their ids",
+      "the goal says WHAT to compute, in words, with the numbers; the results of deps are variables named by their ids. " +
+      "Give it the WHOLE self-contained computation up to the quantity the problem asks for, with every given number in the goal " +
+      "— never one sub-step to be finished by calc: the program is better at the whole than at a piece",
     Writing.Written(
       "You write Python programs that compute exactly what is asked; a program is run by a machine, so do not compute by hand. " +
         "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +

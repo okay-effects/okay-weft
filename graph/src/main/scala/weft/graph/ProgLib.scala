@@ -150,7 +150,7 @@ final class Lib(m: Machine):
     b("min")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) < 0 then y else x).getOrElse(err("min of nothing")) }),
     b("max")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) > 0 then y else x).getOrElse(err("max of nothing")) }),
     b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case x => I(int(x).abs) }),
-    b("__fmt")(a => S(format(a.head, a(1) match { case S(t) => t; case _ => "" }))), b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
+    b("__fmt")(a => S(format(a.head, a(1) match { case S(t) => t; case _ => "" }))), b("format")(a => S(format(a.head, a.lift(1).map { case S(t) => t; case _ => "" }.getOrElse("")))), b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
     b("pow")(a => if a.length == 3 then I(int(a.head).modPow(int(a(1)), int(a(2)))) else m.binary("**", a.head, a(1))),
     b("int")(a => a.head match
       case S(s) => (if a.length > 1 then scala.util.Try(BigInt(s.trim, int(a(1)).toInt)) else scala.util.Try(BigInt(s.trim))).toOption.map(I(_)).getOrElse(err(s"invalid int `$s`"))

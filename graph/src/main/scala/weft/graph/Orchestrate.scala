@@ -28,6 +28,8 @@ object Planning:
       |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
       |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
+      |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its goal, so that its value is the
+      |answer's value (a unit conversion or rounding asked for is part of the goal); do not split one computation between prog and calc.
       |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
       |independent routes (different methods) and "vote". Each model node is small and self-contained: one fact or one step.
       |
@@ -74,14 +76,16 @@ object Planning:
         (r2, t1 + t2)
 
 object Run:
-  type App[X] = (Exec + Store + Planner)[X]
+  type App[X] = (Exec + Exact + Store + Planner)[X]
+  type ESP[X] = (Exact + Store + Planner)[X]
   type SP[X] = (Store + Planner)[X]
   type P[X] = Planner[X]
 
   def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
     val st = new Store.Memory
     val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
-      Exec.handler[App, SP, Outcome](exec)(Engine.run[App](plan, limits)))))
+      Exact.handler[ESP, SP, Outcome](Exact.standard)(
+        Exec.handler[App, ESP, Outcome](exec)(Engine.run[App](plan, limits))))))
     (out, st)
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,

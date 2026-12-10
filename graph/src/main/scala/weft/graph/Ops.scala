@@ -29,7 +29,8 @@ object Ops:
     d.savePlan(plan, problem); status(d, "running", "nodes" -> Json.num(plan.nodes.size))
     val limits = limitsOf(tokens)
     val out = run(Planner.handler[Run.P, Pure, Outcome](Planner.fixed)(Store.handler[Run.SP, Run.P, Outcome](d)(
-      Exec.handler[Run.App, Run.SP, Outcome](new RemoteExec(m.executor, problem))(Engine.run[Run.App](plan, limits)))))
+      Exact.handler[Run.ESP, Run.SP, Outcome](Exact.standard)(
+        Exec.handler[Run.App, Run.ESP, Outcome](new RemoteExec(m.executor, problem))(Engine.run[Run.App](plan, limits))))))
     val res = Json.obj("run" -> Json.str(d.dir.getFileName.toString), "ending" -> Json.str(out.ending.toString),
       "answer" -> out.answer.map(a => Render.value(a.value)).getOrElse(Json.Null),
       "tokens" -> Json.obj("planner" -> Json.num(plannerTokens), "executors" -> Json.num(out.spent)),

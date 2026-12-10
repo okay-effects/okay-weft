@@ -82,3 +82,20 @@ class ProgSuite extends munit.FunSuite:
     assertEquals(val_("'%d items at %.2f' % (3, 2.5)"), "3 items at 2.50")
     assertEquals(val_("f'{1 + 2} and {{x}}'"), "3 and {x}")
   }
+
+  test("the usual ways a small model rounds to significant digits") {
+    val head = "import math\nI = 18.20533227218464\n"
+    val idioms = List(
+      "answer = round(I, -int(math.floor(math.log10(abs(I)))) + 1)",
+      "answer = float(f'{I:.2g}')",
+      "answer = float('%.2g' % I)",
+      "from math import floor, log10\nanswer = round(I, 1 - int(floor(log10(abs(I)))))",
+      "answer = round(I, 2)",
+      "answer = float(format(I, '.2g'))",
+      "answer = math.floor(I * 10 + 0.5) / 10",
+      "answer = round(I)")
+    idioms.foreach { i =>
+      val r = val_(head + i)
+      assert(!r.startsWith("ERROR") && r.toDouble > 17.9 && r.toDouble < 18.3, s"$i -> $r")
+    }
+  }

@@ -64,3 +64,29 @@ class ExactSuite extends munit.FunSuite:
     assert(reg.check("calc", "$a + 1", Set.empty).isLeft)
     assert(reg.check("calc", "$a + 1", Set("a")).isRight)
   }
+
+  test("the engine answers a calc node through the Exact effect: a handler around it sees every call") {
+    import okay.scala3.*
+    type App[X] = (Exec + Exact + Store + Planner)[X]
+    type ESP[X] = (Exact + Store + Planner)[X]
+    type SP[X] = (Store + Planner)[X]
+    type P[X] = Planner[X]
+    val seen = scala.collection.mutable.Buffer.empty[String]
+    val counting = new Subsystem:
+      def language = CalcSystem.language
+      def check(s: String, in: Set[String]) = CalcSystem.check(s, in)
+      def run(r: Request) = { seen += r.source; CalcSystem.run(r) }
+    val noExec: Exec.Host = jobs => jobs.map { j =>
+      assert(!j.node.how.isInstanceOf[How.Tool], "calc must not reach Exec")
+      Result(j.node.id, Status.Proved, j.inputs.values.head.value, Nil, 0, "picked") }
+    val n = (i: String, how: How, deps: List[String], goal: String) =>
+      Node(Id(i), Kind.Derive, goal, deps.map(Id(_)), Schema.Number(""), 0, how)
+    val plan = Plan(Vector(n("a", How.Tool("calc"), Nil, "6 * 7"), n("b", How.Tool("calc"), List("a"), "$a + 0.5"),
+      Node(Id("ans"), Kind.Answer, "", List(Id("b")), Schema.Number(""), 0, How.Code("pick"))))
+    val st = new Store.Memory
+    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
+      Exact.handler[ESP, SP, Outcome](Exact.Registry(Vector(counting)))(
+        Exec.handler[App, ESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1)))))))
+    assertEquals(out.answer.map(_.value), Some(Value.Num(42.5)))
+    assertEquals(seen.toList, List("6 * 7", "$a + 0.5"))
+  }
