@@ -100,7 +100,8 @@ lazy val llmBridge = crossProject(JVMPlatform, NativePlatform).crossType(CrossTy
 lazy val graph = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("graph")).dependsOn(core)
   .settings(name := "okay-weft-graph",
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
-    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1", munit.value))
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
+      "io.github.okay-effects" %%% "okay-teach-equations" % "0.1.0", munit.value))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 

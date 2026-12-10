@@ -82,7 +82,7 @@ final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exac
       case None => Result(n.id, Status.Failed, Value.Absent, Nil, 0, s"no subsystem `$name`")
       case Some(sys) => sys.language.writing match
         case Writing.Direct =>
-          val numeric = nums(j).map((k, v) => k -> Datum.Num(v))
+          val numeric = inputs.filter(_._2.isInstanceOf[Datum.Str]) ++ nums(j).map((k, v) => k -> Datum.Num(v))
           sys.run(Request(name, n.goal, numeric, Budget())) match
             case Right(a) => Result(n.id, Status.Proved, valueOf(a.value, n.schema), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
             case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message)

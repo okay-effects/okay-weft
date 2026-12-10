@@ -73,6 +73,55 @@ final class Lib(m: Machine):
       x match { case I(i) if k >= 0 => I(i); case _ => F(BigDecimal(dbl(x)).setScale(k, BigDecimal.RoundingMode.HALF_EVEN).toDouble) }
     case _ => err("round takes one or two arguments")
 
+  private def groups(digits: String): String = digits.reverse.grouped(3).mkString(",").reverse
+
+  /** Python's format spec for a number or text: `[<>^][width][,][.precision][dfgeEs%]` */
+  def format(v: V, spec: String): String =
+    val m = """([<>^])?(\d+)?(,)?(?:\.(\d+))?([dfgeEs%])?""".r.unapplySeq(spec).getOrElse(err(s"unsupported format `$spec`"))
+    val List(align, width, comma, prec, kind) = m
+    val p = Option(prec).map(_.toInt)
+    def sci(x: Double, digits: Int): String = String.format(java.util.Locale.ROOT, "%." + digits + "e", Double.box(x))
+    def fixed(x: Double, digits: Int): String = new java.math.BigDecimal(x).setScale(digits, java.math.RoundingMode.HALF_EVEN).toPlainString
+    val body = Option(kind).getOrElse(if p.isDefined then "g" else "s") match
+      case "s" => Prog.show(v)
+      case "d" => int(v).toString
+      case "f" => fixed(dbl(v), p.getOrElse(6))
+      case "%" => fixed(dbl(v) * 100, p.getOrElse(6)) + "%"
+      case "e" | "E" => sci(dbl(v), p.getOrElse(6))
+      case "g" =>
+        val x = dbl(v); val sig = scala.math.max(1, p.getOrElse(6))
+        if x == 0 then "0"
+        else
+          val bd = new java.math.BigDecimal(x).round(new java.math.MathContext(sig, java.math.RoundingMode.HALF_EVEN))
+          val exp = bd.precision - bd.scale - 1
+          if exp < -4 || exp >= sig then
+            val mant = sci(x, sig - 1).split("e"); mant(0).replaceAll(""""\.?0+$""", "") + "e" + mant(1)
+          else
+            val t = bd.toPlainString
+            if t.contains('.') then t.replaceAll(""""\.?0+$""", "") else t
+    val grouped = if comma != null then
+      val neg = body.startsWith("-"); val u = body.stripPrefix("-"); val (ip, fp) = u.span(_ != '.')
+      (if neg then "-" else "") + groups(ip) + fp
+    else body
+    val w = Option(width).map(_.toInt).getOrElse(0)
+    if grouped.length >= w then grouped
+    else (Option(align).getOrElse(if v.isInstanceOf[S] then "<" else ">")) match
+      case "<" => grouped + " " * (w - grouped.length)
+      case "^" => val l = (w - grouped.length) / 2; " " * l + grouped + " " * (w - grouped.length - l)
+      case _ => " " * (w - grouped.length) + grouped
+
+  /** `'%d items at %.2f' % (n, x)`: the common conversions of the printf style */
+  def printf(f: String, args: List[V]): String =
+    val spec = """%([-+0-9,]*)(?:\.(\d+))?([dfgesi%])""".r
+    var rest = args
+    spec.replaceAllIn(f, mt =>
+      val kind = mt.group(3)
+      if kind == "%" then "%"
+      else
+        val a = rest.headOption.getOrElse(err("not enough arguments for the format")); rest = rest.drop(1)
+        val sp = (if mt.group(2) != null then "." + mt.group(2) else "") + (if kind == "i" then "d" else kind)
+        java.util.regex.Matcher.quoteReplacement(format(a, mt.group(1).filter(_.isDigit).mkString + sp)))
+
   val all: Map[String, V] = Map(
     "math" -> Module("math"), "itertools" -> Module("itertools"), "functools" -> Module("functools"),
     "fractions" -> Module("fractions"), "statistics" -> Module("statistics"),
@@ -92,7 +141,7 @@ final class Lib(m: Machine):
     b("min")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) < 0 then y else x).getOrElse(err("min of nothing")) }),
     b("max")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) > 0 then y else x).getOrElse(err("max of nothing")) }),
     b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case x => I(int(x).abs) }),
-    b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
+    b("__fmt")(a => S(format(a.head, a(1) match { case S(t) => t; case _ => "" }))), b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
     b("pow")(a => if a.length == 3 then I(int(a.head).modPow(int(a(1)), int(a(2)))) else m.binary("**", a.head, a(1))),
     b("int")(a => a.head match
       case S(s) => (if a.length > 1 then scala.util.Try(BigInt(s.trim, int(a(1)).toInt)) else scala.util.Try(BigInt(s.trim))).toOption.map(I(_)).getOrElse(err(s"invalid int `$s`"))

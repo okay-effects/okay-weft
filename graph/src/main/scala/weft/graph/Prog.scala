@@ -65,6 +65,7 @@ object Prog:
   private enum T:
     case Num(s: String)
     case Str(s: String)
+    case FStr(s: String)
     case Id(s: String)
     case Op(s: String)
     case NL
@@ -102,7 +103,15 @@ object Prog:
           else if c.isLetter || c == '_' then
             val st = i
             while i < line.length && (line(i).isLetterOrDigit || line(i) == '_') do i += 1
-            out += T.Id(line.substring(st, i))
+            val word = line.substring(st, i)
+            if (word == "f" || word == "F") && i < line.length && (line(i) == '"' || line(i) == '\'') then
+              val q = line(i); i += 1
+              val sb = StringBuilder()
+              while i < line.length && line(i) != q do { sb += line(i); i += 1 }
+              if i >= line.length then throw Error("unterminated string")
+              i += 1
+              out += T.FStr(sb.toString)
+            else out += T.Id(word)
           else if c == '"' || c == '\'' then
             val q = c; i += 1
             val sb = StringBuilder()
@@ -230,6 +239,31 @@ object Prog:
             Assign(ts.dropRight(1).toList, ts.last)
           case _ => ExprS(e)
 
+    /** an f-string: the text, and each `{expr}` or `{expr:spec}` formatted by `__fmt` */
+    def fstring(s: String): Expr =
+      val parts = scala.collection.mutable.ListBuffer.empty[Expr]
+      val text = StringBuilder()
+      var j = 0
+      def flush(): Unit = if text.nonEmpty then { parts += Lit(S(text.toString)); text.clear() }
+      while j < s.length do
+        if s(j) == '{' && j + 1 < s.length && s(j + 1) == '{' then { text += '{'; j += 2 }
+        else if s(j) == '}' && j + 1 < s.length && s(j + 1) == '}' then { text += '}'; j += 2 }
+        else if s(j) == '{' then
+          val end = s.indexOf('}', j)
+          if end < 0 then throw Error("an f-string `{` is not closed")
+          val inner = s.substring(j + 1, end)
+          val colon = inner.lastIndexOf(':')
+          val (code, spec) = if colon >= 0 && !inner.substring(0, colon).endsWith("!") then (inner.take(colon), inner.drop(colon + 1)) else (inner, "")
+          flush()
+          val sub = new Parser(lex(code.trim) :+ T.NL)
+          parts += Call(Name("__fmt"), List(sub.expr(), Lit(S(spec))), Nil)
+          j = end + 1
+        else { text += s(j); j += 1 }
+      flush()
+      parts.toList match
+        case Nil => Lit(S(""))
+        case h :: t => t.foldLeft(h)((a, b) => Bin("+", Call(Name("str"), List(a), Nil), Call(Name("str"), List(b), Nil)))
+
     def exprList(): Expr =
       val first = if isOp("*") then { p += 1; Star(expr()) } else expr()
       if isOp(",") then
@@ -338,6 +372,7 @@ object Prog:
         else if s.startsWith("0b") then Lit(I(BigInt(s.drop(2), 2)))
         else if s.contains('.') || s.contains('e') || s.contains('E') then Lit(F(s.toDouble))
         else Lit(I(BigInt(s)))
+      case T.FStr(s) => fstring(s)
       case T.Str(s) =>
         var r = s
         while peek.isInstanceOf[T.Str] do r += (next() match { case T.Str(x) => x; case _ => "" })
@@ -649,7 +684,7 @@ object Prog:
         case ("*", L(x, t), I(k)) => if x.length * k > 5_000_000 then throw Error("too large") else L(Vector.fill(k.toInt)(x).flatten, t)
         case ("*", I(k), L(x, t)) => binary("*", b, a)
         case ("*", S(x), I(k)) => S(x * k.toInt)
-        case ("%", S(x), _) => S(x)
+        case ("%", S(x), y) => S(lib.printf(x, y match { case L(vs, true) => vs.toList; case v => List(v) }))
         case ("|", St(x), St(y)) => St(x ++ y)
         case ("&", St(x), St(y)) => St(x.intersect(y))
         case ("-", St(x), St(y)) => St(x -- y)

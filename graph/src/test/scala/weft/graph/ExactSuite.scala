@@ -38,3 +38,29 @@ class ExactSuite extends munit.FunSuite:
   test("the planner's prompt lists exactly the registry") {
     reg.names.foreach(n => assert(Planning.system.contains("\"" + n + "\""), n))
   }
+
+  private def calc(src: String, in: (String, Datum)*) =
+    reg.run(Request("calc", src, in.toMap)).map(a => Datum.show(a.value))
+
+  test("calc is exact: fractions stay fractions, a decimal only when a step must be one") {
+    assertEquals(calc("1/3 + 1/6"), Right("1/2"))
+    assertEquals(calc("0.1 + 0.2"), Right("3/10"))
+    assertEquals(calc("sqrt(16) * 2"), Right("8"))
+    assertEquals(calc("2^100"), Right("1267650600228229401496703205376"))
+    assert(calc("sqrt(2)").exists(_.startsWith("1.41421356")))
+    assert(calc("sin(30°)").exists(_.startsWith("0.5")))
+  }
+
+  test("calc with units: dimensions are checked, the answer in a unit asked for") {
+    assertEquals(calc("5[V] / 100[ohm] in mA"), Right("50"))
+    assertEquals(calc("$v * 2 in km/h", "v" -> Datum.Str("10 m/s")), Right("72"))
+    assert(calc("5[V] + 2[A]").left.exists(_.message.contains("adds")))
+    assert(calc("5[V] in A").isLeft)
+  }
+
+  test("calc inverts an equation for its one unknown") {
+    assertEquals(calc("$total = $price * x + 5", "total" -> Datum.Int(35), "price" -> Datum.Int(6)), Right("5"))
+    assert(reg.check("calc", "x + y = 3", Set.empty).isLeft)
+    assert(reg.check("calc", "$a + 1", Set.empty).isLeft)
+    assert(reg.check("calc", "$a + 1", Set("a")).isRight)
+  }

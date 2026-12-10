@@ -111,9 +111,11 @@ class EngineSuite extends munit.FunSuite:
   }
 
   test("Calc: precedence, powers, functions, the value of an earlier node") {
-    assertEquals(Calc.eval("2 + 3 * 4 ^ 2 / 8", Map.empty), Right(8.0))
-    assertEquals(Calc.eval("-($a - 1) * sqrt(16)", Map("a" -> 3.0)), Right(-8.0))
-    assertEquals(Calc.eval("max(2, ln(1) + 5) + min(1, 2)", Map.empty), Right(6.0))
-    assert(Calc.eval("1 +", Map.empty).isLeft)
-    assert(Calc.eval("$nope", Map.empty).isLeft)
+    def calc(e: String, v: (String, Double)*) =
+      CalcSystem.run(Request("calc", e, v.map((k, x) => k -> Datum.Num(x)).toMap)).map(a => Datum.number(a.value).get)
+    assertEquals(calc("2 + 3 * 4 ^ 2 / 8"), Right(8.0))
+    assertEquals(calc("-($a - 1) * sqrt(16)", "a" -> 3.0), Right(-8.0))
+    assertEquals(calc("max(2, ln(1) + 5) + min(1, 2)"), Right(6.0))
+    assert(calc("1 +").isLeft)
+    assert(calc("$nope").isLeft)
   }

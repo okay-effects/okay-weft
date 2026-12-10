@@ -112,18 +112,80 @@ object Exact:
   /** the subsystems that come with the graph */
   lazy val standard: Registry = Registry(Vector(CalcSystem, ProgSystem))
 
-/** EXACT ARITHMETIC: the goal is the expression, `$id` the value of an input */
+/** EXACT ARITHMETIC ON okay-teach's EQUATIONS ENGINE: the goal is an expression over `$id`s (exact fractions, with a flag
+ * when a step had to be a decimal), with SI quantities (`5[V]`, an input "100 km/h"; dimensions are checked), a unit to
+ * answer in (`... in km/h`), or an equation for one unknown (`$total = $price * x`, inverted and solved) */
 object CalcSystem extends Subsystem:
+  import okay.teach.equations.{Dim, Expr, Quantity, Rational, SiUnit, Units}
+
   val language: Language = Language("calc",
-    "an arithmetic expression over earlier results written $id, e.g. \"($n1 + 5) / $n2 * 100\"; exact; + - * / ^ ( ) sqrt ln exp abs min max",
+    "exact arithmetic, the goal is ONLY the formula: numbers and earlier results written $id, e.g. \"($n1 + 5) / $n2 * 100\"; " +
+      "+ - * / ^ ( ) sqrt ln exp sin cos tan abs min max pi, 30° for degrees; with units: 5[V] / 100[ohm] in mA; " +
+      "or an equation for one unknown x: \"$total = $price * x\"",
     Writing.Direct)
+
+  private enum Parsed:
+    case Value(e: Expr, unit: Option[SiUnit])
+    case Solve(left: Expr, right: Expr)
+
+  private def parsed(source: String): Either[Refusal, Parsed] =
+    val (body, unit) = source.lastIndexOf(" in ") match
+      case -1 => (source, None)
+      case i => (source.take(i), Some(source.drop(i + 4).trim))
+    for
+      u <- unit match
+        case None => Right(None)
+        case Some(t) => Units.parse(t).map(x => Right(Some(x))).getOrElse(Left(Refusal.Syntax(s"unknown unit `$t`")))
+      p <- body.split("=", -1) match
+        case Array(e) => Expr.parse(e).left.map(Refusal.Syntax(_)).map(Parsed.Value(_, u))
+        case Array(l, r) =>
+          for a <- Expr.parse(l).left.map(Refusal.Syntax(_)); b <- Expr.parse(r).left.map(Refusal.Syntax(_))
+          yield Parsed.Solve(a, b)
+        case _ => Left(Refusal.Syntax("more than one `=`"))
+    yield p
+
+  /** the expression to evaluate: the formula itself, or an equation inverted for its one unknown */
+  private def formula(p: Parsed, known: Set[String]): Either[Refusal, (Expr, Option[SiUnit])] = p match
+    case Parsed.Value(e, u) =>
+      e.vars.distinct.find(!known(_)).fold[Either[Refusal, (Expr, Option[SiUnit])]](Right((e, u)))(v =>
+        Left(Refusal.Syntax(s"no value for $$$v (a goal reads only its dependencies; known: ${known.mkString(", ")})")))
+    case Parsed.Solve(l, r) =>
+      (l.vars ++ r.vars).distinct.filterNot(known) match
+        case Vector(x) if (l.vars ++ r.vars).count(_ == x) == 1 =>
+          (if l.vars.contains(x) then Expr.isolate(l, r, x) else Expr.isolate(r, l, x)).left.map(Refusal.Syntax(_)).map((_, None))
+        case Vector() => Left(Refusal.Syntax("an equation needs one unknown that is not an input"))
+        case xs => Left(Refusal.Syntax(
+          s"an equation needs exactly one unknown that occurs once; found ${xs.mkString(", ")}"))
+
   def check(source: String, inputs: Set[String]): Either[Refusal, Unit] =
-    Calc.eval(source, inputs.map(_ -> 1.0).toMap).left.map(Refusal.Syntax(_)).map(_ => ())
+    parsed(source).flatMap(formula(_, inputs)).map(_ => ())
+
+  private def quantity(d: Datum): Option[Quantity] = d match
+    case Datum.Int(v) => Some(Quantity(Rational(v), Dim.none))
+    case Datum.Num(v) if !v.isNaN && !v.isInfinite => Some(Quantity(Rational.of(BigDecimal(v)), Dim.none))
+    case Datum.Rat(n, dd) => Some(Quantity(Rational(n, dd), Dim.none))
+    case Datum.Str(s) => Quantity.parse(s)
+    case _ => None
+
   def run(r: Request): Either[Refusal, Answer] =
     val t0 = System.nanoTime()
-    val vars = r.inputs.flatMap((k, v) => Datum.number(v).map(k -> _))
-    Calc.eval(r.source, vars).left.map(Refusal.Runtime(_)).map(x =>
-      Answer(Datum.Num(x), "", 1, (System.nanoTime() - t0) / 1_000_000, Device.Cpu))
+    val qs = r.inputs.flatMap((k, v) => quantity(v).map(k -> _))
+    for
+      p <- parsed(r.source)
+      f <- formula(p, qs.keySet)
+      (e, unit) = f
+      d <- Expr.dim(e, qs.map((k, q) => k -> q.dim)).left.map(Refusal.Runtime(_))
+      v <- Expr.eval(e, qs.map((k, q) => k -> q.value)).left.map(Refusal.Runtime(_))
+      shown <- unit match
+        case None => Right(v._1)
+        case Some(u) if u.dim == d => Right(v._1 / u.scale)
+        case Some(u) => Left(Refusal.Runtime(s"the result has dimension $d, not that of ${u.name}"))
+    yield
+      val value =
+        if v._2 then Datum.Num(shown.toBigDecimal.toDouble)
+        else if shown.d == 1 then Datum.Int(shown.n)
+        else Datum.Rat(shown.n, shown.d)
+      Answer(value, "", 1, (System.nanoTime() - t0) / 1_000_000, Device.Cpu)
 
 /** PROGRAMS: a model writes a Python-subset program for the goal; the machine runs it, exactly */
 object ProgSystem extends Subsystem:
