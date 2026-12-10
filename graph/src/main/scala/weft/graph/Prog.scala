@@ -148,7 +148,7 @@ object Prog:
     def acceptId(s: String): Boolean = if isId(s) then { p += 1; true } else false
     def expect(s: String): Unit = if !accept(s) then throw Error(s"expected `$s`, found ${show(peek)}")
     def show(t: T): String = t match
-      case T.Num(s) => s; case T.Str(s) => s"'$s'"; case T.Id(s) => s; case T.Op(s) => s
+      case T.Num(s) => s; case T.Str(s) => s"'$s'"; case T.FStr(s) => s"f'$s'"; case T.Id(s) => s; case T.Op(s) => s
       case T.NL => "end of line"; case T.Indent => "indent"; case T.Dedent => "dedent"; case T.End => "end"
 
     def program(): List[Stmt] =

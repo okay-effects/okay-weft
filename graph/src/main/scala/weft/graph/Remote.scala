@@ -25,9 +25,10 @@ final class Chat(val endpoint: String, val model: String, val grammar: Option[St
   def tapped(f: (String, String, String) => Unit): Chat = new Chat(endpoint, model, grammar, Some(f))
 
 /** THE EXECUTORS (SPEC §17.3 handler of `Exec`): a model node asks `chat` with the problem, the node's goal and the results
- * of its dependencies, and reads the answer by the node's schema; a `calc` node is computed; `vote` and `pick` are
- * functions over the dependencies' values. A level's model nodes run at once. */
-final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exact.standard) extends Exec.Host, Write.Host:
+ * of its dependencies, and reads the answer by the node's schema; `vote` and `pick` are functions over the dependencies'
+ * values; tool nodes (calc, prog) are the engine's, through `Exact` and `Write`. A level's model nodes run at once; it
+ * is also the writer (`Write.Host`) of the sources a level asks for. */
+final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Host:
   import RemoteExec.read
   private val system = "You are an executor: one small step of a larger plan. Do exactly the step asked, using the known " +
     "results given; be brief and careful. End with a line 'Answer: <value>' and nothing after it."
@@ -57,18 +58,10 @@ final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exac
     ts.foreach(_.join())
     out.toVector
 
-  private def nums(j: Job): Map[String, Double] =
-    j.inputs.collect {
-      case (id, Result(_, _, Value.Num(x), _, _, _)) => id.value -> x
-      // a number a model wrote as text ("Answer: 8" on a text node): the calc needs it as one
-      case (id, Result(_, _, Value.Str(s), _, _, _)) if s.trim.replace(",", "").toDoubleOption.isDefined =>
-        id.value -> s.trim.replace(",", "").toDouble
-    }
-
   private def one(j: Job): Result =
     val n = j.node
     n.how match
-      case How.Tool(name) => tool(j, name)
+      case How.Tool(name) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, s"`$name` is a tool node: it runs in the engine (Exact, Write), not in Exec")
       case How.Code("pick") =>
         val last = n.deps.lastOption.flatMap(j.inputs.get)
         last.fold(Result(n.id, Status.Failed, Value.Absent, Nil, 0, "no dependency"))(r =>
@@ -90,72 +83,12 @@ final class RemoteExec(chat: Chat, problem: String, exact: Exact.Registry = Exac
           case _ => Status.Proved
         Result(n.id, status, if value == Value.Absent then Value.Str(text.takeRight(200)) else value, Nil, tokens, text)
 
-  /** A TOOL NODE (SPEC §17.8): the node names a subsystem of `exact`; its source is the goal (Direct) or written by a
-   * model from the goal (Written, the refusal told back, twice at most); the machine answers exactly */
-  private def tool(j: Job, name: String): Result =
-    val n = j.node
-    val inputs: Map[String, Datum] = j.inputs.collect { case (id, r) if r.status != Status.Failed => id.value -> datumOf(r.value) }
-    exact(name) match
-      case None => Result(n.id, Status.Failed, Value.Absent, Nil, 0, s"no subsystem `$name`")
-      case Some(sys) => sys.language.writing match
-        case Writing.Direct =>
-          val numeric = inputs.filter(_._2.isInstanceOf[Datum.Str]) ++ nums(j).map((k, v) => k -> Datum.Num(v))
-          sys.run(Request(name, n.goal, numeric, Budget())) match
-            case Right(a) => Result(n.id, Status.Proved, valueOf(a.value, n.schema), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
-            case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message)
-        case Writing.Written(writer) =>
-          val known = inputs.map((k, v) => s"$k = ${Datum.show(v)}").mkString("\n")
-          val first = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
-            s"\nThe value must be ${n.schema match { case Schema.Number(_) => "a number"; case Schema.Choice(os) => "one of " + os.mkString(", "); case Schema.Text => "a short text" }}."
-          var tokens = 0
-          val log = StringBuilder()
-          def attempt(prompt: String, left: Int): Result =
-            val (text, t) = chat.ask(writer, prompt, math.max(n.budget, 1500))
-            tokens += t
-            val code = codeOf(text)
-            log ++= s"--- source\n$code\n"
-            sys.run(Request(name, code, inputs, Budget())) match
-              case Right(a) =>
-                val value = valueOf(a.value, n.schema)
-                log ++= s"--- value ${Datum.show(a.value)} (${a.steps} steps, ${a.millis} ms, ${a.device})\n"
-                if value == Value.Absent && left > 0 then
-                  attempt(prompt + s"\n\nYour source gave ${Datum.show(a.value)}, which is not ${n.schema}. Fix it.", left - 1)
-                else Result(n.id, if value == Value.Absent then Status.Failed else Status.Proved, value, Nil, tokens, log.toString)
-              case Left(r) =>
-                log ++= s"--- refused ${r.message}\n"
-                if left > 0 then attempt(prompt + s"\n\nYour source:\n$code\nwas refused: ${r.message}. Write a corrected one.", left - 1)
-                else Result(n.id, Status.Failed, Value.Absent, Nil, tokens, log.toString)
-          attempt(first, 2)
-
-  private def datumOf(v: Value): Datum = v match
-    case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Datum.Int(BigInt(x.toLong)) else Datum.Num(x)
-    case Value.Str(t) => Datum.Str(t)
-    case Value.Absent => Datum.Nothing
-
-  /** the program in a model's reply: the first fenced block, else the whole text */
-  private def codeOf(text: String): String =
-    val i = text.indexOf("```")
-    if i < 0 then text.trim
-    else
-      val rest = text.substring(i + 3)
-      val body = rest.dropWhile(_ != '\n').drop(1)
-      val end = body.indexOf("```")
-      (if end < 0 then body else body.substring(0, end)).trim
-
-  private def valueOf(d: Datum, s: Schema): Value = (d, s) match
-    case (Datum.Str(t), Schema.Number(_)) => read(t, s)
-    case (x, Schema.Number(_)) => Datum.number(x).fold(read(Datum.show(x), s))(Value.Num(_))
-    case (x, _) => read("Answer: " + Datum.show(x), s)
-
   private def ask(s: Schema): String = s match
     case Schema.Number(u) => s"End with 'Answer: <a number${if u.nonEmpty then s" in $u" else ""}>'."
     case Schema.Choice(os) => s"End with 'Answer: <one of ${os.mkString(", ")}>'."
     case Schema.Text => "End with 'Answer: <your answer>'."
 
-  private def show(v: Value): String = v match
-    case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
-    case Value.Str(s) => s
-    case Value.Absent => "(none)"
+  private def show(v: Value): String = if v == Value.Absent then "(none)" else Value.text(v)
 
   /** the majority among numbers equal to 3 digits (else the median), or among words */
   private def vote(vs: Vector[Value]): Value =

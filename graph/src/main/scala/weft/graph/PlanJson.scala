@@ -59,6 +59,7 @@ object Render:
     case How.Code(c) => c
   def value(v: Value): Json = v match
     case Value.Num(x) => num(x)
+    case Value.Rat(n, d) => str(s"$n/$d")
     case Value.Str(s) => str(s)
     case Value.Absent => Null
   def plan(p: Plan): Json = obj("nodes" -> Arr(p.nodes.map(n => obj("id" -> str(n.id.value), "kind" -> str(n.kind.toString.toLowerCase),

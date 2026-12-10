@@ -119,3 +119,30 @@ class ExactSuite extends munit.FunSuite:
     assert(asked(1).history.contains("was refused"), asked(1).history)
     assertEquals(out.results(Id("p")).tokens, 22)
   }
+
+  test("a value crosses nodes without rounding: fractions and big integers stay exact") {
+    import okay.scala3.*
+    type App[X] = (Exec + Write + Exact + Store + Planner)[X]
+    type WESP[X] = (Write + Exact + Store + Planner)[X]
+    type ESP[X] = (Exact + Store + Planner)[X]
+    type SP[X] = (Store + Planner)[X]
+    type P[X] = Planner[X]
+    val noExec: Exec.Host = jobs => jobs.map(j => Result(j.node.id, Status.Proved, j.inputs.values.head.value, Nil, 0, "picked"))
+    def go(goals: (String, String, List[String])*): Outcome =
+      val ns = goals.map((i, g, ds) => Node(Id(i), Kind.Derive, g, ds.map(Id(_)), Schema.Number(""), 0, How.Tool("calc")))
+      val last = goals.last._1
+      val plan = Plan(ns.toVector :+ Node(Id("ans"), Kind.Answer, "", List(Id(last)), Schema.Number(""), 0, How.Code("pick")))
+      val st = new Store.Memory
+      run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
+        Exact.handler[ESP, SP, Outcome](Exact.standard)(
+          Write.handler[WESP, ESP, Outcome](Write.none)(
+            Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
+    // 0.1 + 0.2 - 0.3 is exactly 0 (doubles give 5.5e-17)
+    assertEquals(go(("a", "0.1 + 0.2", Nil), ("b", "$a - 0.3", List("a"))).answer.map(_.value), Some(Value.Num(0.0)))
+    assertEquals(go(("a", "1/3", Nil), ("b", "$a * 3", List("a"))).answer.map(_.value), Some(Value.Num(1.0)))
+    // 2^100 + 1 is not a double
+    assertEquals(go(("a", "2^100", Nil), ("b", "$a + 1", List("a"))).answer.map(_.value),
+      Some(Value.Rat(BigInt(2).pow(100) + 1, 1)))
+    assertEquals(go(("a", "1/3", Nil), ("b", "$a + 1/6", List("a"))).answer.map(_.value), Some(Value.Num(0.5)))
+    assertEquals(Value.text(Value.Rat(1, 3)), "0.333333333333333")
+  }

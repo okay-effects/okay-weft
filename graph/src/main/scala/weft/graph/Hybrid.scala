@@ -24,6 +24,7 @@ object Hybrid:
   /** what a value is, for comparing two routes: one number is a number (6 significant digits), else the words */
   def canon(v: Value): String = v match
     case Value.Num(x) => num(x)
+    case r: Value.Rat => num(Value.number(r).get)
     case Value.Str(s) =>
       val ns = """-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?""".r.findAllIn(s.replace(",", "")).toList
       if ns.size == 1 then ns.head.toDoubleOption.fold(s.trim.toLowerCase)(num)
@@ -35,10 +36,7 @@ object Hybrid:
     else BigDecimal(x).round(new java.math.MathContext(6)).bigDecimal.stripTrailingZeros.toPlainString
 
   /** the text the checker reads: a number as a number, words as they are */
-  def text(v: Value): String = v match
-    case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
-    case Value.Str(s) => s
-    case Value.Absent => ""
+  def text(v: Value): String = Value.text(v)
 
   final case class Decision(answer: String, how: String)
 

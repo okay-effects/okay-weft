@@ -82,6 +82,17 @@ object Run:
   type SP[X] = (Store + Planner)[X]
   type P[X] = Planner[X]
 
+  type LV[X] = (Exec + Write + Exact)[X]
+  type WE[X] = (Write + Exact)[X]
+
+  /** one level's jobs, each where it belongs (calc through Exact, prog through Write + Exact, the rest to `exec`): for a
+   * caller that is not itself a program of the engine (the Solver's instruments) */
+  def level(jobs: Vector[Job], exec: Exec.Host): Vector[Result] =
+    val writer = exec match { case w: Write.Host => w; case _ => Write.none }
+    run(Exact.handler[Exact, Pure, Vector[Result]](Exact.standard)(
+      Write.handler[WE, Exact, Vector[Result]](writer)(
+        Exec.handler[LV, WE, Vector[Result]](exec)(Engine.level[LV](jobs)))))
+
   def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
     val writer = exec match { case w: Write.Host => w; case _ => Write.none }
     val st = new Store.Memory
@@ -127,14 +138,8 @@ object Run:
       case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
       case Right(plan) =>
         val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits)
-        val a = o.answer.map(_.value match
-          case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
-          case Value.Str(s) => s
-          case Value.Absent => "").getOrElse("")
-        def value(v: Value): String = v match
-          case Value.Num(x) => x.toString
-          case Value.Str(s) => s
-          case Value.Absent => ""
+        val a = o.answer.map(r => Value.text(r.value)).getOrElse("")
+        def value(v: Value): String = Value.text(v)
         traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
           "nodes" -> Json.Arr(plan.nodes.map { nd =>
             val r = o.results.get(nd.id)

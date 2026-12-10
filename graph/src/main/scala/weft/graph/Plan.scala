@@ -18,6 +18,7 @@ enum Schema:
 
   def accepts(v: Value): Boolean = (this, v) match
     case (Number(_), Value.Num(x)) => !x.isNaN && !x.isInfinite
+    case (Number(_), Value.Rat(_, _)) => true
     case (Choice(os), Value.Str(s)) => os.exists(_.equalsIgnoreCase(s.trim))
     case (Text, Value.Str(s)) => s.trim.nonEmpty
     case _ => false
@@ -29,10 +30,51 @@ enum Schema:
       s.trim.replace(",", "").toDoubleOption.fold(v)(Value.Num(_))
     case _ => v
 
+/** A NODE'S VALUE. A number is a `Num` (a double) when that is the number exactly — an integer up to 2^53, a dyadic
+ * fraction, or a decimal an inexact step (sin, a model's reading) gave — and a `Rat` (an exact fraction, any size)
+ * when a double would lose it: 1/3, 0.1 from exact arithmetic, 2^100. So a value crosses nodes and subsystems without
+ * rounding, and `Datum`s and values convert both ways with nothing lost. */
 enum Value:
   case Num(v: Double)
+  case Rat(n: BigInt, d: BigInt)
   case Str(s: String)
   case Absent
+
+object Value:
+  private val limit = BigInt(1) << 53
+  /** an exact fraction (lowest terms, d > 0) as a value: a double where that is exact, else a `Rat` */
+  def exact(n: BigInt, d: BigInt): Value =
+    if d == 1 && n.abs <= limit then Num(n.toDouble)
+    else if d > 1 && (d & (d - 1)) == 0 && n.abs <= limit then Num(n.toDouble / d.toDouble)
+    else Rat(n, d)
+
+  def of(d: Datum): Value = d match
+    case Datum.Int(v) => exact(v, 1)
+    case Datum.Num(v) => Num(v)
+    case Datum.Rat(n, dd) => exact(n, dd)
+    case Datum.Bool(b) => Num(if b then 1 else 0)
+    case Datum.Str(s) => Str(s)
+    case _ => Absent
+
+  def datum(v: Value): Datum = v match
+    case Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Datum.Int(BigInt(x.toLong)) else Datum.Num(x)
+    case Rat(n, d) => Datum.Rat(n, d)
+    case Str(s) => Datum.Str(s)
+    case Absent => Datum.Nothing
+
+  def number(v: Value): Option[Double] = v match
+    case Num(x) => Some(x)
+    case Rat(n, d) => Some(BigDecimal(n).bigDecimal.divide(BigDecimal(d).bigDecimal, java.math.MathContext.DECIMAL64).doubleValue)
+    case _ => None
+
+  /** as a person reads it: an integer whole, a decimal to 15 significant digits, a word as it is */
+  def text(v: Value): String = v match
+    case Num(x) => if x == x.toLong && math.abs(x) < 1e15 then x.toLong.toString else x.toString
+    case Rat(n, d) =>
+      if d == 1 then n.toString
+      else BigDecimal(n).bigDecimal.divide(BigDecimal(d).bigDecimal, new java.math.MathContext(15)).stripTrailingZeros.toPlainString
+    case Str(s) => s
+    case Absent => ""
 
 /** how a node is done: a model in a role (a small context), an exact tool (no model), or a function over the results */
 enum How:

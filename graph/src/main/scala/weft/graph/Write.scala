@@ -38,12 +38,6 @@ object Written:
       case _ => None }
     round[R](pending, Vector.empty)
 
-  private def variables(j: Job): Map[String, Datum] = j.inputs.collect {
-    case (id, r) if r.status != Status.Failed => id.value -> (r.value match
-      case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Datum.Int(BigInt(x.toLong)) else Datum.Num(x)
-      case Value.Str(t) => Datum.Str(t)
-      case Value.Absent => Datum.Nothing) }
-
   private def expected(s: Schema): String = s match
     case Schema.Number(_) => "a number"
     case Schema.Choice(os) => "one of " + os.mkString(", ")
@@ -53,7 +47,7 @@ object Written:
     if pending.isEmpty then pure(done)
     else
       val asks = pending.map(p => Write.Request(p.system, p.job.node.goal,
-        variables(p.job).toVector.map((k, v) => k -> Datum.show(v)), expected(p.job.node.schema), p.history,
+        Bridge.inputs(p.job).toVector.map((k, v) => k -> Datum.show(v)), expected(p.job.node.schema), p.history,
         math.max(p.job.node.budget, 1500)))
       Write.ask[R](asks).flatMap { replies =>
         pending.zip(replies).foldLeft(pure((Vector.empty[Pending], Vector.empty[Result])): (Vector[Pending], Vector[Result]) ! R) {
@@ -62,9 +56,9 @@ object Written:
             val n = p.job.node
             val code = codeOf(rep.text)
             val tokens = p.tokens + rep.tokens
-            Exact.run[R](Request(p.name, code, variables(p.job), Budget())).map {
+            Exact.run[R](Request(p.name, code, Bridge.inputs(p.job), Budget())).map {
               case Right(a) =>
-                val value = valueOf(a.value, n.schema)
+                val value = Bridge.value(a.value, n.schema)
                 val log = p.log + s"--- source\n$code\n--- value ${Datum.show(a.value)} (${a.steps} steps, ${a.millis} ms, ${a.device})\n"
                 if value == Value.Absent && p.left > 0 then
                   (again :+ p.copy(history = p.history + s"\nYour source:\n$code\ngave ${Datum.show(a.value)}, which is not ${n.schema}. Fix it.",
@@ -87,9 +81,3 @@ object Written:
       val body = rest.dropWhile(_ != '\n').drop(1)
       val end = body.indexOf("```")
       (if end < 0 then body else body.substring(0, end)).trim
-
-  /** a machine's value as the node's kind of value */
-  def valueOf(d: Datum, s: Schema): Value = (d, s) match
-    case (Datum.Str(t), Schema.Number(_)) => RemoteExec.read(t, s)
-    case (x, Schema.Number(_)) => Datum.number(x).fold(RemoteExec.read(Datum.show(x), s))(Value.Num(_))
-    case (x, _) => RemoteExec.read("Answer: " + Datum.show(x), s)

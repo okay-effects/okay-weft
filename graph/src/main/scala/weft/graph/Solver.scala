@@ -100,7 +100,7 @@ object Solver:
               ns = ns :+ Note(step, kind, goal, v, (agreed + " " + why).trim)
             case "compute" =>
               val node = Node(Id(s"s$step"), Kind.Derive, str(o, "goal"), Nil, Schema.Text, 1500, How.Tool("prog"))
-              val r = remote.run(Vector(Job(node, Map.empty, 0))).head
+              val r = weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), remote).head
               tokens += r.tokens
               ns = ns :+ Note(step, "compute", node.goal, r.value,
                 if r.status == Status.Failed then "the program failed: " + r.trace.takeRight(160) else "run by a machine, exact")

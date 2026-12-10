@@ -228,3 +228,23 @@ object ProgSystem extends Subsystem:
       case Left(Py.Failure.Parse(w)) => Left(Refusal.Syntax(w))
       case Left(Py.Failure.Budget(w)) => Left(Refusal.Budgeted(w))
       case Left(Py.Failure.Runtime(w)) => Left(Refusal.Runtime(w))
+
+/** THE SEAM between a node's values and a subsystem's data: one place for both directions, so nothing is rounded on the
+ * way (a `Value.Rat` is a `Datum.Rat`) and no node kind has its own conversion */
+object Bridge:
+  /** a job's inputs by node id; a number a model wrote as text ("8", "3.2", "1,200") is that number, exactly */
+  def inputs(j: Job): Map[String, Datum] = j.inputs.collect {
+    case (id, r) if r.status != Status.Failed => id.value -> (r.value match
+      case Value.Str(t) => text(t).getOrElse(Datum.Str(t))
+      case v => Value.datum(v)) }
+
+  private def text(t: String): Option[Datum] =
+    scala.util.Try(BigDecimal(t.trim.replace(",", ""))).toOption.map { b =>
+      val u = b.bigDecimal.stripTrailingZeros
+      if u.scale <= 0 then Datum.Int(BigInt(u.toBigIntegerExact)) else Datum.Rat(BigInt(u.unscaledValue), BigInt(10).pow(u.scale)) }
+
+  /** a machine's datum as the node's kind of value: a number as the exact number, words read as a model's would be */
+  def value(d: Datum, s: Schema): Value = (d, s) match
+    case (Datum.Str(t), _) => RemoteExec.read(t, s)
+    case (x, Schema.Number(_)) => Datum.number(x).map(_ => Value.of(x)).getOrElse(RemoteExec.read(Datum.show(x), s))
+    case (x, _) => RemoteExec.read("Answer: " + Datum.show(x), s)

@@ -117,7 +117,7 @@ object Engine:
   /** A LEVEL'S JOBS, each where it belongs: a node whose subsystem takes its goal as the source (calc) is answered here,
    * by `Exact.Run` — an operation of the program, so a handler around the engine sees every one (audit, a budget, a
    * cache, a journal); the others go to `Exec` in one batch, as before. The results are in the jobs' order. */
-  private def dispatch[R[_]](jobs: Vector[Job])(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
+  def level[R[_]](jobs: Vector[Job])(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
     Exact.systems[R].flatMap { langs =>
       val direct = langs.filter(_.writing == Writing.Direct).map(_.name).toSet
       val written = langs.filter(_.writing.isInstanceOf[Writing.Written]).map(_.name).toSet
@@ -134,20 +134,14 @@ object Engine:
   private def solve[R[_]](j: Job)(using In[Exact, R]): Result ! R =
     val n = j.node
     val name = n.how match { case How.Tool(t) => t; case _ => "" }
-    val inputs: Map[String, Datum] = j.inputs.collect {
-      case (id, r) if r.status != Status.Failed => id.value -> (r.value match
-        case Value.Num(x) => if x == x.toLong && math.abs(x) < 1e15 then Datum.Int(BigInt(x.toLong)) else Datum.Num(x)
-        case Value.Str(t) => t.trim.replace(",", "").toDoubleOption.fold[Datum](Datum.Str(t))(Datum.Num(_))
-        case Value.Absent => Datum.Nothing) }
-    Exact.run[R](Request(name, n.goal, inputs)).map {
+    Exact.run[R](Request(name, n.goal, Bridge.inputs(j))).map {
       case Right(a) =>
-        val v = Datum.number(a.value).fold[Value](Value.Str(Datum.show(a.value)))(Value.Num(_))
-        Result(n.id, Status.Proved, n.schema.coerce(v), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
+        Result(n.id, Status.Proved, Bridge.value(a.value, n.schema), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
       case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message) }
 
   /** a level's jobs run; those whose result does not fit its schema run again (up to `retries`), then Failed */
   private def attempt[R[_]](jobs: Vector[Job], limits: Limits)(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
-    dispatch[R](jobs).flatMap { got =>
+    level[R](jobs).flatMap { got =>
       val checked = jobs.zip(got).map((j, r) => (j, r, r.id == j.node.id && (r.status == Status.Failed || j.node.schema.accepts(r.value))))
       val bad = checked.filter(!_._3).map(_._1)
       val retry = bad.filter(_.attempt < limits.retries).map(j => j.copy(attempt = j.attempt + 1))
