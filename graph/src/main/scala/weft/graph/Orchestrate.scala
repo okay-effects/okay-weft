@@ -111,10 +111,14 @@ object Run:
   val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
     .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
   val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
-  // ORCH_TRACE: a line a task with the plan and each node's result (where a wrong answer came from: a bad plan, a
-  // failed node, the final node)
-  val trace = sys.env.get("ORCH_TRACE").map(f => Files.newBufferedWriter(Path.of(f),
-    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  // THE TRACE, by default beside the answers (a run says where each wrong answer came from): ORCH_TRACE=<file> moves
+  // it, ORCH_TRACE=- writes none
+  val trace = sys.env.get("ORCH_TRACE") match
+    case Some("-") => None
+    case Some(f) => Some(Files.newBufferedWriter(Path.of(f),
+      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+    case None => Some(Files.newBufferedWriter(Path.of(out + ".trace.jsonl"),
+      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   // ORCH_SFT: every exchange of every task (planner and executors), for teaching small models (Distill in okay-orchestra
   // keeps those of the tasks the checker accepts)
   val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
