@@ -67,3 +67,12 @@ class ProgSuite extends munit.FunSuite:
   test("the values the programs are given") {
     assertEquals(Prog.run("a * b", Map("a" -> Prog.I(6), "b" -> Prog.I(7))).map(d => Prog.show(d.value)), Right("42"))
   }
+
+  test("a physics program ending in significant-digit rounding") {
+    val head = "R2 = 470.0\nR3 = 680.0\nR4 = 470.0\nR1 = 100.0\nRp = 1.0 / (1.0/R2 + 1.0/R3 + 1.0/R4)\nI = 5.0 / (R1 + Rp) * 1000\n"
+    assertEquals(val_(head + "answer = round(I, 2 - int(math.floor(math.log10(abs(I)))) - 1)"), "18.0")
+    assertEquals(val_(head + "answer = float(f'{I:.2g}')"), "18.0")
+    assertEquals(val_(head + "answer = float('%.2g' % I)"), "18.0")
+    assertEquals(val_(head + "print(f'{I:.2f}')"), "18.21")
+    assertEquals(val_(head + "answer = I"), "18.20533227218464")
+  }

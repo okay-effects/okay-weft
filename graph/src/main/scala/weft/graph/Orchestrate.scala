@@ -137,7 +137,7 @@ object Run:
               "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
               "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
               "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
-              "trace" -> Json.str(r.map(_.trace.take(500)).getOrElse("")))
+              "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
           }))
         (a, o.spent, plan.nodes.size, o.ending.toString)
     execTokens += et; if answer.nonEmpty then answered += 1
