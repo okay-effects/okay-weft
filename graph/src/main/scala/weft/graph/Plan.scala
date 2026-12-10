@@ -22,6 +22,13 @@ enum Schema:
     case (Text, Value.Str(s)) => s.trim.nonEmpty
     case _ => false
 
+  /** the value as this schema wants it, when it can be: a number written as text ("8", "3.2") becomes a number (a
+   * small model's step often answers a text node with a number, and the next node needs it as one) */
+  def coerce(v: Value): Value = (this, v) match
+    case (Number(_), Value.Str(s)) =>
+      s.trim.replace(",", "").toDoubleOption.fold(v)(Value.Num(_))
+    case _ => v
+
 enum Value:
   case Num(v: Double)
   case Str(s: String)

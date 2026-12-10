@@ -35,7 +35,12 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
     out.toVector
 
   private def nums(j: Job): Map[String, Double] =
-    j.inputs.collect { case (id, Result(_, _, Value.Num(x), _, _, _)) => id.value -> x }
+    j.inputs.collect {
+      case (id, Result(_, _, Value.Num(x), _, _, _)) => id.value -> x
+      // a number a model wrote as text ("Answer: 8" on a text node): the calc needs it as one
+      case (id, Result(_, _, Value.Str(s), _, _, _)) if s.trim.replace(",", "").toDoubleOption.isDefined =>
+        id.value -> s.trim.replace(",", "").toDouble
+    }
 
   private def one(j: Job): Result =
     val n = j.node
@@ -47,7 +52,8 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host:
       case How.Code("pick") =>
         val last = n.deps.lastOption.flatMap(j.inputs.get)
         last.fold(Result(n.id, Status.Failed, Value.Absent, Nil, 0, "no dependency"))(r =>
-          Result(n.id, if r.status == Status.Failed then Status.Failed else Status.Proved, r.value, Nil, 0, s"picked ${r.id}"))
+          Result(n.id, if r.status == Status.Failed then Status.Failed else Status.Proved, n.schema.coerce(r.value),
+            Nil, 0, s"picked ${r.id}"))
       case How.Code(_) =>
         val vs = n.deps.flatMap(j.inputs.get).filter(_.status != Status.Failed).map(_.value)
         val chosen = vote(vs.toVector)
