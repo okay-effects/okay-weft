@@ -78,6 +78,11 @@ enum Expr:
    * descending, a tie to the lower index first; MLX: argpartition's, as mlx_lm routes) — a program must not depend on it
    * but through floating-point summation order, which a mixture of experts does (bf16 noise, the same experts) */
   case TopK(x: T, k: Int)
+  /** WHAT IS IN MEMORY (SPEC §15.1): [1, 1, E] F32, 1 + `alpha` for each expert of the stacked weight `experts` [E, ..]
+   * that sits in a hot slot NOW, 1 for the rest. A program multiplies a router's gates by it before `TopK`, so a token
+   * goes to a resident expert when it is nearly as good (the weights of the mixture are taken from the unleaned gates).
+   * The reference and a backend without a hot tier have no resident set: all ones, the gates unchanged */
+  case Resident(experts: T, alpha: Float)
   /** x [.., E] read at idx [.., k] along the last axis: [.., k] */
   case TakeAlong(x: T, idx: T)
   /** A MIXTURE OF EXPERTS' LAYER: for each token and each of its k experts, x · w[e]ᵀ over quantized expert weights
@@ -147,6 +152,10 @@ object Expr:
       if axis >= 0 && axis < x.shape.rank && isFloat(x.dtype) then
         Right(Ty(x.dtype, Shape(if keep then x.shape.dims.updated(axis, Dim.lit(1)) else x.shape.dims.patch(axis, Nil, 1))))
       else err(s"sum of ${x.ty} over axis $axis")
+    case Resident(experts, _) =>
+      experts.shape.dims.headOption.flatMap(_.value) match
+        case Some(e) if experts.shape.rank >= 2 => Right(Ty(DType.F32, Shape(Dim.lit(1), Dim.lit(1), Dim.lit(e.toInt))))
+        case _ => err(s"resident:  is not a stack of experts")
     case TopK(x, k) =>
       x.shape.dims.lastOption.flatMap(_.value) match
         case Some(e) if k >= 1 && k <= e && isFloat(x.dtype) => Right(Ty(DType.I32, Shape(x.shape.dims.dropRight(1) :+ Dim.lit(k))))

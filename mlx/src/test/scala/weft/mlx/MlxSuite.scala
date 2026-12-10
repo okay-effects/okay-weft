@@ -376,6 +376,37 @@ class MlxSuite extends munit.FunSuite:
       r <- read[App](d)
     yield r
 
+  private val stackName = "model.layers.0.mlp.switch_mlp.gate_proj.weight"
+  private val stack = Mlx.floats(Array.fill(16)(0f), 4, 2, 2)
+
+  agree("resident with no tier: ones, as the reference (the gates unchanged)", mlxWeights = Map(stackName -> stack),
+    refWeights = new WeightSource { def load(name: String, ty: Ty) = Vector.fill(ty.shape.concrete.get.product.toInt)(0.0) }):
+    for
+      w <- weight[App](stackName, ty(DType.F32, 4, 2, 2))
+      r <- resident[App](w, 0.5f)
+      d <- read[App](r)
+    yield d
+
+  test("resident with a hot tier: 1 + alpha for the experts in a slot, 1 for the rest; the picks follow"):
+    val tier = new ExpertTier:
+      def resident(prefix: String, ids: Array[Int]) = None
+      override def residents(prefix: String) =
+        if prefix == "model.layers.0.mlp.switch_mlp" then Some(Array(false, false, true, false)) else None
+    val p =
+      for
+        w <- weight[App](stackName, ty(DType.F32, 4, 2, 2))
+        lean <- resident[App](w, 0.5f)
+        gates <- const[App](Shape(1, 1, 4), 0.30f, 0.35f, 0.25f, 0.10f)
+        pick <- mul[App](gates, lean)
+        top <- topK[App](pick, 1)
+        a <- read[App](lean)
+        b <- readInts[App](top)
+      yield (a, b)
+    val (lean, top) = run(Throws.run(Tensor.handler[App, Throws % ShapeError, (Vector[Float], Vector[Int])](
+      MlxBackend(Map(stackName -> stack), experts = tier))(p))).fold(e => fail(e.message), identity)
+    assertEquals(lean.toList, List(1f, 1f, 1.5f, 1f))
+    assertEquals(top.toList, List(2))   // 0.25 · 1.5 = 0.375 beats 0.35
+
   test("a weight declared with another shape is refused naming both"):
     val e = intercept[IllegalArgumentException]:
       run(Throws.run(Tensor.handler[App, Throws % ShapeError, T](MlxBackend(mlxW))(

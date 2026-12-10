@@ -26,6 +26,7 @@ object Reference:
     (e, in) match
       case (Expr.Const(data, _), _) => data.map(_.toDouble)
       case (Expr.Ids(data, _), _) => data.map(_.toDouble)
+      case (Expr.Resident(experts, _), _) => Vector.fill(experts.shape.bind(env).concrete.get.head.toInt)(1.0)
       case (Expr.Zeros(ty), _) => Vector.fill(ty.shape.bind(env).concrete.get.product.toInt)(0.0)
       case (Expr.Weight(name, ty), _) => weights.load(name, ty)
       case (Expr.WeightStack(names, one), _) => names.flatMap(n => weights.load(n, one))

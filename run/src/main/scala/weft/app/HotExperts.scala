@@ -26,6 +26,8 @@ final class HotExperts(dir: Path, slots: Int) extends ExpertTier:
   def resident(prefix: String, ids: Array[Int]): Option[(Vector[Arr], Array[Int])] =
     caches.get(prefix).filter(c => ids.distinct.length <= c.slots).map(c => (c.buffers, c.slotsOf(ids)))
 
+  override def residents(prefix: String): Option[Array[Boolean]] = caches.get(prefix).map(_.residentFlags)
+
   /** (hits, misses) over every layer */
   def counts: (Long, Long) = (caches.values.map(_.hits).sum, caches.values.map(_.misses).sum)
 

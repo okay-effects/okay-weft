@@ -89,6 +89,10 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
     val out = e match
       case Expr.Const(data, shape) => Mlx.floats(data.toArray, dimsOf(shape)*)
       case Expr.Ids(data, shape) => Mlx.ints(data.toArray, dimsOf(shape)*)
+      case Expr.Resident(w, alpha) =>
+        val e = dimsOf(ty.shape).last
+        val flags = names.get(w.id).collect { case expertName(prefix, _) => prefix }.flatMap(experts.residents)
+        Mlx.floats(Array.tabulate(e)(i => if flags.exists(_(i)) then 1f + alpha else 1f), 1, 1, e)
       case Expr.Zeros(t) => Mlx.zeros(dimsOf(t.shape), dt(t.dtype))
       case Expr.Weight(name, t) => { names(table.length) = name; weight(name, t) }
       case Expr.WeightStack(names, one) => stacks.getOrElseUpdate(names, {

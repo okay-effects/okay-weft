@@ -25,6 +25,8 @@ ThisBuild / pagesRepository := (ThisBuild / baseDirectory).value / "target" / "p
 ThisBuild / publishTo := Some(MavenCache("pages", (ThisBuild / pagesRepository).value))
 ThisBuild / Compile / packageDoc / publishArtifact := false
 
+// the mlx-scala build used (MLX_SCALA_VERSION: a local dev version published with publishLocal; default the release)
+val mlxScalaVersion = sys.env.getOrElse("MLX_SCALA_VERSION", "0.1.0")
 val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-scala/native-lib/out/lib")).getAbsoluteFile
 val munit = Def.setting("org.scalameta" %%% "munit" % "1.2.3" % Test)
 
@@ -51,8 +53,8 @@ lazy val mlxBackend = crossProject(JVMPlatform, NativePlatform).crossType(CrossT
   .settings(name := "okay-weft-mlx",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
-    libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala" % "0.1.0",
-      "io.github.sergey-scherbina" %%% "mlx-scala-llm" % "0.1.0", munit.value))
+    libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala" % mlxScalaVersion,
+      "io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScalaVersion, munit.value))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
@@ -69,7 +71,7 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
   .dependsOn(models, mlxBackend, graphMcp)
   .settings(name := "okay-weft-run",
     resolvers += "mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
-    libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala-llm" % "0.1.0", munit.value))
+    libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScalaVersion, munit.value))
   .jvmSettings(jvmNative)
   .jvmSettings(run / connectInput := true)
   .settings(Compile / mainClass := Some("weft.app.Main"))

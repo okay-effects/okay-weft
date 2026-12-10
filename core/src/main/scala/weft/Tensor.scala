@@ -89,6 +89,9 @@ object Tensor:
   def div[R[_]](a: T, b: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.Div(a, b))
   def sum[R[_]](x: T, axis: Int, keep: Boolean = false)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.Sum(x, axis, keep))
+  /** 1 + alpha for each expert of the stack `experts` in a hot slot now, 1 else: [1, 1, E] (see `Expr.Resident`) */
+  def resident[R[_]](experts: T, alpha: Float)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    node[R](Expr.Resident(experts, alpha))
   def topK[R[_]](x: T, k: Int)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R = node[R](Expr.TopK(x, k))
   def takeAlong[R[_]](x: T, idx: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     node[R](Expr.TakeAlong(x, idx))

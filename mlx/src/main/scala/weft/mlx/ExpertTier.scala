@@ -12,6 +12,8 @@ trait ExpertTier:
   def resident(prefix: String, ids: Array[Int]): Option[(Vector[Arr], Array[Int])]
   /** whether any layer is on this tier at all (a backend with none must not read the picks to the host) */
   def active: Boolean = true
+  /** the experts of the layer `prefix` that sit in a slot now (None: not on this tier) */
+  def residents(prefix: String): Option[Array[Boolean]] = None
   /** the tier's resources given back */
   def close(): Unit = ()
 

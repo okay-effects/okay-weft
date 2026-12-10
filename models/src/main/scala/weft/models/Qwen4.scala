@@ -465,7 +465,11 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       rt <- Tensor.transpose[R](r3, 0, 2, 1)
       logits <- Tensor.matmul[R](x, rt)
       gates <- Tensor.softmax[R](logits)
-      inds <- Tensor.topK[R](gates, k)
+      // LEANED ON THE HOT TIER (WEFT_EXPERT_FAVOUR = alpha): the picks from gates raised for the experts in a slot now;
+      // the weights below are the model's own gates. Off (alpha 0): the picks are the gates'
+      pickFrom <- if Qwen4.favour <= 0f then pure(gates) else
+        Tensor.resident[R](m.gate.w, Qwen4.favour).flatMap(lean => Tensor.mul[R](gates, lean))
+      inds <- Tensor.topK[R](pickFrom, k)
       s0 <- Tensor.takeAlong[R](gates, inds)
       tot <- Tensor.sum[R](s0, 2, keep = true)
       scores <- Tensor.div[R](s0, tot)
@@ -863,6 +867,9 @@ object Qwen4:
    * not loaded: the tables stay on the disk (`TableTier`) */
   def loaded(name: String): Boolean =
     (name.startsWith("language_model.") && !name.contains(".ngram_embedding.shards.")) || name.startsWith("mtp.")
+
+  /** the router's lean to the experts in a hot slot (WEFT_EXPERT_FAVOUR, alpha; 0: off): see `Expr.Resident` */
+  val favour: Float = sys.env.get("WEFT_EXPERT_FAVOUR").flatMap(_.toFloatOption).getOrElse(0f)
 
   /** a prompt is fed in chunks of this many tokens */
   val chunk = 512

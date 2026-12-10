@@ -25,6 +25,7 @@ object Graph:
         (g1.copy(values = g1.values.updated(id, out), computed = g1.computed + 1), out)
 
   def inputs(e: Expr): List[T] = e match
+    case Expr.Resident(_, _) => Nil
     case Expr.Const(_, _) | Expr.Ids(_, _) | Expr.Zeros(_) | Expr.Weight(_, _) | Expr.CentredWeight(_, _) | Expr.WeightRows(_, _, _, _) | Expr.WeightStack(_, _) => Nil
     case Expr.Add(a, b) => List(a, b)
     case Expr.Mul(a, b) => List(a, b)
