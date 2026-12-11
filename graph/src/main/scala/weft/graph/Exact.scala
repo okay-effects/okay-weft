@@ -112,11 +112,11 @@ object Exact:
   /** the subsystems that come with the graph */
   lazy val standard: Registry = Registry(Vector(CalcSystem, NetSystem, RulesSystem, ProgSystem))
 
-/** EXACT ARITHMETIC ON okay-teach's EQUATIONS ENGINE: the goal is an expression over `$id`s (exact fractions, with a flag
+/** EXACT ARITHMETIC ON okay-calc: the goal is an expression over `$id`s (exact fractions, with a flag
  * when a step had to be a decimal), with SI quantities (`5[V]`, an input "100 km/h"; dimensions are checked), a unit to
  * answer in (`... in km/h`), or an equation for one unknown (`$total = $price * x`, inverted and solved) */
 object CalcSystem extends Subsystem:
-  import okay.teach.equations.{Dim, Expr, Quantity, Rational, SiUnit, Units}
+  import okay.calc.{Dim, Expr, Quantity, Rational, SiUnit, Units}
 
   val language: Language = Language("calc",
     "exact arithmetic, the goal is ONLY the formula: numbers and earlier results written $id, e.g. \"($n1 + 5) / $n2 * 100\"; " +

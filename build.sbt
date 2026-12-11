@@ -102,7 +102,7 @@ lazy val graph = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.P
     resolvers += "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
     libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
-      "io.github.okay-effects" %%% "okay-teach-equations" % "0.1.0",
+      "io.github.okay-effects" %%% "okay-calc" % "0.1.0",
       "io.github.okay-effects" %%% "okay-datalog" % "0.1.0", munit.value))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
