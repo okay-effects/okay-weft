@@ -83,3 +83,9 @@ resident Qwen4; they wait for each other.
   (`Qwen4.stepBatched`; `WEFT_QWEN4_BATCH=0` = the old loop of `step`s). Test `Qwen4Suite` "B sequences stepped together
   give each one's own choice" (top choice equal, bf16 noise < 4) — run it with the machine quiet, then measure
   `weft bench-batch` on Qwen4 at B = 1, 2, 4. If no faster than the loop, it is not worth keeping.
+
+## Batching end to end (2026-12-11)
+- [x] Batcher takes grammar constraints; `WeftBackend` serves a concurrent `Generator`; `WEFT_BATCH=1` (no adapter) picks
+  `BatchEngine`. Measured: `weft serve Qwen3-0.6B-4bit --batch`, 4 requests x 120 tokens: 3.8 s one by one, 1.7 s together (2.3x).
+- [ ] Qwen4 batched `stepMany` on the real model (Qwen4Suite test written) — waits for free memory.
+- [ ] `WEFT_BATCH=1` in the gateway service plists — after the Qwen4 check, since a weft/ Qwen4 model would take that path.
