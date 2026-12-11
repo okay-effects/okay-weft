@@ -91,3 +91,8 @@ resident Qwen4; they wait for each other.
 - [ ] `WEFT_BATCH=1` in the gateway service plists — after the Qwen4 check, since a weft/ Qwen4 model would take that path.
 - [x] Chunked prefill and prefix reuse in the batch (2026-12-11, SPEC §16): BatchSuite 5/5 on Qwen3-0.6B and Qwen3.5-0.8B
   (a second turn reuses 30 of 40 and 40 of 51 tokens, answers equal to the whole prompt's).
+- [x] `WEFT_BATCH=1` on in both okay-mlx services (plists; a plist change needs bootout+bootstrap, not kickstart). Through the
+  gateway, `weft/Qwen3-0.6B-4bit`, 4 requests x 100 tokens: 3.1 s one by one, 1.27 s together (2.5x). Qwen4 is left out
+  (`WEFT_BATCH=all` includes it) until Qwen4Suite's batched-vs-alone test has run on the real model (22 GB: waits for memory).
+- NOTE: weft `graph` depends on okay-calc 0.1.0, not yet on its Pages maven; okay-mlx builds resolve it from ivy-local
+  (`sbt publishLocal` in okay-calc). Publish okay-calc (its RELEASING.md) before the next clean build elsewhere.
