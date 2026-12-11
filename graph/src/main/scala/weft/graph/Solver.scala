@@ -150,11 +150,14 @@ object Solver:
  * arguments. `ORCH_PAR=n` runs n tasks at once (a batching gateway steps them together). */
 @main def agentic(controllerEndpoint: String, controllerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val controller = new Chat(controllerEndpoint, controllerModel)
-  val planner = Chat.planner(controllerEndpoint, controllerModel)
+  // ORCH_SPAWN=1: a model that is not the thinker's runs on a gateway of its own, forked by the stable one (Fork)
+  val controllerAt = if controllerModel == execModel then controllerEndpoint else Fork.lease(controllerEndpoint, controllerModel)
+  val controller = new Chat(controllerAt, controllerModel)
+  val planner = Chat.planner(controllerAt, controllerModel)
   val thinker = new Chat(execEndpoint, execModel)
   val coder0 = sys.env.get("ORCH_CODER").map(_.trim.split("\\s+")).filter(_.length == 2)
-    .map(a => new Chat(a(0), a(1))).getOrElse(thinker)
+    .map(a => new Chat(if a(1) == controllerModel then controllerAt else if a(1) == execModel then execEndpoint
+      else Fork.lease(a(0), a(1)), a(1))).getOrElse(thinker)
   // one gateway holds one big model: a coder on the controller's endpoint runs as the controller's model
   val coder = Chat.oneModel(controller, coder0.endpoint, coder0.model)
   val par = sys.env.get("ORCH_PAR").flatMap(_.toIntOption).filter(_ > 0).getOrElse(1)
@@ -191,5 +194,6 @@ object Solver:
   val jobs = for ((id, problem), n) <- tasks.zipWithIndex if !done(id) yield pool.submit(new Runnable { def run(): Unit = work(id, problem, n) })
   jobs.foreach(_.get())
   pool.shutdown()
+  Fork.releaseAll()
   w.close(); sft.foreach(_.close()); trace.foreach(_.close())
   System.err.println(s"done: ${answered.get} answered")
