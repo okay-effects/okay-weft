@@ -103,5 +103,7 @@ resident Qwen4; they wait for each other.
   EngineSuite with a host that counts its calls.
 - [ ] The answer node never Failed while a dependency is Proved - `Engine.rescue` covers a level's result; a BLOCKED
   answer (one dep Failed, one Proved) is not rescued yet.
-- [ ] The `prog` grammar (another session): `ProgGrammar` beside `PlanGrammar`, name "prog" in `response_format`.
+- [x] The `prog` grammar: `ProgGrammar` beside `PlanGrammar` (a `GrammarMode`), name "prog" in `response_format`
+  (`Write.Request.lang`, `Chat.ask`, `WeftBackend`, `PlanPort` by name). 9375a98 + f02ceb6. Smoke on :8091 (Qwen3.5-4B,
+  one task, ORCH_PLANS/ORCH_TRACE in a temp dir): 3 nodes, a prog node, Answered 7716 (expected 7716).
 - [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
