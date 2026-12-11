@@ -167,9 +167,12 @@ object Chat:
   def weftName(model: String, served: Set[String]): String =
     if model.startsWith("weft/") || !served.contains("weft/" + model) then model else "weft/" + model
 
-  /** A PLANNER: the model (on Weft when the endpoint has it there, so the grammar is applied) under the plan grammar */
+  /** A PLANNER: the model under the plan grammar. `ORCH_PLANNER_WEFT=1` moves it to Weft's copy (`weft/<model>`) when
+   * the endpoint lists one - for a gateway that does not apply the grammar itself */
   def planner(endpoint: String, model: String): Chat =
-    val served = try Json.fromText(Post.get(endpoint + "/v1/models"))("data").list.map(_("id").string).toSet
+    val served =
+      if sys.env.get("ORCH_PLANNER_WEFT").forall(_ == "0") then Set.empty[String]
+      else try Json.fromText(Post.get(endpoint + "/v1/models"))("data").list.map(_("id").string).toSet
       catch case _: Exception => Set.empty[String]
     val m = weftName(model, served)
     if m != model then System.err.println(s"[planner] $model is served by Weft as $m: the plan grammar decodes it")
