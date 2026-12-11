@@ -99,7 +99,8 @@ lazy val llmBridge = crossProject(JVMPlatform, NativePlatform).crossType(CrossTy
  * level. Backend-free: what does the work is a handler of the Exec effect */
 lazy val graph = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("graph")).dependsOn(core)
   .settings(name := "okay-weft-graph",
-    resolvers += "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
+    resolvers ++= Seq("okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
+      "okay-calc" at "https://okay-effects.github.io/okay-calc/maven"),
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
     libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
       "io.github.okay-effects" %%% "okay-calc" % "0.1.0",
