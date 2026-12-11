@@ -153,8 +153,10 @@ object Solver:
   val controller = new Chat(controllerEndpoint, controllerModel)
   val planner = Chat.planner(controllerEndpoint, controllerModel)
   val thinker = new Chat(execEndpoint, execModel)
-  val coder = sys.env.get("ORCH_CODER").map(_.trim.split("\\s+")).filter(_.length == 2)
+  val coder0 = sys.env.get("ORCH_CODER").map(_.trim.split("\\s+")).filter(_.length == 2)
     .map(a => new Chat(a(0), a(1))).getOrElse(thinker)
+  // one gateway holds one big model: a coder on the controller's endpoint runs as the controller's model
+  val coder = Chat.oneModel(controller, coder0.endpoint, coder0.model)
   val par = sys.env.get("ORCH_PAR").flatMap(_.toIntOption).filter(_ > 0).getOrElse(1)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }

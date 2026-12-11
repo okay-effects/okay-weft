@@ -204,7 +204,11 @@ object Run:
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val planner = Chat.planner(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
+  val planner = Chat.planner(plannerEndpoint, plannerModel)
+  // a Weft-served planner does not take the gateway's model slot, so the executors keep their model; otherwise one
+  // gateway holds one big model and the executors run as the planner's (the stronger role)
+  val exec = if planner.model.startsWith("weft/") then new Chat(execEndpoint, execModel)
+    else Chat.oneModel(planner, execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string, j("answer")("kind").string) }
   val outPath = Path.of(out)

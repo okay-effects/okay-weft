@@ -173,6 +173,14 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(p.toOption.get.nodes.map(_.id.value), Vector("x"))
   }
 
+  test("one gateway, one model: a second role on the first's endpoint takes its model, without its grammar") {
+    val p = new Chat("http://127.0.0.1:8090", "big", Some("plan"))
+    val c = Chat.oneModel(p, "http://127.0.0.1:8090/", "small")
+    assertEquals((c.endpoint, c.model, c.grammar), ("http://127.0.0.1:8090", "big", None))
+    assertEquals(Chat.oneModel(p, "http://127.0.0.1:8091", "small").model, "small")
+    assertEquals(Chat.oneModel(p, "http://localhost:8090", "small").model, "big")
+  }
+
   test("tokens and rounds are budgets") {
     val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
     assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)

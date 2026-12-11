@@ -175,6 +175,15 @@ object Chat:
     if m != model then System.err.println(s"[planner] $model is served by Weft as $m: the plan grammar decodes it")
     new Chat(endpoint, m, grammarFor(m))
 
+  /** ONE GATEWAY, ONE BIG MODEL: a second role on the first's endpoint takes the first's model (the stronger role's),
+   * so the gateway does not reload between them; the grammar is not carried to the second role. */
+  def oneModel(first: Chat, endpoint: String, model: String): Chat =
+    def norm(u: String) = u.stripSuffix("/").replace("localhost", "127.0.0.1")
+    if norm(endpoint) == norm(first.endpoint) && model != first.model then
+      System.err.println(s"[chat] $model shares ${first.endpoint} with ${first.model}: it runs as ${first.model}")
+      new Chat(first.endpoint, first.model)
+    else new Chat(endpoint, model)
+
 object RemoteExec:
   /** the value a reply gives by a schema; `Absent` when it gives none */
   def read(text: String, s: Schema): Value =

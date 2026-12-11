@@ -53,7 +53,8 @@ object Hybrid:
 
 @main def routed(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val planner = Chat.planner(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
+  val planner = Chat.planner(plannerEndpoint, plannerModel)
+  val exec = Chat.oneModel(planner, execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
   val outPath = Path.of(out)
