@@ -105,6 +105,7 @@ enum Violation:
   case NoAnswer
   case BadExpression(node: Id, why: String)
   case AnswerKind(want: String, got: String)
+  case TooManyNodes(have: Int, cap: Int)
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):

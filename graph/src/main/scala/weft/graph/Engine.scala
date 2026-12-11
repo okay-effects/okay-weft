@@ -82,6 +82,15 @@ object Engine:
 
   private def failed(n: Node, why: String): Result = Result(n.id, Status.Failed, Value.Absent, Nil, 0, why)
 
+  /** AN ANSWER NODE IS ASSEMBLY: a Failed one with a Proved dependency answers with that value instead (the last proved
+   * dependency, coerced to its schema; the trace says so) - a run does not lose a proved result to its last step */
+  private def rescue(plan: Plan, done: Map[Id, Result]): Vector[Result] =
+    plan.nodes.filter(_.kind == Kind.Answer).flatMap { n =>
+      done.get(n.id).filter(_.status == Status.Failed).flatMap { r =>
+        n.deps.reverseIterator.flatMap(done.get).find(_.status == Status.Proved).map { d =>
+          r.copy(status = Status.Proved, value = n.schema.coerce(d.value),
+            trace = s"${r.trace}; took the value of ${d.id}: ${Value.text(d.value)}") } } }
+
   private def loop[R[_]](plan: Plan, limits: Limits, done: Map[Id, Result], spent: Int, rounds: Int, ext: Int,
       refused: List[List[Violation]])(using In[Exec, R], In[Write, R], In[Exact, R], In[Store, R], In[Planner, R]): Outcome ! R =
     def end(e: Ending) = pure[Outcome, R](Outcome(plan, done, e, spent, rounds, ext, refused))
@@ -98,21 +107,23 @@ object Engine:
       else end(Ending.NoAnswer)
     else if rounds >= limits.rounds then end(Ending.OutOfRounds)
     else
-      attempt[R](ready.map(n => Job(n, n.deps.map(d => d -> done(d)).toMap, 0)), limits).flatMap { results =>
-        val cost = results.map(_.tokens).sum
-        val done2 = done ++ results.map(r => r.id -> r)
-        results.foldLeft(pure(()): Unit ! R)((acc, r) => acc.flatMap(_ => Store.put[R](r))).flatMap { _ =>
+      attempt[R](ready.map(n => Job(n, n.deps.map(d => d -> done(d)).toMap, 0)), limits).flatMap { ran =>
+        val cost = ran.map(_.tokens).sum
+        val done2 = done ++ ran.map(r => r.id -> r)
+        val saved = rescue(plan, done2)
+        val done3 = done2 ++ saved.map(r => r.id -> r)
+        (ran ++ saved).foldLeft(pure(()): Unit ! R)((acc, r) => acc.flatMap(_ => Store.put[R](r))).flatMap { _ =>
           val spent2 = spent + cost
-          if spent2 > limits.tokens then pure(Outcome(plan, done2, Ending.OutOfTokens, spent2, rounds + 1, ext, refused))
-          else if Outcome(plan, done2, Ending.Answered, spent2, rounds + 1, ext, refused).answer.isDefined then
-            pure(Outcome(plan, done2, Ending.Answered, spent2, rounds + 1, ext, refused))
-          else Planner.extend[R](plan, done2).flatMap { next =>
-            if next == plan then loop[R](plan, limits, done2, spent2, rounds + 1, ext, refused)
+          if spent2 > limits.tokens then pure(Outcome(plan, done3, Ending.OutOfTokens, spent2, rounds + 1, ext, refused))
+          else if Outcome(plan, done3, Ending.Answered, spent2, rounds + 1, ext, refused).answer.isDefined then
+            pure(Outcome(plan, done3, Ending.Answered, spent2, rounds + 1, ext, refused))
+          else Planner.extend[R](plan, done3).flatMap { next =>
+            if next == plan then loop[R](plan, limits, done3, spent2, rounds + 1, ext, refused)
             else
               val v = next.check(limits.copy(minLevels = 1))
-              if v.isEmpty && done2.keySet.forall(next.byId.contains) then
-                loop[R](next, limits, done2, spent2, rounds + 1, ext + 1, refused)
-              else loop[R](plan, limits, done2, spent2, rounds + 1, ext, refused :+ (if v.isEmpty then List(Violation.Unknown(Id("(extension)"), Id("(a node already run was dropped)"))) else v)) } } }
+              if v.isEmpty && done3.keySet.forall(next.byId.contains) then
+                loop[R](next, limits, done3, spent2, rounds + 1, ext + 1, refused)
+              else loop[R](plan, limits, done3, spent2, rounds + 1, ext, refused :+ (if v.isEmpty then List(Violation.Unknown(Id("(extension)"), Id("(a node already run was dropped)"))) else v)) } } }
 
   /** A LEVEL'S JOBS, each where it belongs: a node whose subsystem takes its goal as the source (calc) is answered here,
    * by `Exact.Run` — an operation of the program, so a handler around the engine sees every one (audit, a budget, a

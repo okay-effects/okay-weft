@@ -11,7 +11,11 @@ import java.nio.file.{Files, Path}
  *        <tasks.jsonl> <answers.jsonl> [limit]"
  * Tokens are counted apart: the planner's, the executors'. */
 object Planning:
-  val system: String =
+  /** the plan's size cap: how many nodes the planner may write (a granularity knob, ORCH_MAX_NODES; 8 by default) */
+  def maxNodes: Int = sys.env.get("ORCH_MAX_NODES").flatMap(_.toIntOption).filter(_ > 0).getOrElse(8)
+
+  /** the planner's instructions; `nodes` is the plan's size cap (4 against 8 is the granularity A/B) */
+  def systemFor(nodes: Int): String =
     """You are the ORCHESTRATOR. You do not solve the task yourself: you write a PLAN as JSON that small executor models and
       |exact tools carry out. Reply with the JSON object only.
       |
@@ -26,7 +30,7 @@ object Planning:
       |A "calc" node's goal is ONLY an arithmetic expression over numbers and $ids (e.g. "$a * $b / 2"), never words:
       |a step that needs words is a "model" node.
       |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
-      |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most 8 nodes; the answer node is how=calc,
+      |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most @@NODES@@ nodes; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
       |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its goal, so that its value is the
       |answer's value (a unit conversion or rounding asked for is part of the goal); do not split one computation between prog and calc.
@@ -42,7 +46,11 @@ object Planning:
       |
       |Example, problem "A program: x = 64; repeat 22 times: if x is even then x = x / 2 else x = x * 5 + 1; then print x":
       |{"nodes":[{"id":"run","kind":"derive","how":"prog","deps":[],"schema":"number","goal":"start x = 64; 22 times: if x is even x = x//2 else x = x*5+1; the final x"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin.replace("@@TOOLS@@", Exact.standard.systems.map(l => "     \"" + l.name + "\" (" + l.use + "),").mkString("\n"))
+      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin
+      .replace("@@NODES@@", nodes.toString)
+      .replace("@@TOOLS@@", Exact.standard.systems.map(l => "     \"" + l.name + "\" (" + l.use + "),").mkString("\n"))
+
+  val system: String = systemFor(maxNodes)
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
 
@@ -79,12 +87,16 @@ object Planning:
       if want.isEmpty || fits then Nil else List(Violation.AnswerKind(want, n.schema.toString))
     }
 
+  /** the plan's size against the cap: a node over it is refused, so a granularity A/B (4 against 8) is enforced */
+  def tooMany(p: Plan, cap: Int = maxNodes): List[Violation] =
+    if p.nodes.size > cap then List(Violation.TooManyNodes(p.nodes.size, cap)) else Nil
+
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String, kind: String = ""): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000)
       val r = PlanJson.parse(text).map(p => promote(demote(p))).flatMap { p =>
-        val v = p.check(limits) ++ answerKind(p, kind)
+        val v = p.check(limits) ++ answerKind(p, kind) ++ tooMany(p)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
       (r, tokens)
@@ -139,11 +151,14 @@ object Run:
 
   def isHeader(j: Json): Boolean = j.field("id").isEmpty
 
-  /** the ids an answers file already holds (a resumed run skips them); its header is not one */
+  /** the ids an answers file already holds (a resumed run skips them); its header is not one, and neither is a task that
+   * ended in an `error` (a service that was restarted under it: it is run again) */
   def done(path: Path): Set[String] =
     if !Files.exists(path) then Set.empty
     else Files.readAllLines(path).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
-      .map(l => Json.fromText(l)).filterNot(isHeader).map(j => j("id").string).toSet
+      .map(l => Json.fromText(l)).filterNot(isHeader).filterNot(failed).map(j => j("id").string).toSet
+
+  def failed(j: Json): Boolean = j.field("ending").exists { case Json.Str(e) => e.startsWith("error"); case _ => false }
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =

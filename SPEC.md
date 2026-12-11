@@ -969,6 +969,9 @@ One line runs a plan: `Engine.run(plan)(using handlers)`.
   with its siblings (§16 prefix reuse in batched mode — to be built, the first condition of this section).
 - **Validation and retry.** A result must satisfy the node's schema; if it does not, the node is retried (cap), then
   `Failed`. A `Check` by a tool replaces a model's opinion with the tool's answer.
+- **The answer is assembly.** An `Answer` node that failed while one of its dependencies is `Proved` answers with
+  that dependency's value instead (the last proved one, coerced to its schema; the trace says which) - a run does not
+  lose a proved result to its last step.
 - **The planner is bounded by the engine, not by trust.** The engine refuses a plan: whose `Answer` node is written
   by the orchestrator itself, whose `branch` has two directions an embedding or an exact test finds equal, that exceeds
   the budget, that has a cycle, or that stops before a minimum of rounds a task class requires. These are the failure

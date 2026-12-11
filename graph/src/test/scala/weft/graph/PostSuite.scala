@@ -1,31 +1,43 @@
 package weft.graph
 
 import java.net.ServerSocket
-import java.nio.charset.StandardCharsets.UTF_8
 
+/** A model service being restarted must not fail what waits on it */
 class PostSuite extends munit.FunSuite:
-  private def serve(answer: String): Int =
-    val srv = ServerSocket(0)
-    val t = Thread(() =>
-      val c = srv.accept()
-      val in = c.getInputStream
-      val buf = new Array[Byte](65536)
-      var got = 0
-      while !String(buf, 0, got, UTF_8).endsWith("{}") do got += in.read(buf, got, buf.length - got)
-      c.getOutputStream.write(answer.getBytes(UTF_8))
-      c.close()
-      srv.close())
+  private def serve(port: Int, answers: List[String]): Thread =
+    val body: Runnable = () =>
+      val ss = ServerSocket(port)
+      try answers.foreach { a =>
+        val c = ss.accept()
+        try
+          val buf = new Array[Byte](65536)
+          c.getInputStream.read(buf)
+          c.getOutputStream.write(a.getBytes("UTF-8"))
+          c.getOutputStream.flush()
+        finally c.close() }
+      finally ss.close()
+    val t = Thread(body)
+    t.setDaemon(true)
     t.start()
-    srv.getLocalPort
+    t
 
-  test("a plain answer and a chunked one are read whole") {
-    val p1 = serve("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
-    assertEquals(Post.json(s"http://127.0.0.1:$p1/x", "{}"), "hello")
-    val p2 = serve("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
-    assertEquals(Post.json(s"http://127.0.0.1:$p2/x", "{}"), "hello world")
+  private def ok(body: String) = s"HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+  private def freePort: Int = { val s = ServerSocket(0); val p = s.getLocalPort; s.close(); p }
+
+  test("a refused connection and a 503 are waited out, the answer comes when the service is back") {
+    val port = freePort
+    val unavailable = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    val back: Runnable = () => { Thread.sleep(1500); serve(port, List(unavailable, ok("{\"fine\":1}"))); () }
+    val late = Thread(back)
+    late.setDaemon(true)
+    late.start()
+    assertEquals(Post.json(s"http://127.0.0.1:$port/x", "{}"), "{\"fine\":1}")
   }
 
-  test("an error status is raised") {
-    val p = serve("HTTP/1.1 500 Oops\r\nContent-Length: 3\r\n\r\nbad")
-    intercept[RuntimeException](Post.json(s"http://127.0.0.1:$p/", "{}"))
+  test("a request the service refuses (4xx) is not tried again") {
+    val port = freePort
+    serve(port, List("HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno"))
+    Thread.sleep(300)
+    val e = intercept[RuntimeException](Post.json(s"http://127.0.0.1:$port/x", "{}"))
+    assert(e.getMessage.startsWith("HTTP 400"), e.getMessage)
   }

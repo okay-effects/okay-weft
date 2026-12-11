@@ -116,6 +116,27 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(RemotePlanner.read("no plan here", plan), plan)
   }
 
+  test("an answer node that failed while a dependency is proved answers with its value") {
+    val p = Plan(Vector(node("d", Kind.Derive, schema = Schema.Text),
+      node("a", Kind.Answer, List("d"), schema = Schema.Number(""), how = How.Code("pick"))))
+    val ex: Exec.Host = jobs => jobs.map { j =>
+      if j.node.kind == Kind.Answer then Result(j.node.id, Status.Failed, Value.Absent, Nil, 0, "no number in it")
+      else Result(j.node.id, Status.Proved, Value.Str("8 apples"), Nil, 10, "read 8") }
+    val (out, _) = go(p, ex)
+    assertEquals(out.ending, Ending.Answered)
+    assertEquals(out.answer.map(_.value), Some(Value.Str("8 apples")))
+    assert(out.results(id("a")).trace.contains("took the value of d"))
+  }
+
+  test("the plan's node cap is a knob: the prompt says it and a plan over it is refused") {
+    assert(Planning.systemFor(4).contains("at most 4 nodes"))
+    assert(Planning.systemFor(8).contains("at most 8 nodes"))
+    val p = Plan(Vector(node("x1", Kind.Derive), node("x2", Kind.Derive), node("x3", Kind.Derive),
+      node("x4", Kind.Derive), node("a", Kind.Answer, List("x1"), how = How.Code("pick"))))
+    assert(Planning.tooMany(p, 4).exists(_.isInstanceOf[Violation.TooManyNodes]))
+    assertEquals(Planning.tooMany(p, 5), Nil)
+  }
+
   test("tokens and rounds are budgets") {
     val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
     assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)

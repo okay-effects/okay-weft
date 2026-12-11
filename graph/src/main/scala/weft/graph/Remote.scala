@@ -125,14 +125,14 @@ final class RemotePlanner(chat: Chat, problem: String) extends Planner.Host:
 
 object RemotePlanner:
   val system: String =
-    """You are the ORCHESTRATOR, and the plan you wrote is running. After each level you see the results so far and say
+    s"""You are the ORCHESTRATOR, and the plan you wrote is running. After each level you see the results so far and say
       |whether the plan should change. Reply with the WHOLE plan as JSON and nothing else, in the same format:
       |{"nodes":[{"id":"n1","kind":"derive","how":"model","deps":[],"schema":"number","goal":"..."}, ...]}
       |kind: derive, check, merge, answer (exactly one); how: model, calc, vote, pick, prog.
       |Keep every node that already ran, with its id and its goal. Add nodes for what the results show is still missing
       |(a step that failed needs another route: a different method, or an exact tool), or change the deps of a node that
       |has not run yet. If the plan is fine, reply with it unchanged.
-      |Rules: ids unique; deps only earlier ids; no cycles; at most 8 nodes; the answer node is
+      |Rules: ids unique; deps only earlier ids; no cycles; at most ${Planning.maxNodes} nodes in all; the answer node is
       |how=calc, vote or pick.""".stripMargin
 
   /** what the planner reads: the problem, the plan as JSON, and each result as a short line */
@@ -154,7 +154,8 @@ object RemotePlanner:
         val old = plan.byId; val nb = next.byId
         val kept = plan.nodes.map(n => nb.getOrElse(n.id, n))
         val added = Planning.promote(Planning.demote(Plan(next.nodes.filterNot(n => old.contains(n.id)))))
-        Plan(kept ++ added.nodes)
+        val merged = Plan(kept ++ added.nodes)
+        if merged.nodes.size > Planning.maxNodes then plan else merged   // over the cap: no extension
 
 object Chat:
   /** a planner run by Weft (`weft/<repo>` at okay-mlx's gateway) is decoded under the plan grammar; others cannot be */

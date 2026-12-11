@@ -8,7 +8,27 @@ import java.nio.charset.StandardCharsets.UTF_8
  * request, `Connection: close`, the answer read to its end; a chunked body is decoded. `http://` only: the models
  * answering are local (okay-mlx, `weft serve`) */
 object Post:
+  /** the same, through a restart of the service: a refused or dropped connection, an empty answer or an HTTP 5xx (a model
+   * service being updated) is tried again after a pause (1 s, doubling to 15 s) for `ORCH_RETRY_SECONDS` (default 900);
+   * only then it fails. An answer that is an error of the request (4xx) is not tried again */
   def json(url: String, body: String): String =
+    val limit = sys.env.get("ORCH_RETRY_SECONDS").flatMap(_.toIntOption).getOrElse(900) * 1000L
+    val start = System.currentTimeMillis()
+    var pause = 1000L
+    var result: Option[String] = None
+    while result.isEmpty do
+      try result = Some(once(url, body))
+      catch case e: Exception if transient(e) && System.currentTimeMillis() - start + pause < limit =>
+        System.err.println(s"[post] ${e.getClass.getSimpleName}: ${String.valueOf(e.getMessage).take(80)}; again in ${pause / 1000} s")
+        Thread.sleep(pause); pause = math.min(pause * 2, 15000L)
+    result.get
+
+  private def transient(e: Exception): Boolean = e match
+    case _: java.io.IOException => true
+    case r: RuntimeException => val m = String.valueOf(r.getMessage); m.startsWith("HTTP 5") || m.startsWith("HTTP 429") || m.contains("no HTTP answer")
+    case _ => false
+
+  private def once(url: String, body: String): String =
     require(url.startsWith("http://"), s"only http:// endpoints, not $url")
     val rest = url.drop(7)
     val (hostPort, path) = rest.indexOf('/') match

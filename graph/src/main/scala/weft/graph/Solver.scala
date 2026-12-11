@@ -156,8 +156,7 @@ object Solver:
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string) }
   val outPath = Path.of(out)
-  val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
-    .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
+  val done = Run.done(outPath)
   def open(f: String) = Files.newBufferedWriter(Path.of(f), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
   val w = open(out)
   val sft = sys.env.get("ORCH_SFT").map(open)
@@ -173,7 +172,8 @@ object Solver:
         planner.tapped(tap("planner")), problem)
       catch case e: Exception => Solver.Run("", Vector.empty, 0, s"error: ${e.getMessage}")
     if r.answer.nonEmpty then answered.incrementAndGet()
-    outPath.synchronized {
+    // a task that ended in an error (a service restarted under it, past the retries) is not recorded: the next run does it
+    if !r.ending.startsWith("error") then outPath.synchronized {
       sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.synchronized(seen.toVector))).render + "\n"); sw.flush() }
       trace.foreach { tw => tw.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(r.answer), "ending" -> Json.str(r.ending),
         "steps" -> Json.Arr(r.steps.map(s => Json.obj("step" -> Json.num(s.step), "instrument" -> Json.str(s.instrument),
