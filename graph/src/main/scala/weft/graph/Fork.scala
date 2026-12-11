@@ -11,6 +11,16 @@ object Fork:
   private val leased = java.util.concurrent.ConcurrentLinkedQueue[(String, Int)]()
   private val hook = new java.util.concurrent.atomic.AtomicBoolean(false)
 
+  private val children = java.util.concurrent.ConcurrentLinkedQueue[String]()
+
+  /** a child leaves after idle seconds without a request, and the thinker may think longer than that: a read of its models now and then is a request */
+  private def keepAlive(): Unit =
+    val t = Thread(() =>
+      while true do
+        try Thread.sleep(120000L) catch case _: InterruptedException => ()
+        children.forEach(e => try Post.get(e + "/v1/models") catch case _: Exception => ()))
+    t.setDaemon(true); t.setName("fork-keepalive"); t.start()
+
   def enabled: Boolean = sys.env.get("ORCH_SPAWN").contains("1")
 
   /** the endpoint to use for `model` asked of the gateway at `endpoint` */
@@ -22,8 +32,11 @@ object Fork:
         val port = r("port").int
         val uri = java.net.URI.create(endpoint)
         leased.add((endpoint, port))
-        if hook.compareAndSet(false, true) then Runtime.getRuntime.addShutdownHook(Thread(() => releaseAll()))
         val e = s"${uri.getScheme}://${uri.getHost}:$port"
+        children.add(e)
+        if hook.compareAndSet(false, true) then
+          Runtime.getRuntime.addShutdownHook(Thread(() => releaseAll()))
+          keepAlive()
         System.err.println(s"[fork] $model on $e")
         e
       catch case e: Exception =>
