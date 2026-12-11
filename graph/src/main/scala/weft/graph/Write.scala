@@ -11,10 +11,11 @@ enum Write[X]:
   case Ask(requests: Vector[Write.Request]) extends Write[Vector[Write.Reply]]
 
 object Write:
-  /** what is asked: the writer's instructions, the step, the variables that are defined (name, shown value), the value's
-   * kind, and what the earlier tries said (the source and why it was refused) */
+  /** what is asked: the writer's instructions, the step, the variables that are defined (name, shown value), the
+   * value's kind, what the earlier tries said (the source and why it was refused), and the language's name (a grammar
+   * the endpoint may decode under) */
   final case class Request(system: String, step: String, variables: Vector[(String, String)], expect: String,
-      history: String, budget: Int)
+      history: String, budget: Int, lang: String = "")
   final case class Reply(text: String, tokens: Int)
 
   def ask[R[_]](rs: Vector[Request])(using In[Write, R]): Vector[Reply] ! R = perform[Write](Ask(rs))
@@ -48,7 +49,7 @@ object Written:
     else
       val asks = pending.map(p => Write.Request(p.system, p.job.node.goal,
         Bridge.inputs(p.job).toVector.map((k, v) => k -> Datum.show(v)), expected(p.job.node.schema), p.history,
-        math.max(p.job.node.budget, 1500)))
+        math.max(p.job.node.budget, 1500), p.name))
       Write.ask[R](asks).flatMap { replies =>
         pending.zip(replies).foldLeft(pure((Vector.empty[Pending], Vector.empty[Result])): (Vector[Pending], Vector[Result]) ! R) {
           (acc, pr) => acc.flatMap { (again, fin) =>

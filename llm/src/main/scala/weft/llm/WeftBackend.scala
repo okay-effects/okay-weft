@@ -12,8 +12,9 @@ import java.util.concurrent.{Executors, LinkedBlockingQueue}
  * contains the other: okay-llm and okay-mlx do not know Weft; Weft's core does not know okay-llm. This module is the
  * only place that knows both.
  *
- * Honest limits: penalties (`presence`, `frequency`) are not drawn by Weft's `Sample` and are ignored; `format` and
- * `quote` (constrained output) are not implemented here, the answer is the model's own. */
+ * Honest limits: penalties (`presence`, `frequency`) are not drawn by Weft's `Sample` and are ignored; `quote`
+ * (constrained output) is not implemented here, and `format` only for the named grammars (`plan`, `prog`): the answer
+ * is the model's own otherwise. */
 final class WeftBackend(open: () => Generator) extends Llm.Backend:
   // MLX streams belong to the thread that made them: the model is loaded, and every generation runs, on this one
   private val mlx = Executors.newSingleThreadExecutor(r => Thread.ofPlatform().daemon().name("weft-mlx").unstarted(r))
@@ -48,11 +49,17 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     @volatile private var endAt = 0L
     private val began = System.nanoTime()
     private val s = ask.sampling
-    /** `response_format: {"type": "weft_grammar", "name": "plan"}`: the plan grammar (SPEC §17.6) decodes the answer */
+    /** `response_format: {"type": "weft_grammar", "name": "plan"}` (SPEC §17.6) or `"prog"` (§17.8): the grammar of
+     * that name decodes the answer; the plan's `kind` is the answer's kind */
     private val grammar: () => Option[weft.Constraint] = () =>
-      ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar") && f.field("name").exists(_.string == "plan"))
-        .map(_ => weft.graph.PlanConstraint(t => engine.chat.tokenizer.decode(Vector(t)), engine.stops,
-          ask.format.flatMap(f => f.field("kind")).map(_.string).getOrElse("")))
+      def text(t: Int): String = engine.chat.tokenizer.decode(Vector(t))
+      val kind = ask.format.flatMap(f => f.field("kind")).map(_.string).getOrElse("")
+      ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar")).flatMap { f =>
+        f.field("name").map(_.string).getOrElse("") match
+          case "plan" => Some(weft.graph.PlanConstraint(text, engine.stops, kind))
+          case "prog" => Some(weft.graph.ProgConstraint(text, engine.stops))
+          case _ => None
+      }
     private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
       s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
     private val worker = (if engine.concurrent then pool else mlx).submit[Unit] { () =>

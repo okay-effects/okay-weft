@@ -18,9 +18,9 @@ object PlanGrammar:
   private val maxExpr = 160
   private val maxDepth = 6
 
-  sealed trait Mode:
+  sealed trait Mode extends GrammarMode:
     def next(c: Char): Option[Mode]
-    def done: Boolean = false
+    override def done: Boolean = false
 
   def start(want: String = ""): Mode = Lit("""{"nodes":[""", () => Node(Vector.empty, want))
 

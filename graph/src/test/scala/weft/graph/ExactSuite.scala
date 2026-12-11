@@ -123,6 +123,7 @@ class ExactSuite extends munit.FunSuite:
     assertEquals(out.answer.map(_.value), Some(Value.Num(42.0)))
     assertEquals(asked.size, 2)
     assert(asked(1).history.contains("was refused"), asked(1).history)
+    assertEquals(asked.head.lang, "prog")  // the writer names its language: the endpoint may decode under its grammar
     assertEquals(out.results(Id("p")).tokens, 22)
   }
 
