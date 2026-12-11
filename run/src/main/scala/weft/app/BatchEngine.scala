@@ -95,6 +95,7 @@ final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.ch
 
   /** a failed batch fails every job waiting on it, and the ones that come after */
   private def failAll(e: Throwable): Unit =
+    System.err.println(s"[batch] ${name} failed: ${e.getMessage}")
     closed = true
     outboxes.forEach((_, q) => q.put(Event.Failed(e)))
     outboxes.clear()

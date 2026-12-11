@@ -770,7 +770,7 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
   def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[Qwen4State]) ! R =
     require(tokens.nonEmpty && tokens.length == sts0.length, "one token for each state")
-    if tokens.length == 1 || sys.env.get("WEFT_QWEN4_BATCH").contains("0") then stepEach[R](tokens, sts0)
+    if (tokens.length == 1 && !sys.env.get("WEFT_QWEN4_BATCH").contains("force")) || sys.env.get("WEFT_QWEN4_BATCH").contains("0") then stepEach[R](tokens, sts0)
     else stepBatched[R](tokens, sts0)
 
   private def stepEach[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
