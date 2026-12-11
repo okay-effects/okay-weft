@@ -91,16 +91,20 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
 
 object WeftBackend:
   /** the model in `dir`, loaded on the backend's own MLX thread */
-  /** requests that run TOGETHER (SPEC §16): `WEFT_BATCH=1` (a model with no adapter) */
-  def batching: Boolean = sys.env.get("WEFT_BATCH").contains("1")
+  /** requests that run TOGETHER (SPEC §16): `WEFT_BATCH=1` (a model with no adapter), every family but Qwen4 (its batched
+   * step is not yet measured on the real model); `WEFT_BATCH=all` includes it */
+  def batching(name: String): Boolean = sys.env.get("WEFT_BATCH") match
+    case Some("1") => !name.toLowerCase.contains("qwen4")
+    case Some("all") => true
+    case _ => false
 
   def open(name: String, dir: Path): WeftBackend =
-    WeftBackend(() => if batching then BatchEngine(name, dir) else Engine(name, dir))
+    WeftBackend(() => if batching(name) then BatchEngine(name, dir) else Engine(name, dir))
 
   /** a model by its name as `weft serve` takes it: `<repo>`, `<repo>+<adapter>`, `local/<name>` (resolved to a directory, an
    * adapter found as okay-mlx keeps them) */
   def named(name: String): WeftBackend =
     val (repo, adapter) = weft.app.Main.withAdapter(name)
     WeftBackend(() =>
-      if batching && adapter.isEmpty then BatchEngine(name, weft.app.Main.resolve(repo))
+      if batching(name) && adapter.isEmpty then BatchEngine(name, weft.app.Main.resolve(repo))
       else Engine(name, weft.app.Main.resolve(repo), adapter))
