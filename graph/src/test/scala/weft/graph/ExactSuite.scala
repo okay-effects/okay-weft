@@ -4,7 +4,7 @@ class ExactSuite extends munit.FunSuite:
   private val reg = Exact.standard
 
   test("the registry names the subsystems, each with a language") {
-    assertEquals(reg.names, Vector("calc", "net", "prog"))
+    assertEquals(reg.names, Vector("calc", "net", "rules", "prog"))
     assertEquals(reg("calc").map(_.language.writing), Some(Writing.Direct))
   }
 
@@ -164,4 +164,17 @@ class ExactSuite extends munit.FunSuite:
     assert(net("broadcast(300.1.1.1/8)").isLeft)
     assert(reg.check("net", "hosts($a)", Set.empty).isLeft)
     assert(reg.check("net", "hosts($a)", Set("a")).isRight)
+  }
+
+  test("rules: facts and rules, a question, solved exactly") {
+    def rules(s: String) = reg.run(Request("rules", s, Map.empty)).map(a => Datum.show(a.value))
+    val fam = "parent(tom, bob).\nparent(bob, ann).\nancestor(X, Y) :- parent(X, Y).\nancestor(X, Z) :- parent(X, Y), ancestor(Y, Z).\n"
+    assertEquals(rules(fam + "?- ancestor(tom, X)."), Right("[bob, ann]"))
+    assertEquals(rules(fam + "?# ancestor(X, Y)."), Right("3"))
+    assertEquals(rules(fam + "?- ancestor(ann, tom)."), Right("False"))
+    assertEquals(rules("seat(a). seat(b). seat(c).\nleft(a, b).\nfree(X) :- seat(X), not left(X, b), X != b.\n?- free(X)."),
+      Right("c"))
+    assert(rules("parent(tom bob).\n?- parent(X, Y).").isLeft)
+    assert(rules("parent(tom, bob).").left.exists(_.message.contains("last line")))
+    assert(reg.check("rules", fam + "?- ancestor(tom, X).", Set.empty).isRight)
   }

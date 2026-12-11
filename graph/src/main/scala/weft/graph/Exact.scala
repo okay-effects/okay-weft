@@ -110,7 +110,7 @@ object Exact:
       case Run(r) => h.run(r)))
 
   /** the subsystems that come with the graph */
-  lazy val standard: Registry = Registry(Vector(CalcSystem, NetSystem, ProgSystem))
+  lazy val standard: Registry = Registry(Vector(CalcSystem, NetSystem, RulesSystem, ProgSystem))
 
 /** EXACT ARITHMETIC ON okay-teach's EQUATIONS ENGINE: the goal is an expression over `$id`s (exact fractions, with a flag
  * when a step had to be a decimal), with SI quantities (`5[V]`, an input "100 km/h"; dimensions are checked), a unit to
