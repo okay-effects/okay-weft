@@ -52,7 +52,12 @@
         </dependency>
         <dependency>
             <groupId>io.github.okay-effects</groupId>
-            <artifactId>okay-teach-equations_3</artifactId>
+            <artifactId>okay-calc_3</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-datalog_3</artifactId>
             <version>0.1.0</version>
         </dependency>
         <dependency>
@@ -67,6 +72,12 @@
             <id>okay-scala</id>
             <name>okay-scala</name>
             <url>https://okay-effects.github.io/okay-scala/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-datalog</id>
+            <name>okay-datalog</name>
+            <url>https://okay-effects.github.io/okay-datalog/maven/</url>
             <layout>default</layout>
         </repository>
         <repository>
