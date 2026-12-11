@@ -198,6 +198,11 @@ object ProgSystem extends Subsystem:
       "— never one sub-step to be finished by calc: the program is better at the whole than at a piece",
     Writing.Written(
       "You write Python programs that compute exactly what is asked; a program is run by a machine, so do not compute by hand. " +
+        "Compute the WHOLE thing the step asks, from the given numbers, in one program. Recipes: parallel resistors 1/R = sum of " +
+        "1/Ri, then series add, current I = V / R_total; an average access time with levels is t1 + (1 - h1) * (t2 + (1 - h2) * " +
+        "(t3 + ...)) when each level's time is paid on every access that reaches it (stop at memory, which always hits); a " +
+        "quantity with a unit conversion: convert first, compute, convert back; use fractions.Fraction for an exact fraction; " +
+        "a percentage is a fraction of 100; round only the final value, if the step says so. " +
         "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +
         "Put the final result in a variable named answer. Reply with the program in one code block and nothing else."))
 

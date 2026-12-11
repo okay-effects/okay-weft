@@ -56,7 +56,8 @@ object Planning:
    * made a calc node (the planner is told to do this; when it does not, this does). A derive node only - a check's
    * "no" is the model's judgement */
   def promote(p: Plan): Plan = p.copy(nodes = p.nodes.map { n =>
-    if n.how.isInstanceOf[How.Model] && n.kind == Kind.Derive &&
+    val modelOrProg = n.how.isInstanceOf[How.Model] || n.how == How.Tool("prog")
+    if modelOrProg && n.kind == Kind.Derive &&
       Exact.standard.check("calc", n.goal, n.deps.map(_.value).toSet).isRight then n.copy(how = How.Tool("calc")) else n })
 
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
@@ -93,14 +94,19 @@ object Run:
       Write.handler[WE, Exact, Vector[Result]](writer)(
         Exec.handler[LV, WE, Vector[Result]](exec)(Engine.level[LV](jobs)))))
 
+  /** A PROGRAM OF THE ENGINE, RUN: all the handlers in one place — the orchestrator's words after a level (`planner`), the
+   * store, the subsystems (`registry`), the writer of sources (the `exec` host when it is one) and the executor */
+  def under[A](exec: Exec.Host, store: Store.Host, planner: Planner.Host = Planner.fixed,
+      registry: Exact.Registry = Exact.standard, writer: Write.Host | Null = null)(p: => A ! App): A =
+    val w = if writer != null then writer else exec match { case h: Write.Host => h; case _ => Write.none }
+    run(Planner.handler[P, Pure, A](planner)(Store.handler[SP, P, A](store)(
+      Exact.handler[ESP, SP, A](registry)(
+        Write.handler[WESP, ESP, A](w)(
+          Exec.handler[App, WESP, A](exec)(p))))))
+
   def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
-    val writer = exec match { case w: Write.Host => w; case _ => Write.none }
     val st = new Store.Memory
-    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
-      Exact.handler[ESP, SP, Outcome](Exact.standard)(
-        Write.handler[WESP, ESP, Outcome](writer)(
-          Exec.handler[App, WESP, Outcome](exec)(Engine.run[App](plan, limits)))))))
-    (out, st)
+    (under(exec, st)(Engine.run[App](plan, limits)), st)
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =

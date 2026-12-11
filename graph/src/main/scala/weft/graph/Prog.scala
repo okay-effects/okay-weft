@@ -534,12 +534,6 @@ object Prog:
       case St(s) => s.iterator
       case x => throw Error(s"${typeName(x)} is not iterable")
 
-    private def lazyRange(a: BigInt, b: BigInt, st: BigInt): Vector[V] =
-      if st == 0 then throw Error("range step is zero")
-      val n = if st > 0 then (b - a + st - 1) / st else (a - b - st - 1) / (-st)
-      if n > 5_000_000 then throw Error("range too large")
-      Vector.tabulate(math.max(0, n.toInt))(i => I(a + st * i))
-
     def eval(e: Expr, env: Env): V =
       tick()
       e match

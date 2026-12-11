@@ -20,10 +20,7 @@ class EngineSuite extends munit.FunSuite:
 
   private def go(p: Plan, ex: Exec.Host, pl: Planner.Host = Planner.fixed, limits: Limits = Limits()): (Outcome, Store.Memory) =
     val st = new Store.Memory
-    val out = run(Planner.handler[P, Pure, Outcome](pl)(Store.handler[SP, P, Outcome](st)(
-      Exact.handler[ESP, SP, Outcome](Exact.standard)(
-        Write.handler[WESP, ESP, Outcome](Write.none)(
-          Exec.handler[App, WESP, Outcome](ex)(Engine.run[App](p, limits)))))))
+    val out = Run.under(ex, st, planner = pl)(Engine.run[App](p, limits))
     (out, st)
 
   private def scripted(f: Job => Result): (Exec.Host, scala.collection.mutable.Buffer[Vector[Job]]) =

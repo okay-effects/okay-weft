@@ -85,10 +85,7 @@ class ExactSuite extends munit.FunSuite:
     val plan = Plan(Vector(n("a", How.Tool("calc"), Nil, "6 * 7"), n("b", How.Tool("calc"), List("a"), "$a + 0.5"),
       Node(Id("ans"), Kind.Answer, "", List(Id("b")), Schema.Number(""), 0, How.Code("pick"))))
     val st = new Store.Memory
-    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
-      Exact.handler[ESP, SP, Outcome](Exact.Registry(Vector(counting)))(
-        Write.handler[WESP, ESP, Outcome](Write.none)(
-          Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
+    val out = Run.under(noExec, st, registry = Exact.Registry(Vector(counting)))(Engine.run[App](plan, Limits(minLevels = 1)))
     assertEquals(out.answer.map(_.value), Some(Value.Num(42.5)))
     assertEquals(seen.toList, List("6 * 7", "$a + 0.5"))
   }
@@ -110,10 +107,7 @@ class ExactSuite extends munit.FunSuite:
       Node(Id("p"), Kind.Derive, "six times seven", Nil, Schema.Number(""), 0, How.Tool("prog")),
       Node(Id("ans"), Kind.Answer, "", List(Id("p")), Schema.Number(""), 0, How.Code("pick"))))
     val st = new Store.Memory
-    val out = run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
-      Exact.handler[ESP, SP, Outcome](Exact.standard)(
-        Write.handler[WESP, ESP, Outcome](writer)(
-          Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
+    val out = Run.under(noExec, st, writer = writer)(Engine.run[App](plan, Limits(minLevels = 1)))
     assertEquals(out.answer.map(_.value), Some(Value.Num(42.0)))
     assertEquals(asked.size, 2)
     assert(asked(1).history.contains("was refused"), asked(1).history)
@@ -133,10 +127,7 @@ class ExactSuite extends munit.FunSuite:
       val last = goals.last._1
       val plan = Plan(ns.toVector :+ Node(Id("ans"), Kind.Answer, "", List(Id(last)), Schema.Number(""), 0, How.Code("pick")))
       val st = new Store.Memory
-      run(Planner.handler[P, Pure, Outcome](Planner.fixed)(Store.handler[SP, P, Outcome](st)(
-        Exact.handler[ESP, SP, Outcome](Exact.standard)(
-          Write.handler[WESP, ESP, Outcome](Write.none)(
-            Exec.handler[App, WESP, Outcome](noExec)(Engine.run[App](plan, Limits(minLevels = 1))))))))
+      Run.under(noExec, st)(Engine.run[App](plan, Limits(minLevels = 1)))
     // 0.1 + 0.2 - 0.3 is exactly 0 (doubles give 5.5e-17)
     assertEquals(go(("a", "0.1 + 0.2", Nil), ("b", "$a - 0.3", List("a"))).answer.map(_.value), Some(Value.Num(0.0)))
     assertEquals(go(("a", "1/3", Nil), ("b", "$a * 3", List("a"))).answer.map(_.value), Some(Value.Num(1.0)))
