@@ -91,11 +91,45 @@ object Planning:
   def tooMany(p: Plan, cap: Int = maxNodes): List[Violation] =
     if p.nodes.size > cap then List(Violation.TooManyNodes(p.nodes.size, cap)) else Nil
 
+  /** the answer node's schema: what the task asks for, else what the last step gives (a pick takes its value) */
+  def answerSchema(kind: String, from: Schema): Schema = kind match
+    case "num" | "ints" => Schema.Number("")
+    case "str" => Schema.Text
+    case _ => from
+
+  /** THE PLAN MADE RUNNABLE: only what is unambiguously missing is added - an answer node after the last step (or a
+   * solve node when there is no step at all, an answer with nothing before it resting on it), the first of two nodes
+   * with one id, no dependency on a node that is not in the plan. It invents no content; the rules are checked again
+   * after it. */
+  def repair(p: Plan, problem: String = "", kind: String = ""): Plan =
+    val seen = scala.collection.mutable.Set.empty[Id]
+    val unique = p.nodes.filter(n => seen.add(n.id))
+    val ids = unique.map(_.id).toSet
+    val known = unique.map(n => n.copy(deps = n.deps.filter(ids.contains)))
+    val solve = if !known.exists(_.kind != Kind.Answer) && problem.nonEmpty then
+      Some(Node(Id("solve"), Kind.Derive, problem, Nil, Schema.Text, 1500, How.Model("executor"))) else None
+    // an answer with nothing before it rests on the solve node, so the plan has two levels
+    val wired = known.map { n =>
+      if n.kind == Kind.Answer && n.deps.isEmpty then n.copy(deps = solve.toList.map(_.id)) else n }
+    val steps = solve.toVector ++ wired
+    val from = steps.filter(_.kind != Kind.Answer).lastOption.map(_.schema).getOrElse(Schema.Text)
+    val answer = Node(Id("answer"), Kind.Answer, "", steps.lastOption.toList.map(_.id), answerSchema(kind, from), 0,
+      How.Code("pick"))
+    Plan(if steps.exists(_.kind == Kind.Answer) then steps else steps :+ answer)
+
+  /** THE PLAN WHEN THE PLANNER CANNOT WRITE ONE: solve the problem in one node and pick it - a chain of thought as a
+   * two-node plan, so a planning failure is a weak run, not no run at all */
+  def fallback(problem: String, kind: String): Plan =
+    val solve = Node(Id("solve"), Kind.Derive, problem, Nil, Schema.Text, 1500, How.Model("executor"))
+    val answer = Node(Id("answer"), Kind.Answer, "", List(solve.id), answerSchema(kind, Schema.Text), 0,
+      How.Code("pick"))
+    Plan(Vector(solve, answer))
+
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String, kind: String = ""): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000)
-      val r = PlanJson.parse(text).map(p => promote(demote(p))).flatMap { p =>
+      val r = PlanJson.parse(text).map(p => promote(demote(repair(p, problem, kind)))).flatMap { p =>
         val v = p.check(limits) ++ answerKind(p, kind) ++ tooMany(p)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
@@ -223,44 +257,40 @@ object Run:
     planTokens += pt
     if phase == "plan" then System.err.println(f"[${n + 1}/${tasks.size}] $id: planned (${planned.fold(w => "no plan: " + w.take(80), pl => s"${pl.nodes.size} nodes")}, $pt tokens)")
     else
-      var traced: Json = null
-      var extended = 0
-      val (answer, et, nodes, ending) = planned match
-        case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
-        case Right(plan) =>
-          val extender = new RemotePlanner(plannerT, problem)
-          val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits,
-            if extend then extender else Planner.fixed)
-          extended = extender.spent
-          val a = o.answer.map(r => Value.text(r.value)).getOrElse("")
-          def value(v: Value): String = Value.text(v)
-          traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
-            "extensions" -> Json.num(o.extensions), "refused" -> Json.num(o.refusedExtensions.size),
-            "nodes" -> Json.Arr(o.plan.nodes.map { nd =>
-              val r = o.results.get(nd.id)
-              Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
-                "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
-                "deps" -> Json.Arr(nd.deps.map(d => Json.str(d.toString)).toVector),
-                "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
-                "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
-                "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
-                "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
-            }))
-          (a, o.spent, o.plan.nodes.size, o.ending.toString)
+      // a planner that could not write a plan (or a stored one that does not parse) still gets a run: the fallback
+      val (plan, fellBack) = planned match
+        case Right(p) => (p, "")
+        case Left(why) => (Planning.fallback(problem, kind), s"fallback (${why.take(100)}): ")
+      val extender = new RemotePlanner(plannerT, problem)
+      val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits,
+        if extend then extender else Planner.fixed)
+      val extended = extender.spent
+      val answer = o.answer.map(r => Value.text(r.value)).getOrElse("")
+      val ending = fellBack + o.ending.toString
+      def value(v: Value): String = Value.text(v)
+      val traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
+        "extensions" -> Json.num(o.extensions), "refused" -> Json.num(o.refusedExtensions.size),
+        "nodes" -> Json.Arr(o.plan.nodes.map { nd =>
+          val r = o.results.get(nd.id)
+          Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
+            "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
+            "deps" -> Json.Arr(nd.deps.map(d => Json.str(d.toString)).toVector),
+            "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
+            "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
+            "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
+            "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
+        }))
       planTokens += extended
-      execTokens += et; if answer.nonEmpty then answered += 1
+      execTokens += o.spent; if answer.nonEmpty then answered += 1
       sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() }
-      trace.foreach { tw =>
-        val line = if traced != null then traced
-          else Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
-            "nodes" -> Json.Arr(Vector.empty[Json]))
-        tw.write(line.render + "\n"); tw.flush()
-      }
-      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + extended + et),
-        "planner" -> Json.num(pt + extended),
-        "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
+      trace.foreach { tw => tw.write(traced.render + "\n"); tw.flush() }
+      val nodes = o.plan.nodes.size
+      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer),
+        "tokens" -> Json.num(pt + extended + o.spent), "planner" -> Json.num(pt + extended),
+        "executors" -> Json.num(o.spent), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n")
+      w.flush()
       System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, " +
-        f"planner ${pt + extended} + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+        f"planner ${pt + extended} + executors ${o.spent} tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())
   sft.foreach(_.close())

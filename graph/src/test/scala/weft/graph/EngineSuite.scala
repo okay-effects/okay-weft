@@ -137,6 +137,27 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(Planning.tooMany(p, 5), Nil)
   }
 
+  test("a plan is repaired before it is refused: an answer node is added, an unknown dep dropped") {
+    val r = Planning.repair(Plan(Vector(node("x", Kind.Derive, List("nope")))), "the problem")
+    assertEquals(r.nodes.map(_.id.value), Vector("x", "answer"))
+    assertEquals(r.byId(id("x")).deps, Nil)
+    assertEquals(r.byId(id("answer")).deps, List(id("x")))
+    assertEquals(r.check(Planning.limits), Nil)
+    assertEquals(Planning.repair(plan), plan)   // a valid plan is left as it is
+    // an answer with nothing before it gets a solve node, so the plan has two levels
+    val lone = Planning.repair(Plan(Vector(node("a", Kind.Answer, how = How.Code("pick")))), "the problem")
+    assertEquals(lone.nodes.map(_.id.value), Vector("solve", "a"))
+    assertEquals(lone.byId(id("a")).deps, List(id("solve")))
+    assertEquals(lone.check(Planning.limits), Nil)
+  }
+
+  test("a fallback plan solves the problem in one node and picks it") {
+    val p = Planning.fallback("what is 2 + 2?", "num")
+    assertEquals(p.nodes.map(_.id.value), Vector("solve", "answer"))
+    assertEquals(p.byId(id("answer")).schema, Schema.Number(""))
+    assertEquals(p.check(Planning.limits), Nil)
+  }
+
   test("tokens and rounds are budgets") {
     val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
     assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)
