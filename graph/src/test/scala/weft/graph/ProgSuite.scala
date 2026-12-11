@@ -99,3 +99,9 @@ class ProgSuite extends munit.FunSuite:
       assert(!r.startsWith("ERROR") && r.toDouble > 17.9 && r.toDouble < 18.3, s"$i -> $r")
     }
   }
+
+  test("a brute-force count over itertools.product runs within the fuel") {
+    val src = "import itertools\ncount = 0\nfor seq in itertools.product(range(1, 6), repeat=6):\n    if sum(seq) == 14:\n        valid = True\n        for i in range(5):\n            if seq[i] == seq[i+1]:\n                valid = False\n                break\n        if valid:\n            count += 1\nanswer = count\n"
+
+    assertEquals(Prog.run(src).map(d => Prog.show(d.value)), Right("276"))
+  }

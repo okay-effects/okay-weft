@@ -185,7 +185,8 @@ final class Lib(m: Machine):
     // itertools
     b("permutations")(a => lst(perms(seq(a.head), a.lift(1).map(x => int(x).toInt).getOrElse(seq(a.head).length)))),
     b("combinations")(a => lst(combs(seq(a.head), int(a(1)).toInt))),
-    b("product")(a => lst(product(a.map(seq).toVector))),
+    b("product")(a => { val (xs, kw) = kws(a); val times = kw.get("repeat").map(v => int(v).toInt).getOrElse(1)
+      lst(product(Vector.fill(times)(xs.map(seq).toVector).flatten)) }),
     b("accumulate")(a => lst(seq(a.head).scanLeft(Option.empty[V])((acc, x) => Some(acc.fold(x)(p => m.binary("+", p, x)))).flatten)),
     b("reduce")(a => { val xs = seq(a(1)); val init = a.lift(2); val start = init.getOrElse(xs.headOption.getOrElse(err("reduce of nothing"))); (if init.isDefined then xs else xs.drop(1)).foldLeft(start)((x, y) => m.apply(a.head, List(x, y))) }),
     // statistics
