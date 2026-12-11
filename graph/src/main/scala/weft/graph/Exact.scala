@@ -203,6 +203,7 @@ object ProgSystem extends Subsystem:
         "(t3 + ...)) when each level's time is paid on every access that reaches it (stop at memory, which always hits); a " +
         "quantity with a unit conversion: convert first, compute, convert back; use fractions.Fraction for an exact fraction; " +
         "a percentage is a fraction of 100; round only the final value, if the step says so. " +
+        "Counting sequences or arrangements under constraints: write a dynamic program over (position, last value, running sum), AND a brute-force count by itertools.product for a SMALL instance of the same shape (shorter, smaller range), assert that they agree, and only then print the DP for the real size; if the real size is under about two million tuples, brute force it directly. " +
         "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +
         "Put the final result in a variable named answer. Reply with the program in one code block and nothing else."))
 
