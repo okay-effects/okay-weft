@@ -486,6 +486,12 @@
             <layout>default</layout>
         </repository>
         <repository>
+            <id>okay-calc</id>
+            <name>okay-calc</name>
+            <url>https://okay-effects.github.io/okay-calc/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
             <id>okay-simple</id>
             <name>okay-simple</name>
             <url>https://okay-effects.github.io/okay-simple/maven/</url>
