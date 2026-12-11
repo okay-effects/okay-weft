@@ -29,9 +29,9 @@ trait Generator:
  * program that steps every running request together; callers on any thread queue a job and read their tokens as the
  * batch chooses them. The host side of the `Sessions` effect is here: a queue in, a queue of events out for each job.
  *
- * Limits (SPEC §16): a prompt is prefilled whole, so a long one stalls the others for its duration; no prefix reuse
+ * Limits (SPEC §16): a prompt is prefilled `chunk` tokens a round, the running sequences stepping between the chunks; no prefix reuse
  * (`reuse` is ignored, every request starts from a fresh state). */
-final class BatchEngine(val name: String, val dir: Path) extends Generator:
+final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.chunk) extends Generator:
   val chat: Chat = Chat.load(dir)
   private val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)
@@ -56,6 +56,7 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
   @volatile var widest = 0
 
   private var sends = 0
+  @volatile private var backendRef: Option[MlxBackend] = None
   private val host = new Sessions.Host:
     def take(blocking: Boolean): Option[List[Job]] =
       sends = 0
@@ -73,6 +74,7 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
       widest = math.max(widest, sends)
       outboxes.get(id).put(Event.Token(token))
     def finish(id: Int): Unit = outboxes.remove(id).put(Event.Done)
+    def pin(ts: List[T]): Unit = backendRef.foreach(_.pinned = ts)
 
   private val thread = Thread.ofPlatform().daemon().name("weft-batch").unstarted(() => serveLoop())
   thread.start()
@@ -81,9 +83,10 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
     var backend: MlxBackend | Null = null
     try
       backend = MlxBackend.fromDirectory(dir)
+      backendRef = Some(backend.nn)
       val result = run(Throws.run(Sessions.handler[Rest, Failing, Unit](host)(
         Tensor.handler[Row, Rest, Unit](backend.nn)(
-          family.load[Row](catalog).flatMap(lm => Batcher.serve[Row](lm))))))
+          family.load[Row](catalog).flatMap(lm => Batcher.serve[Row](lm, chunk))))))
       result.left.foreach(e => failAll(new IllegalStateException(e.message)))
     catch case e: Throwable => failAll(e)
     finally

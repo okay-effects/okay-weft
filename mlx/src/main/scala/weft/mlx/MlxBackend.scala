@@ -398,9 +398,12 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       name -> T(id, ty)
     }
 
+  /** tensors the host holds beyond the program's sweeps (the states of requests waiting or cached, SPEC §16): every sweep keeps them */
+  @volatile var pinned: List[T] = Nil
+
   def sweep(keep: List[T]): Unit =
     val s0 = if profile then System.nanoTime() else 0L
-    try sweep0(keep) finally if profile then { spent("(sweep)") = spent.getOrElse("(sweep)", 0L) + System.nanoTime() - s0; calls("(sweep)") = calls.getOrElse("(sweep)", 0) + 1 }
+    try sweep0(if pinned.isEmpty then keep else keep ++ pinned) finally if profile then { spent("(sweep)") = spent.getOrElse("(sweep)", 0L) + System.nanoTime() - s0; calls("(sweep)") = calls.getOrElse("(sweep)", 0) + 1 }
 
   private def sweep0(keep: List[T]): Unit =
     val keepIds = keep.map(_.id).toSet

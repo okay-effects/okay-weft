@@ -15,11 +15,14 @@ enum Sessions[X]:
   case Take(blocking: Boolean) extends Sessions[Option[List[Job]]]
   case Send(id: Int, token: Int) extends Sessions[Unit]
   case Finish(id: Int) extends Sessions[Unit]
+  /** the tensors the host must keep alive beside the program's own sweeps (replaces the last set) */
+  case Pin(ts: List[T]) extends Sessions[Unit]
 
 object Sessions:
   def take[R[_]](wait: Boolean)(using In[Sessions, R]): Option[List[Job]] ! R = perform[Sessions](Take(wait))
   def send[R[_]](id: Int, token: Int)(using In[Sessions, R]): Unit ! R = perform[Sessions](Send(id, token))
   def finish[R[_]](id: Int)(using In[Sessions, R]): Unit ! R = perform[Sessions](Finish(id))
+  def pin[R[_]](ts: List[T])(using In[Sessions, R]): Unit ! R = perform[Sessions](Pin(ts))
 
   /** what a host gives: `take(wait)` returns what is queued (blocking while `wait` and nothing is), `None` once shut
    * down and nothing is queued */
@@ -27,6 +30,7 @@ object Sessions:
     def take(wait: Boolean): Option[List[Job]]
     def send(id: Int, token: Int): Unit
     def finish(id: Int): Unit
+    def pin(ts: List[T]): Unit
 
   /** THE HANDLER OF A HOST: every request answered by `h`, in place */
   def handler[R[_], Rest[_], A](h: Host)(p: A ! R)(using Split[Sessions, R, Rest]): A ! Rest =
@@ -34,7 +38,8 @@ object Sessions:
       [X] => (op: Sessions[X]) => op match
         case Take(blocking) => h.take(blocking)
         case Send(id, token) => h.send(id, token)
-        case Finish(id) => h.finish(id)))
+        case Finish(id) => h.finish(id)
+        case Pin(ts) => h.pin(ts)))
 
 /** CONTINUOUS BATCHING (SPEC §16): a program that serves jobs as they come. Each round it admits the jobs taken (the
  * prompt in one step, its first token chosen), then steps ALL running sequences together (`Lm.stepMany`: the weights
@@ -42,7 +47,11 @@ object Sessions:
  * joins at the next round and leaves when it ends; nothing is padded. A stop token is neither sent nor counted; a job
  * ends after `max` tokens, as `Lm.continue` does. */
 object Batcher:
-  def serve[R[_]](lm: Lm)(using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
+  /** the most prompt tokens fed in one go while others run (`WEFT_BATCH_CHUNK`, default 512) */
+  def chunk: Int = sys.env.get("WEFT_BATCH_CHUNK").flatMap(_.toIntOption).filter(_ > 0).getOrElse(512)
+
+  def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk)(
+      using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
     /** a running job: its state after the tokens fed so far, how many it has sent, and the last one (not yet fed) */
     final case class Live(job: Job, st: lm.State, made: Int, token: Int)
 
@@ -98,20 +107,38 @@ object Batcher:
       rows.foldLeft(pure(Vector.empty[Live]): Vector[Live] ! R)((acc, r) =>
         acc.flatMap(v => settle(r._1, r._2, r._3, r._4).map(o => v ++ o)))
 
-    /** the job's prompt in one step: its first token; the running sequences are kept alive through it */
-    def admit(job: Job, running: Vector[Live]): Vector[Live] ! R =
-      val others = held(running)
-      for
-        st0 <- lm.fresh[R](((job.prompt.length + job.max + 255) / 256) * 256, others)
-        ids <- Tensor.ids[R](Shape(1, job.prompt.length), job.prompt*)
-        r <- lm.step[R](ids, st0, others)
-        t <- choose(r._1, Vector((job.sampling, 0, job.constraint)), lm.keep(r._2) ++ others)
-        out <- settle(job, r._2, 0, t.head)
-      yield running ++ out
+    /** a job whose prompt is being fed: its state after `fed` tokens of it */
+    final case class Pend(job: Job, st: lm.State, fed: Int)
+    def pinned(ps: Vector[Pend]): List[T] = ps.toList.flatMap(p => lm.keep(p.st))
 
-    def admitAll(jobs: List[Job], running: Vector[Live]): Vector[Live] ! R = jobs match
-      case Nil => pure(running)
-      case j :: rest => admit(j, running).flatMap(admitAll(rest, _))
+    /** the jobs that came, each with a state for no tokens yet */
+    def enter(jobs: List[Job], running: Vector[Live]): Vector[Pend] ! R =
+      jobs.foldLeft(pure(Vector.empty[Pend]): Vector[Pend] ! R)((acc, job) =>
+        acc.flatMap(v => lm.fresh[R](((job.prompt.length + job.max + 255) / 256) * 256, held(running) ++ pinned(v))
+          .map(st => v :+ Pend(job, st, 0))))
+
+    /** CHUNKED PREFILL: the next `chunk` tokens of the first waiting prompt, one round of the running sequences between
+     * two chunks (a long prompt stalls the others for a chunk, not for the whole prompt). The last chunk gives the
+     * job's first token and it joins the running; the waiting states are pinned (the backend keeps them through the
+     * sweeps of the round) */
+    def advance(pending: Vector[Pend], running: Vector[Live]): (Vector[Pend], Vector[Live]) ! R =
+      val p = pending.head
+      val rest = pending.tail
+      val others = held(running)
+      val piece = p.job.prompt.slice(p.fed, p.fed + chunk)
+      for
+        _ <- Sessions.pin[R](pinned(rest))
+        ids <- Tensor.ids[R](Shape(1, piece.length), piece*)
+        r <- lm.step[R](ids, p.st, others)
+        done = p.fed + piece.length >= p.job.prompt.length
+        out <-
+          if done then
+            for
+              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint)), lm.keep(r._2) ++ others)
+              l <- settle(p.job, r._2, 0, t.head)
+            yield (rest, running ++ l)
+          else pure((p.copy(st = r._2, fed = p.fed + piece.length) +: rest, running))
+      yield out
 
     /** one step of all running sequences together */
     def round(running: Vector[Live]): Vector[Live] ! R =
@@ -122,13 +149,17 @@ object Batcher:
         next <- settleAll(running.indices.toVector.map(i => (running(i).job, sts(i), running(i).made, t(i))))
       yield next
 
-    def loop(running: Vector[Live]): Unit ! R =
-      Sessions.take[R](running.isEmpty).flatMap {
+    def loop(pending: Vector[Pend], running: Vector[Live]): Unit ! R =
+      Sessions.take[R](running.isEmpty && pending.isEmpty).flatMap {
         case None => pure(())
         case Some(jobs) =>
           for
-            admitted <- admitAll(jobs, running)
-            next <- if admitted.isEmpty then pure(admitted) else round(admitted)
-            _ <- loop(next)
+            entered <- enter(jobs, running)
+            queue = pending ++ entered
+            moved <- if queue.isEmpty then pure((queue, running)) else advance(queue, running)
+            (waiting, running1) = moved
+            _ <- Sessions.pin[R](pinned(waiting))
+            next <- if running1.isEmpty then pure(running1) else round(running1)
+            _ <- loop(waiting, next)
           yield () }
-    loop(Vector.empty)
+    loop(Vector.empty, Vector.empty)
