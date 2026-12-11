@@ -1,7 +1,7 @@
 package weft.app
 
 import _root_.mlx.llm.Models
-import weft.models.Sampling
+import weft.models.{Batcher, Sampling}
 
 import java.util.concurrent.{Callable, Executors}
 
@@ -60,3 +60,24 @@ class BatchSuite extends munit.FunSuite:
       assert(agree.head >= math.min(8, expected.head.length), s"the chunked prompt differs: $got vs $expected")
       agree.zip(expected).foreach((a, e) => assert(a >= math.min(2, e.length), s"only $a tokens agree: $got vs $expected"))
   }
+
+  /** PREFIX REUSE: a second turn that begins with the first turn's prompt and answer feeds only what is new */
+  for repo <- Seq("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3.5-0.8B-MLX-4bit") do
+    Models.snapshot(repo).foreach { dir =>
+      test(s"$repo: a later turn reuses the state of the earlier one"):
+        val alone = Engine(repo, dir)
+        val first = alone.chat.ask("Name three primary colours.", Map("enable_thinking" -> false)).toVector
+        val batch = BatchEngine(repo, dir)
+        val a = batch.generate(first, 24, _ => ())
+        val second = first ++ a ++ alone.chat.tokenizer.encode(" And then, which one is the warmest?").toVector
+        val before = Batcher.reusedTokens.get
+        val b = batch.generate(second, 24, _ => ())
+        val reused = Batcher.reusedTokens.get - before
+        val whole = batch.generate(second, 24, _ => (), reuse = false)
+        batch.close()
+        alone.close()
+        println(s"$repo: second turn ${second.length} tokens, reused $reused; equal to a whole prompt: " +
+          b.zip(whole).takeWhile(_ == _).length + " of " + whole.length)
+        assert(reused >= first.length, s"only $reused tokens reused of at least ${first.length}")
+        assert(b.zip(whole).takeWhile(_ == _).length >= math.min(4, whole.length))
+    }

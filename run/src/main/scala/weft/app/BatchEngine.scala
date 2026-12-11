@@ -29,7 +29,7 @@ trait Generator:
  * program that steps every running request together; callers on any thread queue a job and read their tokens as the
  * batch chooses them. The host side of the `Sessions` effect is here: a queue in, a queue of events out for each job.
  *
- * Limits (SPEC §16): a prompt is prefilled `chunk` tokens a round, the running sequences stepping between the chunks; no prefix reuse
+ * Limits (SPEC §16): a prompt is prefilled `chunk` tokens a round, the running sequences stepping between the chunks; a finished request's state serves a later prompt that begins with it
  * (`reuse` is ignored, every request starts from a fresh state). */
 final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.chunk) extends Generator:
   val chat: Chat = Chat.load(dir)
@@ -109,7 +109,7 @@ final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.ch
     val id = counter.incrementAndGet()
     val events = LinkedBlockingQueue[Event]()
     outboxes.put(id, events)
-    inbox.put(Job(id, prompt, max, stops, sampling, constraint()))
+    inbox.put(Job(id, prompt, max, stops, sampling, constraint(), reuse))
     val made = Vector.newBuilder[Int]
     var done = false
     while !done do

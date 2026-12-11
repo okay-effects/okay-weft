@@ -6,7 +6,7 @@ import weft.*
 
 /** a request a server gives the batch: the prompt's tokens, how many tokens at most, the stop tokens, how to choose */
 final case class Job(id: Int, prompt: Vector[Int], max: Int, stop: Set[Int], sampling: Sampling = Sampling.greedy,
-    constraint: Option[Constraint] = None)
+    constraint: Option[Constraint] = None, reuse: Boolean = true)
 
 /** THE SESSIONS EFFECT (SPEC §16): what the batch program asks of its host. `Take` the jobs that came (waiting for
  * one when nothing runs; `None` is "shut down"), `Send` a token chosen for a job, `Finish` a job. The host decides
@@ -50,10 +50,26 @@ object Batcher:
   /** the most prompt tokens fed in one go while others run (`WEFT_BATCH_CHUNK`, default 512) */
   def chunk: Int = sys.env.get("WEFT_BATCH_CHUNK").flatMap(_.toIntOption).filter(_ > 0).getOrElse(512)
 
+  /** the most tokens the finished requests' states may hold for later prompts (`WEFT_BATCH_PREFIX_TOKENS`, 20000) */
+  def prefixTokens: Int = sys.env.get("WEFT_BATCH_PREFIX_TOKENS").flatMap(_.toIntOption).getOrElse(20000)
+
+  /** the prompt tokens not fed because a cached state held them, since the start (a measure, for tests and the bench) */
+  val reusedTokens = java.util.concurrent.atomic.AtomicLong(0)
+
   def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
     /** a running job: its state after the tokens fed so far, how many it has sent, and the last one (not yet fed) */
-    final case class Live(job: Job, st: lm.State, made: Int, token: Int)
+    final case class Live(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int] = Vector.empty)
+    /** a finished sequence's state with the tokens it holds: what a later prompt that begins with them need not feed again */
+    final case class Entry(tokens: Vector[Int], st: lm.State)
+    var cache = Vector.empty[Entry]
+    def cached: List[T] = cache.toList.flatMap(e => lm.keep(e.st))
+    /** a finished job's state goes to the cache (the oldest leave past `WEFT_BATCH_PREFIX_TOKENS` tokens held) */
+    def remember(job: Job, st: lm.State, sent: Vector[Int]): Unit =
+      if job.reuse then
+        val held = (job.prompt ++ sent).take(lm.length(st))
+        cache = cache :+ Entry(held, st)
+        while cache.length > 1 && cache.map(_.tokens.length).sum > Batcher.prefixTokens do cache = cache.tail
 
     def seq[A](xs: Vector[A ! R]): Vector[A] ! R =
       xs.foldLeft(pure(Vector.empty[A]): Vector[A] ! R)((acc, x) => acc.flatMap(v => x.map(v :+ _)))
@@ -96,26 +112,45 @@ object Batcher:
 
 
     /** a job that has chosen `token` after `made` sent: ended (a stop token, or `max` sent) or running on */
-    def settle(job: Job, st: lm.State, made: Int, token: Int): Option[Live] ! R =
-      if job.stop.contains(token) then Sessions.finish[R](job.id).map(_ => None)
+    def settle(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int]): Option[Live] ! R =
+      if job.stop.contains(token) then
+        remember(job, st, sent)
+        Sessions.finish[R](job.id).map(_ => None)
       else
         Sessions.send[R](job.id, token).flatMap { _ =>
-          if made + 1 >= job.max then Sessions.finish[R](job.id).map(_ => None)
-          else pure(Some(Live(job, st, made + 1, token))) }
+          if made + 1 >= job.max then
+            remember(job, st, sent :+ token)
+            Sessions.finish[R](job.id).map(_ => None)
+          else pure(Some(Live(job, st, made + 1, token, sent :+ token))) }
 
-    def settleAll(rows: Vector[(Job, lm.State, Int, Int)]): Vector[Live] ! R =
+    def settleAll(rows: Vector[(Job, lm.State, Int, Int, Vector[Int])]): Vector[Live] ! R =
       rows.foldLeft(pure(Vector.empty[Live]): Vector[Live] ! R)((acc, r) =>
-        acc.flatMap(v => settle(r._1, r._2, r._3, r._4).map(o => v ++ o)))
+        acc.flatMap(v => settle(r._1, r._2, r._3, r._4, r._5).map(o => v ++ o)))
 
     /** a job whose prompt is being fed: its state after `fed` tokens of it */
     final case class Pend(job: Job, st: lm.State, fed: Int)
     def pinned(ps: Vector[Pend]): List[T] = ps.toList.flatMap(p => lm.keep(p.st))
 
-    /** the jobs that came, each with a state for no tokens yet */
+    /** the longest prefix of `job`'s prompt a cached state holds (at least one token is left to feed); the entry leaves the
+     * cache (one owner: the job's own state goes back when it ends) */
+    def reusable(job: Job): Option[(Entry, lm.State, Int)] =
+      if !job.reuse then None
+      else
+        val last = job.prompt.length - 1
+        cache.iterator.map(e => e -> e.tokens.zip(job.prompt).takeWhile(_ == _).length.min(last)).filter(_._2 > 0).toVector
+          .sortBy(-_._2).iterator.flatMap((e, c) => lm.cut(e.st, c).map(s => (e, s, c))).nextOption()
+
+    /** the jobs that came, each with a state: a cached one that holds the start of its prompt, else one for no tokens */
     def enter(jobs: List[Job], running: Vector[Live]): Vector[Pend] ! R =
       jobs.foldLeft(pure(Vector.empty[Pend]): Vector[Pend] ! R)((acc, job) =>
-        acc.flatMap(v => lm.fresh[R](((job.prompt.length + job.max + 255) / 256) * 256, held(running) ++ pinned(v))
-          .map(st => v :+ Pend(job, st, 0))))
+        acc.flatMap(v => reusable(job) match
+          case Some((e, s, c)) =>
+            cache = cache.filterNot(_ eq e)
+            Batcher.reusedTokens.addAndGet(c)
+            pure(v :+ Pend(job, s, c))
+          case None =>
+            lm.fresh[R](((job.prompt.length + job.max + 255) / 256) * 256, held(running) ++ pinned(v))
+              .map(st => v :+ Pend(job, st, 0))))
 
     /** CHUNKED PREFILL: the next `chunk` tokens of the first waiting prompt, one round of the running sequences between
      * two chunks (a long prompt stalls the others for a chunk, not for the whole prompt). The last chunk gives the
@@ -127,7 +162,7 @@ object Batcher:
       val others = held(running)
       val piece = p.job.prompt.slice(p.fed, p.fed + chunk)
       for
-        _ <- Sessions.pin[R](pinned(rest))
+        _ <- Sessions.pin[R](pinned(rest) ++ cached)
         ids <- Tensor.ids[R](Shape(1, piece.length), piece*)
         r <- lm.step[R](ids, p.st, others)
         done = p.fed + piece.length >= p.job.prompt.length
@@ -135,7 +170,7 @@ object Batcher:
           if done then
             for
               t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint)), lm.keep(r._2) ++ others)
-              l <- settle(p.job, r._2, 0, t.head)
+              l <- settle(p.job, r._2, 0, t.head, Vector.empty)
             yield (rest, running ++ l)
           else pure((p.copy(st = r._2, fed = p.fed + piece.length) +: rest, running))
       yield out
@@ -146,7 +181,7 @@ object Batcher:
         r <- lm.stepMany[R](running.map(_.token), running.map(_.st))
         (logits, sts) = r
         t <- choose(logits, running.map(l => (l.job.sampling, l.made, l.job.constraint)), sts.toList.flatMap(lm.keep))
-        next <- settleAll(running.indices.toVector.map(i => (running(i).job, sts(i), running(i).made, t(i))))
+        next <- settleAll(running.indices.toVector.map(i => (running(i).job, sts(i), running(i).made, t(i), running(i).sent)))
       yield next
 
     def loop(pending: Vector[Pend], running: Vector[Live]): Unit ! R =
@@ -158,8 +193,9 @@ object Batcher:
             queue = pending ++ entered
             moved <- if queue.isEmpty then pure((queue, running)) else advance(queue, running)
             (waiting, running1) = moved
-            _ <- Sessions.pin[R](pinned(waiting))
+            _ <- Sessions.pin[R](pinned(waiting) ++ cached)
             next <- if running1.isEmpty then pure(running1) else round(running1)
+            _ <- Sessions.pin[R](pinned(waiting) ++ cached)
             _ <- loop(waiting, next)
           yield () }
     loop(Vector.empty, Vector.empty)
