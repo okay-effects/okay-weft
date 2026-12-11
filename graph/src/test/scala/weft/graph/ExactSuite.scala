@@ -169,3 +169,11 @@ class ExactSuite extends munit.FunSuite:
     assert(rules("parent(tom, bob).").left.exists(_.message.contains("last line")))
     assert(reg.check("rules", fam + "?- ancestor(tom, X).", Set.empty).isRight)
   }
+
+  test("a plan survives being stored and read back (the plan phase and the run phase)") {
+    val p = Plan(Vector(
+      Node(Id("a"), Kind.Derive, "6 * 7", Nil, Schema.Number("m"), 0, How.Tool("calc")),
+      Node(Id("b"), Kind.Derive, "the broadcast address of 10.1.2.3/24", Nil, Schema.Text, 800, How.Tool("net")),
+      Node(Id("ans"), Kind.Answer, "", List(Id("a")), Schema.Number("m"), 0, How.Code("pick"))))
+    assertEquals(PlanJson.parse(Render.plan(p).render), Right(p))
+  }

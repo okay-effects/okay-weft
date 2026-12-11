@@ -129,8 +129,18 @@ object Run:
   // keeps those of the tasks the checker accepts)
   val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  // TWO PHASES, so a big planner and the small executors need not be in memory at once (a 35B planner beside a 4B
+  // executor on a shared machine thrashes): ORCH_PHASE=plan writes the plans of the tasks to ORCH_PLANS and stops; =run
+  // executes the stored plans, asking no planner; =both (the default) does each task whole. A stored plan is reused in
+  // any phase.
+  val phase = sys.env.getOrElse("ORCH_PHASE", "both")
+  val plansPath = sys.env.get("ORCH_PLANS").map(Path.of(_))
+  val stored: Map[String, (String, Int)] = plansPath.filter(Files.exists(_)).map { f =>
+    Files.readAllLines(f).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).map { l =>
+      val j = Json.fromText(l); j("id").string -> (j("plan").string, j("tokens").int) }.toMap }.getOrElse(Map.empty)
+  val plansOut = plansPath.map(f => Files.newBufferedWriter(f, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   var planTokens = 0; var execTokens = 0; var answered = 0
-  for ((id, problem), n) <- tasks.zipWithIndex if !done(id) do
+  for ((id, problem), n) <- tasks.zipWithIndex if (if phase == "plan" then !stored.contains(id) else !done(id)) do
     val t0 = System.nanoTime()
     def attempt[A](tries: Int)(f: => A): Either[String, A] =
       try Right(f) catch case e: Exception =>
@@ -139,40 +149,48 @@ object Run:
     def tap(role: String)(s: String, u: String, r: String): Unit = seen.synchronized {
       seen += Json.obj("role" -> Json.str(role), "system" -> Json.str(s), "user" -> Json.str(u), "reply" -> Json.str(r)) }
     val (plannerT, execT) = if sft.isDefined then (planner.tapped(tap("planner")), exec.tapped(tap("executor"))) else (planner, exec)
-    val (planned, pt) = attempt(3)(Planning.plan(plannerT, problem)) match
-      case Right(r) => r
-      case Left(e) => (Left(e), 0)
+    val (planned, pt) = stored.get(id).map((text, t) => (PlanJson.parse(text), t)).getOrElse {
+      if phase == "run" then (Left("no stored plan"), 0)
+      else attempt(3)(Planning.plan(plannerT, problem)) match
+        case Right(r) =>
+          r._1.foreach(pl => plansOut.foreach { pw =>
+            pw.write(Json.obj("id" -> Json.str(id), "plan" -> Json.str(Render.plan(pl).render), "tokens" -> Json.num(r._2)).render + "\n")
+            pw.flush() })
+          r
+        case Left(e) => (Left(e), 0) }
     planTokens += pt
-    var traced: Json = null
-    val (answer, et, nodes, ending) = planned match
-      case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
-      case Right(plan) =>
-        val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits)
-        val a = o.answer.map(r => Value.text(r.value)).getOrElse("")
-        def value(v: Value): String = Value.text(v)
-        traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
-          "nodes" -> Json.Arr(plan.nodes.map { nd =>
-            val r = o.results.get(nd.id)
-            Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
-              "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
-              "deps" -> Json.Arr(nd.deps.map(d => Json.str(d.toString)).toVector),
-              "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
-              "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
-              "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
-              "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
-          }))
-        (a, o.spent, plan.nodes.size, o.ending.toString)
-    execTokens += et; if answer.nonEmpty then answered += 1
-    sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() }
-    trace.foreach { tw =>
-      val line = if traced != null then traced
-        else Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
-          "nodes" -> Json.Arr(Vector.empty[Json]))
-      tw.write(line.render + "\n"); tw.flush()
-    }
-    w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + et), "planner" -> Json.num(pt),
-      "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
-    System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+    if phase == "plan" then System.err.println(f"[${n + 1}/${tasks.size}] $id: planned (${planned.fold(w => "no plan: " + w.take(80), pl => s"${pl.nodes.size} nodes")}, $pt tokens)")
+    else
+      var traced: Json = null
+      val (answer, et, nodes, ending) = planned match
+        case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
+        case Right(plan) =>
+          val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits)
+          val a = o.answer.map(r => Value.text(r.value)).getOrElse("")
+          def value(v: Value): String = Value.text(v)
+          traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
+            "nodes" -> Json.Arr(plan.nodes.map { nd =>
+              val r = o.results.get(nd.id)
+              Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
+                "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
+                "deps" -> Json.Arr(nd.deps.map(d => Json.str(d.toString)).toVector),
+                "status" -> Json.str(r.map(_.status.toString).getOrElse("-")),
+                "value" -> Json.str(r.map(x => value(x.value)).getOrElse("")),
+                "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
+                "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
+            }))
+          (a, o.spent, plan.nodes.size, o.ending.toString)
+      execTokens += et; if answer.nonEmpty then answered += 1
+      sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() }
+      trace.foreach { tw =>
+        val line = if traced != null then traced
+          else Json.obj("id" -> Json.str(id), "ending" -> Json.str(ending), "answer" -> Json.str(answer),
+            "nodes" -> Json.Arr(Vector.empty[Json]))
+        tw.write(line.render + "\n"); tw.flush()
+      }
+      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + et), "planner" -> Json.num(pt),
+        "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
+      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())
   sft.foreach(_.close())
