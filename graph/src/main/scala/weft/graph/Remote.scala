@@ -7,11 +7,12 @@ import okay.effects.json.Json
  * A reasoning block (`</think>`) is cut from the reply, its tokens still counted. */
 final class Chat(val endpoint: String, val model: String, val grammar: Option[String] = None,
     val tap: Option[(String, String, String) => Unit] = None, val temperature: Double = 0):
-  def ask(system: String, user: String, maxTokens: Int): (String, Int) =
+  def ask(system: String, user: String, maxTokens: Int, kind: String = ""): (String, Int) =
     val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(temperature), "max_tokens" -> Json.num(maxTokens),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
         Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
-      grammar.map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"), "name" -> Json.str(g)))
+      grammar.map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"), "name" -> Json.str(g),
+        "kind" -> Json.str(kind)))
     val body = Json.obj(fields*).render
     val resp = Post.json(endpoint + "/v1/chat/completions", body)
     val j = Json.fromText(resp)

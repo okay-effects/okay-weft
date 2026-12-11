@@ -8,6 +8,9 @@ import weft.Constraint
  * node (so no cycle and none unknown), the answer is the last node and a calc/vote/pick one with a dependency (so two
  * levels), at most 8 nodes, and a calc goal is an expression over exactly its dependencies' `$ids`.
  *
+ * `want` is the kind of answer the task asks for (`num`, `ints`, `str`; empty: not said): the answer node cannot write
+ * a schema that cannot give it - a fixed choice for a number, a number for a word.
+ *
  * A `Mode` is a state; `next` moves it by one character or says the character is impossible; `done` says the text may end. */
 object PlanGrammar:
   val maxNodes: Int = Planning.maxNodes
@@ -19,7 +22,7 @@ object PlanGrammar:
     def next(c: Char): Option[Mode]
     def done: Boolean = false
 
-  def start: Mode = Lit("""{"nodes":[""", () => Node(Vector.empty))
+  def start(want: String = ""): Mode = Lit("""{"nodes":[""", () => Node(Vector.empty, want))
 
   /** the characters of `s`, then what follows */
   private final case class Lit(rest: String, k: () => Mode) extends Mode:
@@ -52,7 +55,7 @@ object PlanGrammar:
       else Some(Text(len + 1, minLen, k))
 
   /** an arithmetic expression over `vars` (the node's dependencies), closed by a quote; after `maxExpr` characters only
-   * what leads to the end is allowed */
+    * what leads to the end is allowed */
   private final case class Expr(len: Int, depth: Int, where: Expr.Where, vars: Vector[String], k: () => Mode) extends Mode:
     import Expr.*
     private def late = len >= maxExpr - 40
@@ -89,61 +92,78 @@ object PlanGrammar:
     def apply(vars: Vector[String], k: () => Mode): Mode = new Expr(0, 0, Operand(false), vars, k)
 
   /** the plan so far: nodes written (their ids and whether each is complete) */
-  private def Node(ids: Vector[String]): Mode =
-    Lit("""{"id":"""" , () => Ident("", ids, id => nodeBody(ids, id)))
+  private def Node(ids: Vector[String], want: String): Mode =
+    Lit("""{"id":"""" , () => Ident("", ids, id => nodeBody(ids, id, want)))
 
-  private def nodeBody(ids: Vector[String], id: String): Mode =
+  private def nodeBody(ids: Vector[String], id: String, want: String): Mode =
     val last = ids.length == maxNodes - 1
     val kinds =
       if ids.isEmpty then Vector("assume", "derive")
       else if last then Vector("answer")
       else Vector("assume", "derive", "check", "merge", "answer")
-    val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(ids, id, k)))
+    val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(ids, id, k, want)))
     Lit(""","kind":"""", () => Pick("", kindOptions))
 
-  private def afterKind(ids: Vector[String], id: String, kind: String): Mode =
+  private def afterKind(ids: Vector[String], id: String, kind: String, want: String): Mode =
     val hows =
       if kind == "answer" then Vector("calc", "vote", "pick")
       else if ids.isEmpty then "model" +: Exact.standard.names
       else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
-    Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(ids, id, kind, h)))))
+    Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(ids, id, kind, h, want)))))
 
-  private def afterHow(ids: Vector[String], id: String, kind: String, how: String): Mode =
+  private def afterHow(ids: Vector[String], id: String, kind: String, how: String, want: String): Mode =
     val needs = kind == "answer" || how == "vote" || how == "pick"
-    Lit(""","deps":[""", () => deps(ids, id, kind, how, Vector.empty, if needs then 1 else 0))
+    Lit(""","deps":[""", () => deps(ids, id, kind, how, Vector.empty, if needs then 1 else 0, want))
 
   /** the dependencies: earlier ids, each once; at least `min` of them */
-  private def deps(ids: Vector[String], id: String, kind: String, how: String, chosen: Vector[String], min: Int): Mode =
+  private def deps(ids: Vector[String], id: String, kind: String, how: String, chosen: Vector[String], min: Int,
+      want: String): Mode =
     val rest = ids.filterNot(chosen.contains)
     val lead = if chosen.isEmpty then "" else ","
-    val items = rest.map(d => (s"""$lead"$d"""", () => deps(ids, id, kind, how, chosen :+ d, min)))
-    val close = if chosen.length >= min then Vector(("]", () => afterDeps(ids, id, kind, how, chosen))) else Vector.empty
+    val items = rest.map(d => (s"""$lead"$d"""", () => deps(ids, id, kind, how, chosen :+ d, min, want)))
+    val close = if chosen.length >= min then Vector(("]", () => afterDeps(ids, id, kind, how, chosen, want)))
+      else Vector.empty
     Pick("", close ++ items)
 
-  private def afterDeps(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String]): Mode =
-    val options = Vector("number\"", "text\"").map(s => (s, () => afterSchema(ids, id, kind, how, deps))) :+
-      ("choice:", () => Text(0, 1, () => afterSchema(ids, id, kind, how, deps)))
+  /** the schemas a node may write: any for a step; for the answer the task's kind (a number may come as text - the
+   * checker reads it; a word cannot be a number node, a number cannot be a fixed choice) */
+  private def schemas(kind: String, want: String): Vector[String] =
+    if kind != "answer" then Vector("number\"", "text\"", "choice:")
+    else want match
+      case "num" | "ints" => Vector("number\"", "text\"")
+      case "str" => Vector("text\"", "choice:")
+      case _ => Vector("number\"", "text\"", "choice:")
+
+  private def afterDeps(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String],
+      want: String): Mode =
+    def after: () => Mode = () => afterSchema(ids, id, kind, how, deps, want)
+    val options = schemas(kind, want).map {
+      case "choice:" => ("choice:", () => Text(0, 1, after))
+      case s => (s, after)
+    }
     Lit(""","schema":"""", () => Pick("", options))
 
-  private def afterSchema(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String]): Mode =
-    val end: () => Mode = () => closeNode(ids :+ id, kind)
+  private def afterSchema(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String],
+      want: String): Mode =
+    val end: () => Mode = () => closeNode(ids :+ id, kind, want)
     Lit(""","goal":"""", () => how match
       case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps, end)
       case "model" => Text(0, 3, end)
       case t if Exact.standard(t).isDefined => Text(0, 3, end)
       case _ => Lit("\"", end))
 
-  private def closeNode(ids: Vector[String], kind: String): Mode =
-    Lit("}", () => if kind == "answer" then Lit("]}", () => End) else Lit(",", () => Node(ids)))
+  private def closeNode(ids: Vector[String], kind: String, want: String): Mode =
+    Lit("}", () => if kind == "answer" then Lit("]}", () => End) else Lit(",", () => Node(ids, want)))
 
   private case object End extends Mode:
     def next(c: Char): Option[Mode] = None
     override def done = true
 
 /** the constraint of a model's decoding: `text` gives the characters of a token (a vocabulary's entry), `stops` are the
- * tokens that end the text — allowed only when the plan is complete, and the only ones then */
-final class PlanConstraint(text: Int => String, stops: Set[Int]) extends Constraint:
-  private var mode: PlanGrammar.Mode = PlanGrammar.start
+ * tokens that end the text — allowed only when the plan is complete, and the only ones then; `want` is the answer's
+ * kind (see `PlanGrammar.start`) */
+final class PlanConstraint(text: Int => String, stops: Set[Int], want: String = "") extends Constraint:
+  private var mode: PlanGrammar.Mode = PlanGrammar.start(want)
   private val cache = scala.collection.mutable.HashMap.empty[Int, String]
   private def chars(t: Int): String = cache.getOrElseUpdate(t, try text(t) catch case _: Exception => "")
 

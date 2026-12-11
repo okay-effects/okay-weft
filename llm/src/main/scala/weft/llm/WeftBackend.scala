@@ -51,7 +51,8 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     /** `response_format: {"type": "weft_grammar", "name": "plan"}`: the plan grammar (SPEC §17.6) decodes the answer */
     private val grammar: () => Option[weft.Constraint] = () =>
       ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar") && f.field("name").exists(_.string == "plan"))
-        .map(_ => weft.graph.PlanConstraint(t => engine.chat.tokenizer.decode(Vector(t)), engine.stops))
+        .map(_ => weft.graph.PlanConstraint(t => engine.chat.tokenizer.decode(Vector(t)), engine.stops,
+          ask.format.flatMap(f => f.field("kind")).map(_.string).getOrElse("")))
     private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
       s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
     private val worker = (if engine.concurrent then pool else mlx).submit[Unit] { () =>

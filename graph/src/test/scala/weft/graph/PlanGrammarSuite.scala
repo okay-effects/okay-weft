@@ -4,9 +4,9 @@ class PlanGrammarSuite extends munit.FunSuite:
   private val alphabet = (' ' to '~').toVector
 
   /** a random walk through the grammar: at every step one of the characters it allows */
-  private def walk(seed: Long): String =
+  private def walk(seed: Long, want: String = ""): String =
     val rnd = new scala.util.Random(seed)
-    var mode = PlanGrammar.start
+    var mode = PlanGrammar.start(want)
     val sb = StringBuilder()
     var steps = 0
     while !mode.done do
@@ -27,14 +27,24 @@ class PlanGrammarSuite extends munit.FunSuite:
       assert(plan.nodes.length <= PlanGrammar.maxNodes)
   }
 
+  test("the answer's kind keeps schemas it cannot give out of the grammar") {
+    for seed <- 1L to 60L do
+      val word = PlanJson.parse(walk(seed, "str")).fold(e => fail(s"seed $seed: $e"), identity)
+      val n = word.nodes.find(_.kind == Kind.Answer).get
+      assert(!n.schema.isInstanceOf[Schema.Number], s"seed $seed: a number answer for a word")
+      val number = PlanJson.parse(walk(seed, "num")).fold(e => fail(s"seed $seed: $e"), identity)
+      val m = number.nodes.find(_.kind == Kind.Answer).get
+      assert(!m.schema.isInstanceOf[Schema.Choice], s"seed $seed: a choice answer for a number")
+  }
+
   test("a written plan is accepted whole, and a broken one is not") {
     val good = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price"},""" +
       """{"id":"b","kind":"answer","how":"calc","deps":["a"],"schema":"number","goal":"$a*(2+1)"}]}"""
-    var m = PlanGrammar.start
+    var m = PlanGrammar.start()
     for c <- good do m = m.next(c).getOrElse(fail(s"refused `$c` after ${good.take(good.indexOf(c))}"))
     assert(m.done)
     def refused(text: String): Boolean =
-      text.foldLeft(Option(PlanGrammar.start))((m, c) => m.flatMap(_.next(c))).isEmpty
+      text.foldLeft(Option(PlanGrammar.start()))((m, c) => m.flatMap(_.next(c))).isEmpty
     assert(refused(good.replace("\"deps\":[\"a\"]", "\"deps\":[\"zz\"]")), "an unknown dependency")
     assert(refused(good.replace("\"id\":\"b\"", "\"id\":\"a\"")), "a repeated id")
     assert(refused(good.replace("$a*(2+1)", "Calculate the area")), "words in a calc goal")

@@ -128,7 +128,7 @@ object Planning:
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String, kind: String = ""): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
-      val (text, tokens) = chat.ask(system, user, 6000)
+      val (text, tokens) = chat.ask(system, user, 6000, kind)
       val r = PlanJson.parse(text).map(p => promote(demote(repair(p, problem, kind)))).flatMap { p =>
         val v = p.check(limits) ++ answerKind(p, kind) ++ tooMany(p)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
