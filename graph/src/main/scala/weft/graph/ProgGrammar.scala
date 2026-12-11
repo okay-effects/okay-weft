@@ -101,7 +101,7 @@ object ProgGrammar:
       case _ => None
     case BlockAfter(cont) :: rest => t match
       case Tok.NL => Some(IndentBlock(cont) :: rest)
-      case _ => feed(simpleLine ::: cont, t)
+      case _ => feed(simpleLine ::: cont ::: rest, t)
     case SkipLine :: rest => t match
       case Tok.NL | Tok.Op(";") | Tok.End => Some(rest)
       case _ => Some(SkipLine :: rest)
@@ -324,9 +324,9 @@ object ProgGrammar:
   private lazy val postfix: List[F] = atom ::: List(postfixLoop)
 
   private lazy val postfixLoop: F = On {
-    case Tok.Op("(") => ok(OpT("(") :: args)
-    case Tok.Op(".") => ok(List(OpT("."), NameT))
-    case Tok.Op("[") => ok(OpT("[") :: subscript)
+    case Tok.Op("(") => ok(List(OpT("(")) ::: args ::: List(postfixLoop))
+    case Tok.Op(".") => ok(List(OpT("."), NameT, postfixLoop))
+    case Tok.Op("[") => ok(List(OpT("[")) ::: subscript ::: List(postfixLoop))
     case _ => ok(Nil)
   }
 

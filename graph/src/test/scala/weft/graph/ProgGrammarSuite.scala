@@ -43,24 +43,23 @@ class ProgGrammarSuite extends munit.FunSuite:
         |            pass
         |    while total > 10:
         |        total = total // 2
+        |    if total < 0: total = 0
         |    return total
         |seen = {1, 3, 5}
+        |words = "a b c".split()
         |answer = f(6) + len([x * x for x in range(4) if x % 2])
-        |print(f"answer is {answer}")
         |""".stripMargin
     def walkText(text: String): Option[ProgGrammar.Mode] =
       text.foldLeft(Option(ProgGrammar.start))((m, c) => m.flatMap(_.next(c)))
-    // f-strings are left out of the subset: the line is dropped
-    val subset = good.linesIterator.filterNot(_.contains("f\"")).mkString("\n") + "\n"
-    assert(walkText(subset).exists(_.done), "a real program refused")
-    assert(Prog.parse(subset).isRight)
+    assert(walkText(good).exists(_.done), "a real program refused")
+    assert(Prog.parse(good).isRight)
     def refused(text: String): Boolean = walkText(text).isEmpty
-    assert(refused(subset.replace("total = 0", "total = (0")), "an unclosed bracket")
-    assert(refused(subset.replace("total += comb(i, k)", "total @= comb(i, k)")), "a junk operator")
-    assert(refused(subset.replace("def f(n, k=2):", "def f(n, k=2)")), "a def without a colon")
-    assert(refused(subset.replace("    total = total // 2", "  total = total // 2")), "an odd indent")
-    assert(refused(subset.replace("answer = f(6)", "answer = f(6")), "an unclosed call")
-    assert(refused(subset.replace("total += comb(i, k)", "total += comb(i, k) +")), "a dangling operator")
+    assert(refused(good.replace("total = 0", "total = (0")), "an unclosed bracket")
+    assert(refused(good.replace("total += comb(i, k)", "total @= comb(i, k)")), "a junk operator")
+    assert(refused(good.replace("def f(n, k=2):", "def f(n, k=2)")), "a def without a colon")
+    assert(refused(good.replace("    total = total // 2", "  total = total // 2")), "an odd indent")
+    assert(refused(good.replace("answer = f(6)", "answer = f(6")), "an unclosed call")
+    assert(refused(good.replace("total += comb(i, k)", "total += comb(i, k) +")), "a dangling operator")
   }
 
   test("the constraint takes a program token by token and a stop at its end") {
