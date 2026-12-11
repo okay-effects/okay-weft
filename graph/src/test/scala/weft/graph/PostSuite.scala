@@ -5,13 +5,15 @@ import java.net.ServerSocket
 /** A model service being restarted must not fail what waits on it */
 class PostSuite extends munit.FunSuite:
   private def serve(port: Int, answers: List[String]): Thread =
+    val ss = ServerSocket(port)   // listening before the caller goes on
     val body: Runnable = () =>
-      val ss = ServerSocket(port)
       try answers.foreach { a =>
         val c = ss.accept()
         try
+          // the whole request is read (headers and body, written apart): closing on unread bytes would reset the client
           val buf = new Array[Byte](65536)
-          c.getInputStream.read(buf)
+          c.setSoTimeout(200)
+          try while c.getInputStream.read(buf) >= 0 do () catch case _: java.net.SocketTimeoutException => ()
           c.getOutputStream.write(a.getBytes("UTF-8"))
           c.getOutputStream.flush()
         finally c.close() }
@@ -31,13 +33,12 @@ class PostSuite extends munit.FunSuite:
     val late = Thread(back)
     late.setDaemon(true)
     late.start()
-    assertEquals(Post.json(s"http://127.0.0.1:$port/x", "{}"), "{\"fine\":1}")
+    assertEquals(Post.json(s"http://127.0.0.1:$port/x", "{}", 60000), "{\"fine\":1}")
   }
 
   test("a request the service refuses (4xx) is not tried again") {
     val port = freePort
     serve(port, List("HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno"))
-    Thread.sleep(300)
-    val e = intercept[RuntimeException](Post.json(s"http://127.0.0.1:$port/x", "{}"))
+    val e = intercept[RuntimeException](Post.json(s"http://127.0.0.1:$port/x", "{}", 5000))
     assert(e.getMessage.startsWith("HTTP 400"), e.getMessage)
   }
