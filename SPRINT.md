@@ -89,3 +89,5 @@ resident Qwen4; they wait for each other.
   `BatchEngine`. Measured: `weft serve Qwen3-0.6B-4bit --batch`, 4 requests x 120 tokens: 3.8 s one by one, 1.7 s together (2.3x).
 - [ ] Qwen4 batched `stepMany` on the real model (Qwen4Suite test written) — waits for free memory.
 - [ ] `WEFT_BATCH=1` in the gateway service plists — after the Qwen4 check, since a weft/ Qwen4 model would take that path.
+- [x] Chunked prefill and prefix reuse in the batch (2026-12-11, SPEC §16): BatchSuite 5/5 on Qwen3-0.6B and Qwen3.5-0.8B
+  (a second turn reuses 30 of 40 and 40 of 51 tokens, answers equal to the whole prompt's).

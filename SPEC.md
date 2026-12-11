@@ -816,9 +816,17 @@ next round and leaves the moment it ends; the batch is never padded. Sampling pe
 row; the B chosen tokens are read in ONE read. The host (`Engine`) owns the MLX thread and implements `Sessions` as a
 queue; HTTP threads submit and wait.
 
-**Limits of this version.** A prompt is prefilled whole, so a long prompt stalls the running sequences for its duration
-(chunked prefill is the remedy, not written); there is no prefix reuse across batched requests (a batched request starts
-from a fresh state); the KV buffers are one per sequence, not shared pages.
+**Chunked prefill and prefix reuse.** A prompt is fed `WEFT_BATCH_CHUNK` tokens (512) at a time, one round of the running
+sequences between two chunks, so a long prompt stalls the others for a chunk, not for the whole prompt. The states of
+prompts waiting are held by the backend between the program's sweeps (`Sessions.Pin`: `MlxBackend.pinned` is added to
+every sweep's keep list). A finished request's state goes to a cache (`WEFT_BATCH_PREFIX_TOKENS`, 20000 tokens, the
+oldest leave first); a later prompt that begins with the tokens it holds takes it (`Lm.cut`: a KV cache to any length, a
+recurrent state only to where it is), feeds only the rest, and the entry has one owner while it runs. `reuse = false`
+computes the whole prompt (the bits of a prefix computed in one pass and one taken from a state differ).
+
+**Limits of this version.** The KV buffers are one per sequence, not shared pages; a cached state of a sequence that ran
+stacked keeps the stack of its step alive (memory is the token budget's times the stack's width, not the tokens'); two
+requests with the same new prefix at once compute it twice (the entry has one owner).
 
 ### 16.1 The memory roofline
 
