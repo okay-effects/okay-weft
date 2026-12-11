@@ -22,3 +22,10 @@ class SolverSuite extends munit.FunSuite:
     assert(s.length < 500, s.length)
     assertEquals(notes(Vector.empty), "(none yet)")
   }
+
+  test("with no answer chosen the value most programs agreed on is the answer, not the last words") {
+    val ns = Vector(Note(1, "compute", "g", Value.Num(276), "2 of 3", 2), Note(2, "compute", "g", Value.Num(9), "1 of 3", 1),
+      Note(3, "verify", "q", Value.Str("I need to count sequences"), "DIFFERS"))
+    assertEquals(Hybrid.canon(Value.Str(fallback(ns))), "276")
+    assertEquals(Hybrid.canon(Value.Str(fallback(Vector(Note(1, "think", "q", Value.Num(5), ""))))), "5")
+  }

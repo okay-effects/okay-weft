@@ -33,6 +33,8 @@ object Solver:
       |  fine for a short one).
       |- counting cases, simulating a loop or a process, number theory, modular arithmetic, exhaustive search, bit/address
       |  arithmetic: compute. A machine does these exactly; a model reasoning in its head does not.
+      |- compute runs THREE independent programs and tells how many agree: two or three agreeing is exact and final, answer it (a
+      |  think cannot overrule a machine); if none agree, say what the question lacks and compute again, more precisely.
       |- after a result: if you are not sure of it, or two notes differ, get an independent result with a DIFFERENT instrument
       |  (a think answer is checked by compute, a compute answer by think), then decide. Do not repeat the same instrument on
       |  the same question hoping for another answer.
@@ -43,7 +45,7 @@ object Solver:
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
     "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'."
 
-  final case class Note(step: Int, instrument: String, ask: String, value: Value, why: String)
+  final case class Note(step: Int, instrument: String, ask: String, value: Value, why: String, agree: Int = 0)
 
   /** the controller's reply as an action, or why it is not one */
   def action(text: String): Either[String, Json] =
@@ -64,20 +66,25 @@ object Solver:
 
   final case class Run(answer: String, steps: Vector[Note], tokens: Int, ending: String)
 
+  /** no answer chosen: the value the machine's programs agreed on most (the latest of the best), else what the notes agree on */
+  def fallback(ns: Vector[Note]): String =
+    val exact = ns.filter(n => n.instrument == "compute" && n.value != Value.Absent)
+    if exact.nonEmpty then Hybrid.text(exact.maxBy(n => (n.agree, n.step)).value)
+    else Hybrid.decide(ns.reverse.map(n => n.instrument -> n.value).toList).answer
+
   /** one problem: the controller picks instruments until it answers or the caps are met */
-  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 6, tokenCap: Int = 30000): Run =
+  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
     var result: Option[Run] = None
-    val remote = new RemoteExec(coder, problem)
+    val writers = Vector(coder, coder.at(0.5), coder.at(0.8)).map(new RemoteExec(_, problem))
     val planned = new RemoteExec(thinker, problem)
     def finish(a: String, how: String) = result = Some(Run(a, ns, tokens, how))
     while result.isEmpty do
       step += 1
       if step > maxSteps || tokens > tokenCap then
         // no answer chosen: what the notes agree on, else the last value
-        val d = Hybrid.decide(ns.reverse.map(n => n.instrument -> n.value).toList)
-        finish(d.answer, if step > maxSteps then "out of steps" else "out of tokens")
+        finish(fallback(ns), if step > maxSteps then "out of steps" else "out of tokens")
       else
         val (reply, t) = controller.ask(system, s"Problem:\n$problem\n\nNotes so far:\n${notes(ns)}\n$told\nYour next step:", 400)
         tokens += t; told = ""
@@ -100,11 +107,27 @@ object Solver:
               else ""
               ns = ns :+ Note(step, kind, goal, v, (agreed + " " + why).trim)
             case "compute" =>
-              val node = Node(Id(s"s$step"), Kind.Derive, str(o, "goal"), Nil, Schema.Text, 1500, How.Tool("prog"))
-              val r = weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), remote).head
-              tokens += r.tokens
-              ns = ns :+ Note(step, "compute", node.goal, r.value,
-                if r.status == Status.Failed then "the program failed: " + r.trace.takeRight(160) else "run by a machine, exact")
+              // THREE PROGRAMS, written independently (the first greedy, two drawn), RUN by a machine, their values voted: the
+              // machine is exact, the program is the model's, and one program is one chance for a slip
+              val goal = str(o, "goal")
+              val rs = writers.indices.map { i =>
+                val node = Node(Id(s"s${step}p$i"), Kind.Derive, goal, Nil, Schema.Text, 1500, How.Tool("prog"))
+                var out: Option[Result] = None
+                val th = Thread(new Runnable { def run(): Unit =
+                  out = Some(try weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), writers(i)).head
+                    catch case e: Exception => Result(node.id, Status.Failed, Value.Absent, Nil, 0, s"error: ${e.getMessage}")) })
+                th.start(); (th, () => out.get) }.map((th, get) => { th.join(); get() })
+              tokens += rs.map(_.tokens).sum
+              val ok = rs.filter(r => r.status != Status.Failed && r.value != Value.Absent)
+              val groups = ok.groupBy(r => Hybrid.canon(r.value)).toList.sortBy(-_._2.size)
+              groups.headOption match
+                case Some((_, best)) =>
+                  val others = groups.drop(1).map((c, v) => s"${v.size}x ${c.take(30)}").mkString(", ")
+                  ns = ns :+ Note(step, "compute", goal, best.head.value,
+                    s"${best.size} of ${rs.size} programs agree, run by a machine, exact" + (if others.nonEmpty then s"; the others: $others" else ""),
+                    best.size)
+                case None =>
+                  ns = ns :+ Note(step, "compute", goal, Value.Absent, "all programs failed: " + rs.head.trace.takeRight(160))
             case "plan" =>
               val (p, pt) = try Planning.plan(planner, str(o, "goal").ifEmpty(problem)) catch case e: Exception => (Left(e.getMessage), 0)
               tokens += pt

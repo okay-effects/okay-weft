@@ -6,9 +6,9 @@ import okay.effects.json.Json
 /** A MODEL BEHIND AN OPENAI-COMPATIBLE ENDPOINT (okay-mlx, `weft serve`): a question, the reply and the tokens it cost.
  * A reasoning block (`</think>`) is cut from the reply, its tokens still counted. */
 final class Chat(val endpoint: String, val model: String, val grammar: Option[String] = None,
-    val tap: Option[(String, String, String) => Unit] = None):
+    val tap: Option[(String, String, String) => Unit] = None, val temperature: Double = 0):
   def ask(system: String, user: String, maxTokens: Int): (String, Int) =
-    val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(0), "max_tokens" -> Json.num(maxTokens),
+    val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(temperature), "max_tokens" -> Json.num(maxTokens),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
         Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
       grammar.map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"), "name" -> Json.str(g)))
@@ -22,7 +22,10 @@ final class Chat(val endpoint: String, val model: String, val grammar: Option[St
     (reply, tokens)
 
   /** the same model, every exchange handed to `f` (system, user, reply) */
-  def tapped(f: (String, String, String) => Unit): Chat = new Chat(endpoint, model, grammar, Some(f))
+  def tapped(f: (String, String, String) => Unit): Chat = new Chat(endpoint, model, grammar, Some(f), temperature)
+
+  /** the same model drawing at `t` (programs written again differ: the draws are voted) */
+  def at(t: Double): Chat = new Chat(endpoint, model, grammar, tap, t)
 
 /** THE EXECUTORS (SPEC §17.3 handler of `Exec`): a model node asks `chat` with the problem, the node's goal and the results
  * of its dependencies, and reads the answer by the node's schema; `vote` and `pick` are functions over the dependencies'
