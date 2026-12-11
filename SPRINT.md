@@ -76,3 +76,10 @@ resident Qwen4; they wait for each other.
 - [ ] **A small model where the step is small**: controller turns and `prog` writers on Qwen3.5-4B (130 tok/s) beside
   Qwen4 for `think`; both resident = 22 + 3 GB (the ceiling allows). Accuracy to be measured per instrument.
 - [ ] **MTP drafts on Qwen4** (speculative decoding) re-measured; the CoT is long and predictable.
+
+- [~] **Qwen4 `stepMany` is one pass over the rows** (2026-12-11, written, NOT yet run on the real model — the machine
+  swaps (9 of 10 GB used) and a third Qwen4 would hurt every session on it): hyper-connections, projections, experts,
+  back-writes, final mixer and head on the B rows at once; PLE, attention/indexer and the linear state a row at a time
+  (`Qwen4.stepBatched`; `WEFT_QWEN4_BATCH=0` = the old loop of `step`s). Test `Qwen4Suite` "B sequences stepped together
+  give each one's own choice" (top choice equal, bf16 noise < 4) — run it with the machine quiet, then measure
+  `weft bench-batch` on Qwen4 at B = 1, 2, 4. If no faster than the loop, it is not worth keeping.

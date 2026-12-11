@@ -762,10 +762,19 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
       t <- Tensor.readInts[R](a)
     yield (t.head, last)
 
-  /** B sequences, one token each: the meaning is B calls of `step` (the weights are not yet read once for all) */
+  /** B SEQUENCES, ONE TOKEN EACH (SPEC §16): the meaning is B calls of `step`. What does not belong to one sequence runs
+   * on the B rows at once — the hyper-connections, the projections, the experts (one pass over the rows' picks), the
+   * back-writes, the final mixer and the head — and what is a sequence's own, a row at a time: its PLE history, its
+   * attention over its cache and indexer, its convolution and delta-rule state. The states come back with no MTP tail
+   * (a batched step does not draft). `WEFT_QWEN4_BATCH=0`: B calls of `step` instead (the check and the fallback). */
   def stepMany[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
       using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[Qwen4State]) ! R =
     require(tokens.nonEmpty && tokens.length == sts0.length, "one token for each state")
+    if tokens.length == 1 || sys.env.get("WEFT_QWEN4_BATCH").contains("0") then stepEach[R](tokens, sts0)
+    else stepBatched[R](tokens, sts0)
+
+  private def stepEach[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[Qwen4State]) ! R =
     def go(i: Int, sts: Vector[Qwen4State], outs: List[T]): (List[T], Vector[Qwen4State]) ! R =
       if i == tokens.length then pure((outs.reverse, sts))
       else
@@ -778,6 +787,69 @@ final class Qwen4 private (val config: Qwen4Config, val embed: QLinear, val head
     go(0, sts0, Nil).flatMap { (outs, sts) =>
       (if outs.length == 1 then pure(outs.head) else Tensor.concat[R](outs, 1))
         .map(l => (l, sts)) }
+
+  private def stepBatched[R[_]](tokens: Vector[Int], sts0: Vector[Qwen4State])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): (T, Vector[Qwen4State]) ! R =
+    val b = tokens.length
+    def heldOf(sts: Vector[Qwen4State]): List[T] = sts.toList.flatMap(held)
+    /** room for one more position in every sequence's buffers */
+    def roomFor(i: Int, sts: Vector[Qwen4State]): Vector[Qwen4State] ! R =
+      if i == b then pure(sts)
+      else ensure[R](sts(i), sts(i).base.len + 1, heldOf(sts.patch(i, Nil, 1))).flatMap(s => roomFor(i + 1, sts.updated(i, s)))
+    def rowOf(t: T, r: Int, width: Int): T ! R = Tensor.slice[R](t, List(0, r, 0), List(1, r + 1, width))
+    def layerLoop(i: Int, x: T, sts: Vector[Qwen4State]): (T, Vector[Qwen4State]) ! R =
+      if i == layers then pure((x, sts))
+      else
+        val bl = blocks(i)
+        for
+          pr <- ples.get(i) match
+            case None => pure((x, Vector.fill(b)(None: Option[PleState]))): (T, Vector[Option[PleState]]) ! R
+            case Some(w) =>
+              seq[(T, PleState), R]((0 until b).toVector.map(r =>
+                rowOf(x, r, streamDim).flatMap(row => ple[R](w, row, sts(r).ple(i), Vector(tokens(r)), 1)))).flatMap { os =>
+                for o <- Tensor.concat[R](os.map(_._1).toList, 1); sum <- Tensor.add[R](x, o)
+                yield (sum, os.map(p => Some(p._2): Option[PleState])) }
+          x1 = pr._1
+          mg <- hyper[R](bl.attnHyper, x1, b)
+          rowsOut <- seq[(T, LayerState, Option[IndexState]), R]((0 until b).toVector.map { r =>
+            rowOf(mg._1, r, hidden).flatMap { mrow =>
+              val st = sts(r)
+              bl.mixer match
+                case Left(w) => st.base.layers(i) match
+                  case l: LayerState.Lin =>
+                    linear[R](w, mrow, l, 1).map((o, s) => (o, s: LayerState, None: Option[IndexState]))
+                  case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind"))
+                case Right(w) => st.base.layers(i) match
+                  case kv: LayerState.Kv =>
+                    full[R](w, mrow, kv, st.index(i), st.base.len, 1)
+                      .map((o, s, ix) => (o, s: LayerState, Some(ix): Option[IndexState]))
+                  case _ => Throws.raise[ShapeError, R](ShapeError("a layer's state is not of its kind")) } })
+          branch <- Tensor.concat[R](rowsOut.map(_._1).toList, 1)
+          a <- back[R](x1, branch, mg._2.get, b)
+          mg2 <- hyper[R](bl.mlpHyper, a, b)
+          m <- moe[R](bl.moe, mg2._1, b)
+          out <- back[R](a, m, mg2._2.get, b)
+          next = sts.indices.toVector.map { r =>
+            val st = sts(r)
+            st.copy(base = st.base.copy(layers = st.base.layers.updated(i, rowsOut(r)._2)),
+              ple = pr._2(r).fold(st.ple)(p => st.ple.updated(i, p)),
+              index = rowsOut(r)._3.fold(st.index)(ix => st.index.updated(i, ix))) }
+          _ <- Tensor.sweep[R]((out :: heldOf(next))*)
+          rest <- layerLoop(i + 1, out, next)
+        yield rest
+    for
+      sts <- roomFor(0, sts0)
+      ids <- Tensor.ids[R](Shape(1, b), tokens*)
+      e <- Tensor.embed[R](ids, embed.w, embed.scales, embed.biases, if embed.group == 0 then group else embed.group,
+        if embed.bits == 0 then bits else embed.bits)
+      streams <- Tensor.concat[R](List.fill(hcCount)(e), 2)
+      _ <- Tensor.sweep[R]((streams :: heldOf(sts))*)
+      r <- layerLoop(0, streams, sts)
+      mixed <- hyper[R](mixer, r._1, b)
+      logits <- lin[R](head, mixed._1)
+      done = r._2.map(s => s.copy(base = s.base.copy(len = s.base.len + 1), tail = None))
+      _ <- Tensor.sweep[R]((logits :: heldOf(done))*)
+    yield (logits, done)
 
 object Qwen4:
   val P = "language_model.model."

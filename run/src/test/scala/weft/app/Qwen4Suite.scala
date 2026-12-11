@@ -63,6 +63,55 @@ class Qwen4Suite extends munit.FunSuite:
         println("answer: " + text)
         assertEquals(text.trim, "17 × 23 equals 391.")
 
+      test("Qwen4: B sequences stepped together give each one's own choice (stepMany is one pass over the rows)"):
+        val b = backend()
+        val prompts = Vector(prompt.take(11), prompt.take(24), prompt)
+        val next = Vector(Vector(1000, 2000, 3000), Vector(1500, 2500, 3500), Vector(1200, 2200, 3200))
+        def both(lm: Lm): (Vector[Vector[Vector[Float]]], Vector[Vector[Vector[Float]]]) ! App =
+          def prefill: Vector[lm.State] ! App =
+            prompts.foldLeft(pure(Vector.empty[lm.State]): Vector[lm.State] ! App)((acc, p) => acc.flatMap { done =>
+              for
+                c0 <- lm.fresh[App](p.length + 8, done.toList.flatMap(lm.keep))
+                ids <- Tensor.ids[App](Shape(1, p.length), p*)
+                r <- lm.step[App](ids, c0, done.toList.flatMap(lm.keep))
+              yield done :+ r._2 })
+          def together(r: Int, sts: Vector[lm.State], acc: Vector[Vector[Vector[Float]]]): Vector[Vector[Vector[Float]]] ! App =
+            if r == 3 then pure(acc)
+            else
+              for
+                res <- lm.stepMany[App](next.map(_(r)), sts)
+                flat <- Tensor.read[App](res._1)
+                all <- together(r + 1, res._2, acc :+ flat.grouped(flat.length / prompts.length).toVector)
+              yield all
+          def alone(r: Int, sts: Vector[lm.State], acc: Vector[Vector[Vector[Float]]]): Vector[Vector[Vector[Float]]] ! App =
+            if r == 3 then pure(acc)
+            else
+              sts.indices.foldLeft(pure((Vector.empty[lm.State], Vector.empty[Vector[Float]])): (Vector[lm.State], Vector[Vector[Float]]) ! App) {
+                (a, i) => a.flatMap { (done, rows) =>
+                  for
+                    ids <- Tensor.ids[App](Shape(1, 1), next(i)(r))
+                    res <- lm.step[App](ids, sts(i), done.toList.flatMap(lm.keep) ++ sts.drop(i + 1).toList.flatMap(lm.keep))
+                    l <- Tensor.read[App](res._1)
+                  yield (done :+ res._2, rows :+ l) } }
+                .flatMap((done, rows) => alone(r + 1, done, acc :+ rows))
+          for
+            s1 <- prefill
+            a <- alone(0, s1, Vector.empty)
+            s2 <- prefill
+            t <- together(0, s2, Vector.empty)
+          yield (a, t)
+        val (alone, together) = run(Throws.run(Tensor.handler[App, Throws % ShapeError, (Vector[Vector[Vector[Float]]], Vector[Vector[Vector[Float]]])](b)(
+          family.load[App](cat).flatMap(both)))) match
+          case Right(v) => v
+          case Left(e) => fail(e.message)
+        b.close()
+        val worst = alone.flatten.zip(together.flatten).map((x, y) => x.zip(y).map((p, q) => math.abs(p - q)).max).max
+        println(s"stepMany together against alone: max |logit diff| $worst")
+        for r <- 0 until 3; i <- prompts.indices do
+          val top = (v: Vector[Float]) => v.zipWithIndex.maxBy(_._1)._2
+          assertEquals(top(together(r)(i)), top(alone(r)(i)), s"round $r sequence $i")
+        assert(worst < 4.0, s"logits differ by $worst")
+
       test("Qwen4: two conversations take turns, each finds its prompt's state again (checkpoints), same answer"):
         val e = Engine(repo, dir)
         val tok = Chat.load(dir).tokenizer
