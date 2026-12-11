@@ -95,6 +95,27 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(kept.ending, Ending.Answered)
   }
 
+  test("Run.execute carries the planner through: a host that extends adds its node") {
+    val (ex, calls) = scripted(j => ok(j.node, 1))
+    val pl: Planner.Host = (p, results) =>
+      if results.size == 2 && !p.byId.contains(id("b3")) then Plan(p.nodes :+ node("b3", Kind.Derive, List("b1")))
+      else p
+    val (out, _) = Run.execute(plan, ex, Limits(), pl)
+    assertEquals(out.extensions, 1)
+    assertEquals(out.plan.nodes.map(_.id.value), Vector("b1", "b2", "m", "a", "b3"))
+    assertEquals(out.ending, Ending.Answered)
+    assertEquals(calls.map(_.map(_.node.id.value)).toList.flatten.count(_ == "b3"), 1)
+  }
+
+  test("an extending planner keeps the plan when the reply is not a plan, and the nodes it leaves out") {
+    val reply = """{"nodes":[{"id":"b3","kind":"derive","goal":"one more","deps":["b1"],""" +
+      """"schema":"number","how":"model"}]}"""
+    val next = RemotePlanner.read(reply, plan)
+    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "m", "a", "b3"))
+    assertEquals(next.byId(id("b3")).deps, List(id("b1")))
+    assertEquals(RemotePlanner.read("no plan here", plan), plan)
+  }
+
   test("tokens and rounds are budgets") {
     val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
     assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)

@@ -130,20 +130,20 @@ object Run:
     val st = new Store.Memory
     (under(exec, st, planner = planner)(Engine.run[App](plan, limits)), st)
 
-  /** THE FIRST LINE OF A RUN: what made it - both models and the parameters - so a file says what it is without the
-   * command line that wrote it. `isHeader` tells it from a task's answer (resume, Analyze, Trace skip it). */
-  def header(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
-      phase: String, extend: Boolean, limits: Limits, tasks: Int): Json =
-    Json.obj("header" -> Json.str("run"), "date" -> Json.str(java.time.OffsetDateTime.now.toString),
-      "planner" -> Json.obj("endpoint" -> Json.str(plannerEndpoint), "model" -> Json.str(plannerModel),
-        "grammar" -> Json.bool(Chat.grammarFor(plannerModel).isDefined)),
-      "executor" -> Json.obj("endpoint" -> Json.str(execEndpoint), "model" -> Json.str(execModel)),
-      "phase" -> Json.str(phase), "extend" -> Json.bool(extend),
-      "limits" -> Json.obj("tokens" -> Json.num(limits.tokens), "rounds" -> Json.num(limits.rounds),
-        "minLevels" -> Json.num(limits.minLevels), "retries" -> Json.num(limits.retries)),
-      "tasks" -> Json.num(tasks))
+  /** THE FIRST LINE OF A RUN (the shape agreed in RESULTS.md): what made it - both models and the limit - so a run is
+   * reproducible from itself. It has no `id`; `isHeader` is how a reader (resume, Analyze, Trace) tells it from a task. */
+  def header(plannerModel: String, execModel: String, limit: Int): Json =
+    Json.obj("run" -> Json.str("orchestrator"), "planner" -> Json.str(plannerModel),
+      "executor" -> Json.str(execModel), "limit" -> Json.num(limit),
+      "at" -> Json.str(java.time.Instant.now.toString), "version" -> Json.num(1))
 
-  def isHeader(j: Json): Boolean = j.field("header").exists { case Json.Str(s) => s == "run"; case _ => false }
+  def isHeader(j: Json): Boolean = j.field("id").isEmpty
+
+  /** the ids an answers file already holds (a resumed run skips them); its header is not one */
+  def done(path: Path): Set[String] =
+    if !Files.exists(path) then Set.empty
+    else Files.readAllLines(path).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
+      .map(l => Json.fromText(l)).filterNot(isHeader).map(j => j("id").string).toSet
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
@@ -151,26 +151,36 @@ object Run:
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string, j("answer")("kind").string) }
   val outPath = Path.of(out)
-  val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
-    .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
+  val fresh = !Files.exists(outPath) || Files.size(outPath) == 0
+  val done = Run.done(outPath)
   val w = Files.newBufferedWriter(outPath, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
-  // THE TRACE, by default beside the answers (a run says where each wrong answer came from): ORCH_TRACE=<file> moves
-  // it, ORCH_TRACE=- writes none
-  val trace = sys.env.get("ORCH_TRACE") match
-    case Some("-") => None
-    case Some(f) => Some(Files.newBufferedWriter(Path.of(f),
-      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
-    case None => Some(Files.newBufferedWriter(Path.of(out + ".trace.jsonl"),
-      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
-  // ORCH_SFT: every exchange of every task (planner and executors), for teaching small models (Distill in okay-orchestra
-  // keeps those of the tasks the checker accepts)
-  val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
-    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   // TWO PHASES, so a big planner and the small executors need not be in memory at once (a 35B planner beside a 4B
   // executor on a shared machine thrashes): ORCH_PHASE=plan writes the plans of the tasks to ORCH_PLANS and stops; =run
   // executes the stored plans, asking no planner; =both (the default) does each task whole. A stored plan is reused in
   // any phase.
   val phase = sys.env.getOrElse("ORCH_PHASE", "both")
+  // ORCH_EXTEND=0 keeps the plan as it was planned; by default the planner is asked after each level whether to change
+  // it (only in the both phase: a plan or run phase has no planner to ask)
+  val extend = sys.env.get("ORCH_EXTEND").forall(_ != "0") && phase == "both"
+  // THE RUN'S FIRST LINE: the models and the limit; a resumed run and the readers (Analyze, Trace) skip it
+  val h = Run.header(plannerModel, execModel, limit.toInt)
+  if fresh then
+    w.write(h.render + "\n")
+    w.flush()
+  // THE TRACE, by default beside the answers (a run says where each wrong answer came from): ORCH_TRACE=<file> moves
+  // it, ORCH_TRACE=- writes none
+  val tracePath = sys.env.get("ORCH_TRACE") match
+    case Some("-") => None
+    case Some(f) => Some(Path.of(f))
+    case None => Some(Path.of(out + ".trace.jsonl"))
+  val traceFresh = tracePath.exists(f => !Files.exists(f) || Files.size(f) == 0)
+  val trace = tracePath.map(f => Files.newBufferedWriter(f,
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
+  if traceFresh then trace.foreach { tw => tw.write(h.render + "\n"); tw.flush() }
+  // ORCH_SFT: every exchange of every task (planner and executors), for teaching small models (Distill in okay-orchestra
+  // keeps those of the tasks the checker accepts)
+  val sft = sys.env.get("ORCH_SFT").map(f => Files.newBufferedWriter(Path.of(f),
+    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   val plansPath = sys.env.get("ORCH_PLANS").map(Path.of(_))
   val stored: Map[String, (String, Int)] = plansPath.filter(Files.exists(_)).map { f =>
     Files.readAllLines(f).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).map { l =>
@@ -199,14 +209,19 @@ object Run:
     if phase == "plan" then System.err.println(f"[${n + 1}/${tasks.size}] $id: planned (${planned.fold(w => "no plan: " + w.take(80), pl => s"${pl.nodes.size} nodes")}, $pt tokens)")
     else
       var traced: Json = null
+      var extended = 0
       val (answer, et, nodes, ending) = planned match
         case Left(why) => ("", 0, 0, s"no plan: ${why.take(120)}")
         case Right(plan) =>
-          val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits)
+          val extender = new RemotePlanner(plannerT, problem)
+          val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits,
+            if extend then extender else Planner.fixed)
+          extended = extender.spent
           val a = o.answer.map(r => Value.text(r.value)).getOrElse("")
           def value(v: Value): String = Value.text(v)
           traced = Json.obj("id" -> Json.str(id), "ending" -> Json.str(o.ending.toString), "answer" -> Json.str(a),
-            "nodes" -> Json.Arr(plan.nodes.map { nd =>
+            "extensions" -> Json.num(o.extensions), "refused" -> Json.num(o.refusedExtensions.size),
+            "nodes" -> Json.Arr(o.plan.nodes.map { nd =>
               val r = o.results.get(nd.id)
               Json.obj("id" -> Json.str(nd.id.toString), "kind" -> Json.str(nd.kind.toString),
                 "how" -> Json.str(nd.how.toString), "goal" -> Json.str(nd.goal),
@@ -216,7 +231,8 @@ object Run:
                 "tokens" -> Json.num(r.map(_.tokens).getOrElse(0)),
                 "trace" -> Json.str(r.map(_.trace.take(3000)).getOrElse("")))
             }))
-          (a, o.spent, plan.nodes.size, o.ending.toString)
+          (a, o.spent, o.plan.nodes.size, o.ending.toString)
+      planTokens += extended
       execTokens += et; if answer.nonEmpty then answered += 1
       sft.foreach { sw => sw.write(Json.obj("id" -> Json.str(id), "exchanges" -> Json.Arr(seen.toVector)).render + "\n"); sw.flush() }
       trace.foreach { tw =>
@@ -225,9 +241,11 @@ object Run:
             "nodes" -> Json.Arr(Vector.empty[Json]))
         tw.write(line.render + "\n"); tw.flush()
       }
-      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + et), "planner" -> Json.num(pt),
+      w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer), "tokens" -> Json.num(pt + extended + et),
+        "planner" -> Json.num(pt + extended),
         "executors" -> Json.num(et), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n"); w.flush()
-      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, planner $pt + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
+      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, " +
+        f"planner ${pt + extended} + executors $et tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())
   sft.foreach(_.close())

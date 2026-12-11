@@ -102,6 +102,57 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
       val ss = vs.collect { case Value.Str(s) => s.trim.toLowerCase }
       if ss.isEmpty then Value.Absent else Value.Str(ss.groupBy(identity).maxBy(_._2.size)._1)
 
+/** THE ORCHESTRATOR'S SECOND WORD (the `Planner` handler): after a level, the plan as it should go on, from the results
+ * so far. The reply is the WHOLE plan: a node it leaves out stays, a node it writes again replaces it, the new ones go
+ * after them - and a reply that is not a plan changes nothing. Tokens are counted apart from the executors'. */
+final class RemotePlanner(chat: Chat, problem: String) extends Planner.Host:
+  private val used = new java.util.concurrent.atomic.AtomicInteger(0)
+  /** the tokens the extensions cost */
+  def spent: Int = used.get
+
+  def extend(plan: Plan, results: Map[Id, Result]): Plan =
+    try
+      val (text, tokens) = chat.ask(RemotePlanner.system, RemotePlanner.prompt(problem, plan, results), 6000)
+      used.addAndGet(tokens)
+      RemotePlanner.read(text, plan)
+    catch case e: Exception =>
+      // an extension is an improvement, not the run: a failed call leaves the plan as it is
+      System.err.println(s"extending planner error: ${e.getMessage}")
+      plan
+
+object RemotePlanner:
+  val system: String =
+    """You are the ORCHESTRATOR, and the plan you wrote is running. After each level you see the results so far and say
+      |whether the plan should change. Reply with the WHOLE plan as JSON and nothing else, in the same format:
+      |{"nodes":[{"id":"n1","kind":"derive","how":"model","deps":[],"schema":"number","goal":"..."}, ...]}
+      |kind: derive, check, merge, answer (exactly one); how: model, calc, vote, pick, prog.
+      |Keep every node that already ran, with its id and its goal. Add nodes for what the results show is still missing
+      |(a step that failed needs another route: a different method, or an exact tool), or change the deps of a node that
+      |has not run yet. If the plan is fine, reply with it unchanged.
+      |Rules: ids unique; deps only earlier ids; no cycles; at most 8 nodes; the answer node is
+      |how=calc, vote or pick.""".stripMargin
+
+  /** what the planner reads: the problem, the plan as JSON, and each result as a short line */
+  def prompt(problem: String, plan: Plan, results: Map[Id, Result]): String =
+    val order = plan.nodes.map(_.id)
+    val rs = results.toVector.sortBy((id, _) => order.indexOf(id)).map { (id, r) =>
+      val value = if r.value == Value.Absent then "" else s" = ${Value.text(r.value)}"
+      val why = r.trace.linesIterator.nextOption().map(t => s"  (${t.take(160)})").getOrElse("")
+      s"- $id: ${r.status}$value$why"
+    }.mkString("\n")
+    s"Problem:\n$problem\n\nThe plan so far:\n${Render.plan(plan).render}\n\nResults so far:\n$rs"
+
+  /** the reply as the next plan: the nodes the reply leaves out stay, one it writes again replaces it, the new ones go
+   * after them (promoted or demoted as a new plan's are); a reply that is not a plan is the plan unchanged */
+  def read(text: String, plan: Plan): Plan =
+    PlanJson.parse(text) match
+      case Left(_) => plan
+      case Right(next) =>
+        val old = plan.byId; val nb = next.byId
+        val kept = plan.nodes.map(n => nb.getOrElse(n.id, n))
+        val added = Planning.promote(Planning.demote(Plan(next.nodes.filterNot(n => old.contains(n.id)))))
+        Plan(kept ++ added.nodes)
+
 object Chat:
   /** a planner run by Weft (`weft/<repo>` at okay-mlx's gateway) is decoded under the plan grammar; others cannot be */
   def grammarFor(model: String): Option[String] = if model.startsWith("weft/") then Some("plan") else None
