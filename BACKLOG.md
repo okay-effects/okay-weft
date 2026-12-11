@@ -9,3 +9,10 @@
   Left: `layer_scale` for Qwen3.5/3.6 and Qwen4 (their blocks have no single residual).
 - (done 2026-12-10) Program jars on native: the native build hands the command to the JVM build (Sidecar).
 - (done 2026-12-10) Chunked experts adapters inside one layer: `WEFT_ADAPTER_CHUNK` (256) tokens at a time; AdapterSuite exact at chunk 1, 2 and 256.
+- **RemoteExec's parallel jobs**: the two thread-per-job blocks (`run`, `ask`) are one helper.
+- **The orchestrate main split**: a `Harness` object with the pure parts (tasks, header, done, trace line, answer line).
+- **Chat's format**: `grammar: Option[String]` + `kind` is a `Format(name, kind)`; `response_format` built once.
+- **The plan JSON codec**: `PlanJson` and `Render` encode the schema twice; one codec for both directions.
+- **Engine.loop's steps**: the one long flatMap chain as named steps (`runLevel`, `afterLevel`, `tryExtend`).
+- **A PlanningSuite**: `EngineSuite` has outgrown one suite; planning (repair, fallback, maxNodes, grammar) moves out.
+- **Journal.lines**: one reader for the run files (Orchestrate 3x, Hybrid 2x, Solver 1x).

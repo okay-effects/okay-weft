@@ -96,3 +96,12 @@ resident Qwen4; they wait for each other.
   (`WEFT_BATCH=all` includes it) until Qwen4Suite's batched-vs-alone test has run on the real model (22 GB: waits for memory).
 - NOTE: weft `graph` depends on okay-calc 0.1.0, not yet on its Pages maven; okay-mlx builds resolve it from ivy-local
   (`sbt publishLocal` in okay-calc). Publish okay-calc (its RELEASING.md) before the next clean build elsewhere.
+
+## The orchestrator after the grammar (2026-12-11)
+- [ ] The planner asked only when a decision is needed: `Engine.loop` calls `Planner.extend` after EVERY level; skip it
+  when the level had no Failed/Refuted, the answer is not ready and ready nodes remain. The token win of orch runs;
+  EngineSuite with a host that counts its calls.
+- [ ] The answer node never Failed while a dependency is Proved - `Engine.rescue` covers a level's result; a BLOCKED
+  answer (one dep Failed, one Proved) is not rescued yet.
+- [ ] The `prog` grammar (another session): `ProgGrammar` beside `PlanGrammar`, name "prog" in `response_format`.
+- [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
