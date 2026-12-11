@@ -62,37 +62,9 @@ trait Lm:
     require(rest.nonEmpty, "at least one token is fed to get the next one")
     var pinned: List[T] = extra
     def emit(t: Int): Unit ! R = Emit.send[Int, R](t)
-    /** UNDER A CONSTRAINT: the likeliest tokens by their logits (widening: 64, 2048, the whole vocabulary), the first that
-     * the constraint allows is the draw (greedy), or a draw among the first allowed (temperature) */
+    /** UNDER A CONSTRAINT (`Lm.constrainedPick`): the draw is the first token the constraint allows */
     def constrained(logits: T, st: State, i: Int, c: Constraint): Int ! R =
-      val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
-      def ranked(n: Int): Vector[(Int, Float)] ! R =
-        if n >= vocab then Tensor.read[R](logits).map(v => v.zipWithIndex.map((x, j) => (j, x)))
-        else
-          for
-            idx <- Tensor.topK[R](logits, n)
-            vals <- Tensor.takeAlong[R](logits, idx)
-            is <- Tensor.readInts[R](idx)
-            vs <- Tensor.read[R](vals)
-          yield is.zip(vs)
-      def viable(n: Int): Vector[(Int, Float)] ! R =
-        ranked(n).flatMap { cands =>
-          val ok = cands.sortBy((j, x) => (-x, j)).iterator.filter((j, _) => c.allows(j)).take(40).toVector
-          if ok.nonEmpty || n >= vocab then pure(ok) else viable(math.min(if n < 2048 then 2048 else vocab, vocab)) }
-      for
-        ok <- viable(math.min(64, vocab))
-        _ <- Tensor.sweep[R]((keep(st) ++ pinned)*)
-      yield
-        if ok.isEmpty then throw new IllegalStateException("the constraint allows no token (a dead end of its grammar)")
-        val pick =
-          if sampling.temperature <= 0 then ok.head._1
-          else
-            val top = ok.head._2
-            val w = ok.map((_, x) => math.exp((x - top) / sampling.temperature))
-            var r = new java.util.Random(sampling.seed + i).nextDouble() * w.sum
-            ok.zip(w).find { case (_, wi) => r -= wi; r <= 0 }.map(_._1._1).getOrElse(ok.head._1)
-        c.commit(pick)
-        pick
+      Lm.constrainedPick[R](logits, c, sampling, i, keep(st) ++ pinned)
     def chosen(logits: T, st: State, i: Int): Int ! R = if constraint.isDefined then constrained(logits, st, i, constraint.get) else
       for
         a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
@@ -175,6 +147,40 @@ object Lm:
 
   /** the prompt in pieces of at most `prefillChunk` (never none: the last one makes the first token) */
   def pieces(rest: Vector[Int]): List[Vector[Int]] = rest.grouped(prefillChunk).toList
+
+  /** A TOKEN UNDER A CONSTRAINT: the likeliest tokens by their logits (widening: 64, 2048, the whole vocabulary), the first
+   * that the constraint allows is the draw (greedy), or a draw among the first allowed (temperature). `keepAll`: what the
+   * sweep after reading must keep (the states of every sequence running, and `logits` when more rows are to be read) */
+  def constrainedPick[R[_]](logits: T, c: Constraint, sampling: Sampling, i: Int, keepAll: List[T])(
+      using In[Tensor, R], In[Throws % ShapeError, R]): Int ! R =
+    val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
+    def ranked(n: Int): Vector[(Int, Float)] ! R =
+      if n >= vocab then Tensor.read[R](logits).map(v => v.zipWithIndex.map((x, j) => (j, x)))
+      else
+        for
+          idx <- Tensor.topK[R](logits, n)
+          vals <- Tensor.takeAlong[R](logits, idx)
+          is <- Tensor.readInts[R](idx)
+          vs <- Tensor.read[R](vals)
+        yield is.zip(vs)
+    def viable(n: Int): Vector[(Int, Float)] ! R =
+      ranked(n).flatMap { cands =>
+        val ok = cands.sortBy((j, x) => (-x, j)).iterator.filter((j, _) => c.allows(j)).take(40).toVector
+        if ok.nonEmpty || n >= vocab then pure(ok) else viable(math.min(if n < 2048 then 2048 else vocab, vocab)) }
+    for
+      ok <- viable(math.min(64, vocab))
+      _ <- Tensor.sweep[R](keepAll*)
+    yield
+      if ok.isEmpty then throw new IllegalStateException("the constraint allows no token (a dead end of its grammar)")
+      val pick =
+        if sampling.temperature <= 0 then ok.head._1
+        else
+          val top = ok.head._2
+          val w = ok.map((_, x) => math.exp((x - top) / sampling.temperature))
+          var r = new java.util.Random(sampling.seed + i).nextDouble() * w.sum
+          ok.zip(w).find { case (_, wi) => r -= wi; r <= 0 }.map(_._1._1).getOrElse(ok.head._1)
+      c.commit(pick)
+      pick
 
   /** GUESSES FROM THE TEXT ITSELF (prompt lookup): the most recent earlier place where the last `n` tokens stood, and
    * the up-to-`k` tokens that followed it there. The longest match first (`n` from 4 down to `least`). Nothing is

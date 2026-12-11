@@ -1,7 +1,7 @@
 package weft.llm
 
 import okay.llm.{Ask, Llm, Timing}
-import weft.app.Engine
+import weft.app.{BatchEngine, Engine, Generator}
 
 import java.nio.file.Path
 import java.util.concurrent.{Executors, LinkedBlockingQueue}
@@ -14,15 +14,22 @@ import java.util.concurrent.{Executors, LinkedBlockingQueue}
  *
  * Honest limits: penalties (`presence`, `frequency`) are not drawn by Weft's `Sample` and are ignored; `format` and
  * `quote` (constrained output) are not implemented here, the answer is the model's own. */
-final class WeftBackend(open: () => Engine) extends Llm.Backend:
+final class WeftBackend(open: () => Generator) extends Llm.Backend:
   // MLX streams belong to the thread that made them: the model is loaded, and every generation runs, on this one
   private val mlx = Executors.newSingleThreadExecutor(r => Thread.ofPlatform().daemon().name("weft-mlx").unstarted(r))
-  val engine: Engine = mlx.submit(() => open()).get()
+  val engine: Generator = mlx.submit(() => open()).get()
+  // a generator that batches takes its requests from any thread (they run TOGETHER inside it); the others one at a time on
+  // the MLX thread
+  private val pool = Executors.newCachedThreadPool(r => Thread.ofPlatform().daemon().name("weft-request").unstarted(r))
+  private def reused: Int = engine match
+    case e: Engine => e.reused
+    case _ => 0
   def name: String = engine.name
 
   /** frees the model */
   def shutdown(): Unit =
-    mlx.submit[Unit](() => engine.close()).get()
+    if engine.concurrent then engine.close() else mlx.submit[Unit](() => engine.close()).get()
+    pool.shutdown()
     mlx.shutdown()
 
   private def prompt(ask: Ask): Vector[Int] =
@@ -47,7 +54,7 @@ final class WeftBackend(open: () => Engine) extends Llm.Backend:
         .map(_ => weft.graph.PlanConstraint(t => engine.chat.tokenizer.decode(Vector(t)), engine.stops))
     private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
       s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
-    private val worker = mlx.submit[Unit] { () =>
+    private val worker = (if engine.concurrent then pool else mlx).submit[Unit] { () =>
       try
         val ids = Vector.newBuilder[Int]
         var shown = ""
@@ -79,15 +86,21 @@ final class WeftBackend(open: () => Engine) extends Llm.Backend:
     def byStop: Boolean = stopped
     def timing: Timing =
       val first = if firstAt == 0L then endAt else firstAt
-      Timing(tokens.length, math.max(first - began, 1L), made, math.max(endAt - first, 1L), engine.reused)
+      Timing(tokens.length, math.max(first - began, 1L), made, math.max(endAt - first, 1L), reused)
     def close(): Unit = worker.get()
 
 object WeftBackend:
   /** the model in `dir`, loaded on the backend's own MLX thread */
-  def open(name: String, dir: Path): WeftBackend = WeftBackend(() => Engine(name, dir))
+  /** requests that run TOGETHER (SPEC §16): `WEFT_BATCH=1` (a model with no adapter) */
+  def batching: Boolean = sys.env.get("WEFT_BATCH").contains("1")
+
+  def open(name: String, dir: Path): WeftBackend =
+    WeftBackend(() => if batching then BatchEngine(name, dir) else Engine(name, dir))
 
   /** a model by its name as `weft serve` takes it: `<repo>`, `<repo>+<adapter>`, `local/<name>` (resolved to a directory, an
    * adapter found as okay-mlx keeps them) */
   def named(name: String): WeftBackend =
     val (repo, adapter) = weft.app.Main.withAdapter(name)
-    WeftBackend(() => Engine(name, weft.app.Main.resolve(repo), adapter))
+    WeftBackend(() =>
+      if batching && adapter.isEmpty then BatchEngine(name, weft.app.Main.resolve(repo))
+      else Engine(name, weft.app.Main.resolve(repo), adapter))

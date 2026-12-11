@@ -17,6 +17,8 @@ trait Generator:
   def name: String
   def chat: Chat
   def stops: Set[Int]
+  /** requests may be given from several threads at once and run together (a batch); else one at a time, on the one MLX thread */
+  def concurrent: Boolean = false
   /** the tokens of the answer to `prompt`, each given to `onToken` (on the calling thread) as it is chosen */
   def generate(prompt: Vector[Int], max: Int, onToken: Int => Unit, sampling: Sampling = Sampling.greedy,
       reuse: Boolean = true,
@@ -34,6 +36,7 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
   private val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)
   def stops: Set[Int] = chat.stops ++ family.eos
+  override def concurrent: Boolean = true
 
   type Row[X] = (Tensor + Throws % ShapeError + Sessions)[X]
   type Rest[X] = (Throws % ShapeError + Sessions)[X]
@@ -103,7 +106,7 @@ final class BatchEngine(val name: String, val dir: Path) extends Generator:
     val id = counter.incrementAndGet()
     val events = LinkedBlockingQueue[Event]()
     outboxes.put(id, events)
-    inbox.put(Job(id, prompt, max, stops, sampling))
+    inbox.put(Job(id, prompt, max, stops, sampling, constraint()))
     val made = Vector.newBuilder[Int]
     var done = false
     while !done do

@@ -27,7 +27,7 @@ class WeftBackendSuite extends munit.FunSuite:
     val gen = backend.start(a)
     while gen.next().isDefined do ()
     gen.close()
-    val engine = backend.engine
+    val engine = backend.engine.asInstanceOf[weft.app.Engine]
     val direct = engine.chat.tokenizer.decode(engine.generate(
       engine.chat.prompt(Ask.systemFirst(a.messages), a.tools,
         Map[String, Any]("enable_thinking" -> false, "preserve_thinking" -> true)).toVector, 20, _ => (), reuse = false))
