@@ -151,7 +151,7 @@ object Solver:
 @main def agentic(controllerEndpoint: String, controllerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
   val controller = new Chat(controllerEndpoint, controllerModel)
-  val planner = new Chat(controllerEndpoint, controllerModel, Chat.grammarFor(controllerModel))
+  val planner = Chat.planner(controllerEndpoint, controllerModel)
   val thinker = new Chat(execEndpoint, execModel)
   val coder = sys.env.get("ORCH_CODER").map(_.trim.split("\\s+")).filter(_.length == 2)
     .map(a => new Chat(a(0), a(1))).getOrElse(thinker)

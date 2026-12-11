@@ -4,9 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.net.Socket
 import java.nio.charset.StandardCharsets.UTF_8
 
-/** A MINIMAL HTTP/1.1 POST over a plain socket — the same on the JVM and on Scala Native (no `java.net.http`). One
- * request, `Connection: close`, the answer read to its end; a chunked body is decoded. `http://` only: the models
- * answering are local (okay-mlx, `weft serve`) */
+/** A MINIMAL HTTP/1.1 POST (and GET) over a plain socket — the same on the JVM and on Scala Native (no
+ * `java.net.http`). One request, `Connection: close`, the answer read to its end; a chunked body is decoded.
+ * `http://` only: the models answering are local (okay-mlx, `weft serve`) */
 object Post:
   /** the same, through a restart of the service: a refused or dropped connection, an empty answer or an HTTP 5xx (a model
    * service being updated) is tried again after a pause (1 s, doubling to 15 s) for `ORCH_RETRY_SECONDS` (default 3600: a big model takes minutes to load);
@@ -27,7 +27,10 @@ object Post:
     case r: RuntimeException => val m = String.valueOf(r.getMessage); m.startsWith("HTTP 5") || m.startsWith("HTTP 429") || m.contains("no HTTP answer")
     case _ => false
 
-  private def once(url: String, body: String): String =
+  /** a GET, read as text (the models an endpoint lists) */
+  def get(url: String): String = once(url, "", "GET")
+
+  private def once(url: String, body: String, method: String = "POST"): String =
     require(url.startsWith("http://"), s"only http:// endpoints, not $url")
     val rest = url.drop(7)
     val (hostPort, path) = rest.indexOf('/') match
@@ -40,7 +43,8 @@ object Post:
     val s = Socket(host, port)
     try
       val out = s.getOutputStream
-      out.write((s"POST $path HTTP/1.1\r\nHost: $hostPort\r\nContent-Type: application/json\r\n" +
+      out.write((s"$method $path HTTP/1.1\r\nHost: $hostPort\r\n" +
+        (if method == "POST" then "Content-Type: application/json\r\n" else "") +
         s"Content-Length: ${payload.length}\r\nConnection: close\r\n\r\n").getBytes(UTF_8))
       out.write(payload)
       out.flush()

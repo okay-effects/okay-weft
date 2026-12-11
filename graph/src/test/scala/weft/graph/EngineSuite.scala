@@ -158,6 +158,21 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(p.check(Planning.limits), Nil)
   }
 
+  test("the plan grammar is asked of every planner, and a model served by Weft is named so") {
+    assertEquals(Chat.grammarFor("mlx-community/Qwen4-35B-A3B-oQ4e-mtp"), Some("plan"))
+    assertEquals(Chat.grammarFor("weft/x"), Some("plan"))
+    assertEquals(Chat.weftName("Qwen4", Set("Qwen4", "weft/Qwen4")), "weft/Qwen4")
+    assertEquals(Chat.weftName("weft/Qwen4", Set("weft/Qwen4")), "weft/Qwen4")
+    assertEquals(Chat.weftName("Qwen4", Set("Qwen4")), "Qwen4")
+  }
+
+  test("a reply with trailing commas is read as a plan") {
+    val text = """{"nodes":[{"id":"x","kind":"derive","how":"model","schema":"number","goal":"g",},]}"""
+    val p = PlanJson.parse(text)
+    assert(p.isRight, p)
+    assertEquals(p.toOption.get.nodes.map(_.id.value), Vector("x"))
+  }
+
   test("tokens and rounds are budgets") {
     val (ex, _) = scripted(j => ok(j.node, 1, tokens = 150))   // each node spends more than its declared 100
     assertEquals(go(plan, ex, limits = Limits(tokens = 700))._1.ending, Ending.Answered)

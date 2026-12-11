@@ -7,7 +7,16 @@ import okay.effects.json.Json
  * calc|vote|pick (calc: the goal is an expression, `$id` for a dependency's value; vote: the dependencies' values agree
  * by majority, else the median; pick: the last dependency's value). Text around the object is ignored. */
 object PlanJson:
+  /** a reply as a plan; a malformed one is tried once more with its trailing commas removed (a small model's usual
+   * slip), the first error kept when that does not help */
   def parse(text: String, executorBudget: Int = 800): Either[String, Plan] =
+    read(text, executorBudget) match
+      case ok @ Right(_) => ok
+      case Left(why) =>
+        val fixed = text.replaceAll(""",(\s*[\]}])""", "$1")
+        if fixed == text then Left(why) else read(fixed, executorBudget).left.map(_ => why)
+
+  private def read(text: String, executorBudget: Int): Either[String, Plan] =
     try
       val from = text.indexOf('{'); val to = text.lastIndexOf('}')
       if from < 0 || to < from then Left("no JSON object in the reply")

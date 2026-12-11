@@ -10,7 +10,7 @@ import weft.Constraint
  *
  * A `Mode` is a state; `next` moves it by one character or says the character is impossible; `done` says the text may end. */
 object PlanGrammar:
-  val maxNodes = 8
+  val maxNodes: Int = Planning.maxNodes
   private val maxGoal = 300
   private val maxExpr = 160
   private val maxDepth = 6

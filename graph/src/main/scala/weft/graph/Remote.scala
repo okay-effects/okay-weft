@@ -158,8 +158,22 @@ object RemotePlanner:
         if merged.nodes.size > Planning.maxNodes then plan else merged   // over the cap: no extension
 
 object Chat:
-  /** a planner run by Weft (`weft/<repo>` at okay-mlx's gateway) is decoded under the plan grammar; others cannot be */
-  def grammarFor(model: String): Option[String] = if model.startsWith("weft/") then Some("plan") else None
+  /** THE PLAN GRAMMAR IS ASKED OF EVERY PLANNER (SPEC §17.6): an endpoint that knows it (Weft) decodes under it, the
+   * others ignore the field - so a model need not be named `weft/...` to get it */
+  def grammarFor(model: String): Option[String] = Some("plan")
+
+  /** the same model served by Weft (`weft/<model>`), when the endpoint lists it: the plan grammar decodes there; the
+   * model as it is otherwise (or when the endpoint does not answer) */
+  def weftName(model: String, served: Set[String]): String =
+    if model.startsWith("weft/") || !served.contains("weft/" + model) then model else "weft/" + model
+
+  /** A PLANNER: the model (on Weft when the endpoint has it there, so the grammar is applied) under the plan grammar */
+  def planner(endpoint: String, model: String): Chat =
+    val served = try Json.fromText(Post.get(endpoint + "/v1/models"))("data").list.map(_("id").string).toSet
+      catch case _: Exception => Set.empty[String]
+    val m = weftName(model, served)
+    if m != model then System.err.println(s"[planner] $model is served by Weft as $m: the plan grammar decodes it")
+    new Chat(endpoint, m, grammarFor(m))
 
 object RemoteExec:
   /** the value a reply gives by a schema; `Absent` when it gives none */

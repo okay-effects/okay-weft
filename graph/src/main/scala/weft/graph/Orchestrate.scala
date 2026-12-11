@@ -136,12 +136,20 @@ object Planning:
       (r, tokens)
     val said = kindWords(kind)
     val task = s"Problem:\n$problem" + (if said.isEmpty then "" else s"\n\nThe answer is $said.")
-    val (r1, t1) = once(task)
-    r1 match
-      case Right(_) => (r1, t1)
-      case Left(why) =>
-        val (r2, t2) = once(s"$task\n\nYour previous plan was refused: $why. Write a corrected plan.")
-        (r2, t1 + t2)
+    // up to three tries, each told what was wrong with the last; a syntax error is told to write one compact object
+    var told = task; var spent = 0; var tries = 0; var out: Either[String, Plan] = Left("no attempt")
+    while tries < 3 && out.isLeft do
+      tries += 1
+      val (r, t) = once(told)
+      spent += t; out = r
+      out match
+        case Left(why) =>
+          told = s"$task\n\nYour previous plan was refused: $why. " +
+            (if why.startsWith("JSON") || why.startsWith("no JSON") then
+              "Reply with ONE compact JSON object and nothing else: no trailing comma, every bracket closed."
+            else "Write a corrected plan.")
+        case Right(_) => ()
+    (out, spent)
 
 object Run:
   type App[X] = (Exec + Write + Exact + Store + Planner)[X]
@@ -196,7 +204,7 @@ object Run:
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
-  val planner = new Chat(plannerEndpoint, plannerModel, Chat.grammarFor(plannerModel)); val exec = new Chat(execEndpoint, execModel)
+  val planner = Chat.planner(plannerEndpoint, plannerModel); val exec = new Chat(execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
     val j = Json.fromText(l); (j("id").string, j("prompt").string, j("answer")("kind").string) }
   val outPath = Path.of(out)
@@ -212,7 +220,7 @@ object Run:
   // it (only in the both phase: a plan or run phase has no planner to ask)
   val extend = sys.env.get("ORCH_EXTEND").forall(_ != "0") && phase == "both"
   // THE RUN'S FIRST LINE: the models and the limit; a resumed run and the readers (Analyze, Trace) skip it
-  val h = Run.header(plannerModel, execModel, limit.toInt)
+  val h = Run.header(planner.model, exec.model, limit.toInt)
   if fresh then
     w.write(h.render + "\n")
     w.flush()
