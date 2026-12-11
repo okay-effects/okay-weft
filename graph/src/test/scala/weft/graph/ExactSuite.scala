@@ -4,7 +4,7 @@ class ExactSuite extends munit.FunSuite:
   private val reg = Exact.standard
 
   test("the registry names the subsystems, each with a language") {
-    assertEquals(reg.names, Vector("calc", "prog"))
+    assertEquals(reg.names, Vector("calc", "net", "prog"))
     assertEquals(reg("calc").map(_.language.writing), Some(Writing.Direct))
   }
 
@@ -145,4 +145,23 @@ class ExactSuite extends munit.FunSuite:
       Some(Value.Rat(BigInt(2).pow(100) + 1, 1)))
     assertEquals(go(("a", "1/3", Nil), ("b", "$a + 1/6", List("a"))).answer.map(_.value), Some(Value.Num(0.5)))
     assertEquals(Value.text(Value.Rat(1, 3)), "0.333333333333333")
+  }
+
+  test("net: IPv4 arithmetic, exact") {
+    def net(s: String, in: (String, Datum)*) = reg.run(Request("net", s, in.toMap)).map(a => Datum.show(a.value))
+    assertEquals(net("broadcast(10.253.49.106/23)"), Right("10.253.49.255"))
+    assertEquals(net("broadcast(10.254.210.216/26)"), Right("10.254.210.255"))
+    assertEquals(net("broadcast(10.86.77.234/22)"), Right("10.86.79.255"))
+    assertEquals(net("network(10.86.77.234/22)"), Right("10.86.76.0"))
+    assertEquals(net("netmask(/26)"), Right("255.255.255.192"))
+    assertEquals(net("hosts(192.168.1.0/24)"), Right("254"))
+    assertEquals(net("first(192.168.1.77/24)"), Right("192.168.1.1"))
+    assertEquals(net("last(192.168.1.77/24)"), Right("192.168.1.254"))
+    assertEquals(net("prefix(255.255.240.0)"), Right("20"))
+    assertEquals(net("contains(10.0.0.0/8, 10.200.1.1)"), Right("1"))
+    assertEquals(net("subnets(10.0.0.0/16, 20)"), Right("16"))
+    assertEquals(net("broadcast($h)", "h" -> Datum.Str("172.16.5.9/20")), Right("172.16.15.255"))
+    assert(net("broadcast(300.1.1.1/8)").isLeft)
+    assert(reg.check("net", "hosts($a)", Set.empty).isLeft)
+    assert(reg.check("net", "hosts($a)", Set("a")).isRight)
   }
