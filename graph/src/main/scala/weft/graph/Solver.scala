@@ -24,7 +24,7 @@ object Solver:
     """You solve a problem by choosing, step by step, an INSTRUMENT. You keep a short list of notes; you never carry a long
       |reasoning yourself. Each turn reply with ONE JSON object and nothing else:
       |  {"do":"think","goal":"<a focused question; one chain of thought answers it>"}
-      |  {"do":"compute","goal":"<what to compute, in words, with the numbers; a program is written and RUN by a machine>"}
+      |  {"do":"compute","goal":"<WHAT to compute, in words; a program is written and RUN by a machine>"}
       |  {"do":"verify","claim":"<the answer so far>"}   (re-derived from scratch by a different method and compared)
       |  {"do":"plan","goal":"<the problem, when it has several independent parts>"}
       |  {"do":"answer","value":"<the final answer, the value only>"}
@@ -33,8 +33,11 @@ object Solver:
       |  fine for a short one).
       |- counting cases, simulating a loop or a process, number theory, modular arithmetic, exhaustive search, bit/address
       |  arithmetic: compute. A machine does these exactly; a model reasoning in its head does not.
-      |- compute runs THREE independent programs and tells how many agree: two or three agreeing is exact and final, answer it (a
-      |  think cannot overrule a machine); if none agree, say what the question lacks and compute again, more precisely.
+      |- a compute goal says WHAT is asked, never the formula, the method or code: the programmers read the problem and choose their
+      |  own approach (a formula you dictate is copied, slip and all, by all three).
+      |- compute runs THREE independent programs and tells how many agree. Agreement with an earlier think answer is solid. If a
+      |  compute and a think DIFFER, one slipped: compute again with the question only (no method), then answer what the machine
+      |  programs agree on; if they still agree with the first compute, answer it.
       |- after a result: if you are not sure of it, or two notes differ, get an independent result with a DIFFERENT instrument
       |  (a think answer is checked by compute, a compute answer by think), then decide. Do not repeat the same instrument on
       |  the same question hoping for another answer.
