@@ -60,20 +60,41 @@ object Planning:
     if modelOrProg && n.kind == Kind.Derive &&
       Exact.standard.check("calc", n.goal, n.deps.map(_.value).toSet).isRight then n.copy(how = How.Tool("calc")) else n })
 
+  /** the answer the task wants, in words for the planner (`kind`: num, ints, str; empty: not said) */
+  def kindWords(kind: String): String = kind match
+    case "num" => "a number - end with 'Answer: <number>'"
+    case "ints" => "a list of integers - end with 'Answer: <the integers>'"
+    case "str" => "a word or a short text - end with 'Answer: <it>'"
+    case _ => ""
+
+  /** the answer node's schema against the task's answer kind: a word cannot come from a number node, a fixed set of
+   * choices cannot give a number (a text node may still hold one: the checker reads the last number) */
+  def answerKind(p: Plan, kind: String): List[Violation] =
+    val want = kindWords(kind)
+    p.nodes.find(_.kind == Kind.Answer).toList.flatMap { n =>
+      val fits = kind match
+        case "num" | "ints" => !n.schema.isInstanceOf[Schema.Choice]
+        case "str" => !n.schema.isInstanceOf[Schema.Number]
+        case _ => true
+      if want.isEmpty || fits then Nil else List(Violation.AnswerKind(want, n.schema.toString))
+    }
+
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
-  def plan(chat: Chat, problem: String): (Either[String, Plan], Int) =
+  def plan(chat: Chat, problem: String, kind: String = ""): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000)
       val r = PlanJson.parse(text).map(p => promote(demote(p))).flatMap { p =>
-        val v = p.check(limits)
+        val v = p.check(limits) ++ answerKind(p, kind)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
       (r, tokens)
-    val (r1, t1) = once(s"Problem:\n$problem")
+    val said = kindWords(kind)
+    val task = s"Problem:\n$problem" + (if said.isEmpty then "" else s"\n\nThe answer is $said.")
+    val (r1, t1) = once(task)
     r1 match
       case Right(_) => (r1, t1)
       case Left(why) =>
-        val (r2, t2) = once(s"Problem:\n$problem\n\nYour previous plan was refused: $why. Write a corrected plan.")
+        val (r2, t2) = once(s"$task\n\nYour previous plan was refused: $why. Write a corrected plan.")
         (r2, t1 + t2)
 
 object Run:
@@ -104,15 +125,31 @@ object Run:
         Write.handler[WESP, ESP, A](w)(
           Exec.handler[App, WESP, A](exec)(p))))))
 
-  def execute(plan: Plan, exec: Exec.Host, limits: Limits): (Outcome, Store.Memory) =
+  def execute(plan: Plan, exec: Exec.Host, limits: Limits,
+      planner: Planner.Host = Planner.fixed): (Outcome, Store.Memory) =
     val st = new Store.Memory
-    (under(exec, st)(Engine.run[App](plan, limits)), st)
+    (under(exec, st, planner = planner)(Engine.run[App](plan, limits)), st)
+
+  /** THE FIRST LINE OF A RUN: what made it - both models and the parameters - so a file says what it is without the
+   * command line that wrote it. `isHeader` tells it from a task's answer (resume, Analyze, Trace skip it). */
+  def header(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
+      phase: String, extend: Boolean, limits: Limits, tasks: Int): Json =
+    Json.obj("header" -> Json.str("run"), "date" -> Json.str(java.time.OffsetDateTime.now.toString),
+      "planner" -> Json.obj("endpoint" -> Json.str(plannerEndpoint), "model" -> Json.str(plannerModel),
+        "grammar" -> Json.bool(Chat.grammarFor(plannerModel).isDefined)),
+      "executor" -> Json.obj("endpoint" -> Json.str(execEndpoint), "model" -> Json.str(execModel)),
+      "phase" -> Json.str(phase), "extend" -> Json.bool(extend),
+      "limits" -> Json.obj("tokens" -> Json.num(limits.tokens), "rounds" -> Json.num(limits.rounds),
+        "minLevels" -> Json.num(limits.minLevels), "retries" -> Json.num(limits.retries)),
+      "tasks" -> Json.num(tasks))
+
+  def isHeader(j: Json): Boolean = j.field("header").exists { case Json.Str(s) => s == "run"; case _ => false }
 
 @main def orchestrate(plannerEndpoint: String, plannerModel: String, execEndpoint: String, execModel: String,
     tasksFile: String, out: String, limit: String = "1000"): Unit =
   val planner = new Chat(plannerEndpoint, plannerModel, Chat.grammarFor(plannerModel)); val exec = new Chat(execEndpoint, execModel)
   val tasks = Files.readAllLines(Path.of(tasksFile)).toArray.toList.map(_.toString).filter(_.trim.nonEmpty).take(limit.toInt).map { l =>
-    val j = Json.fromText(l); (j("id").string, j("prompt").string) }
+    val j = Json.fromText(l); (j("id").string, j("prompt").string, j("answer")("kind").string) }
   val outPath = Path.of(out)
   val done = if Files.exists(outPath) then Files.readAllLines(outPath).toArray.toList.map(_.toString).filter(_.trim.nonEmpty)
     .map(l => Json.fromText(l)("id").string).toSet else Set.empty[String]
@@ -140,7 +177,7 @@ object Run:
       val j = Json.fromText(l); j("id").string -> (j("plan").string, j("tokens").int) }.toMap }.getOrElse(Map.empty)
   val plansOut = plansPath.map(f => Files.newBufferedWriter(f, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND))
   var planTokens = 0; var execTokens = 0; var answered = 0
-  for ((id, problem), n) <- tasks.zipWithIndex if (if phase == "plan" then !stored.contains(id) else !done(id)) do
+  for ((id, problem, kind), n) <- tasks.zipWithIndex if (if phase == "plan" then !stored.contains(id) else !done(id)) do
     val t0 = System.nanoTime()
     def attempt[A](tries: Int)(f: => A): Either[String, A] =
       try Right(f) catch case e: Exception =>
@@ -151,7 +188,7 @@ object Run:
     val (plannerT, execT) = if sft.isDefined then (planner.tapped(tap("planner")), exec.tapped(tap("executor"))) else (planner, exec)
     val (planned, pt) = stored.get(id).map((text, t) => (PlanJson.parse(text), t)).getOrElse {
       if phase == "run" then (Left("no stored plan"), 0)
-      else attempt(3)(Planning.plan(plannerT, problem)) match
+      else attempt(3)(Planning.plan(plannerT, problem, kind)) match
         case Right(r) =>
           r._1.foreach(pl => plansOut.foreach { pw =>
             pw.write(Json.obj("id" -> Json.str(id), "plan" -> Json.str(Render.plan(pl).render), "tokens" -> Json.num(r._2)).render + "\n")

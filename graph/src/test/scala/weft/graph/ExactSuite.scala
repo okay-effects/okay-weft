@@ -19,6 +19,18 @@ class ExactSuite extends munit.FunSuite:
     assertEquals(out.nodes(2).how, How.Code("pick"))
   }
 
+  test("the answer kind: a word cannot come from a number node, a number not from a choice") {
+    def plan(answer: String): Plan = PlanJson.parse(
+      s"""{"nodes":[{"id":"n1","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"1 + 1"},
+         |{"id":"ans","kind":"answer","how":"pick","deps":["n1"],"schema":$answer,"goal":""}]}""".stripMargin)
+      .fold(e => fail(e), identity)
+    assertEquals(Planning.answerKind(plan("\"number\""), "num"), Nil)
+    assertEquals(Planning.answerKind(plan("\"text\""), "str"), Nil)
+    assert(Planning.answerKind(plan("\"number\""), "str").nonEmpty)
+    assert(Planning.answerKind(plan("\"choice:yes,no\""), "num").nonEmpty)
+    assertEquals(Planning.answerKind(plan("\"number\""), ""), Nil)
+  }
+
   test("calc and prog answer through one interface, exactly") {
     val c = reg.run(Request("calc", "$a * 2 + 1", Map("a" -> Datum.Num(20))))
     assertEquals(c.map(a => Datum.show(a.value)), Right("41"))

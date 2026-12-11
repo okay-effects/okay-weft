@@ -104,6 +104,7 @@ enum Violation:
   case TooFewLevels(have: Int, need: Int)
   case NoAnswer
   case BadExpression(node: Id, why: String)
+  case AnswerKind(want: String, got: String)
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
