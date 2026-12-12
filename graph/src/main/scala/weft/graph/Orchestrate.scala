@@ -31,7 +31,9 @@ object Planning:
       |a step that needs words is a "model" node.
       |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
       |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most @@NODES@@ nodes; the answer node is how=calc,
-      |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
+      |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text). THE ANSWER MUST
+      |REST ON A PROOF: somewhere in what it depends on (or itself, when it votes) there is a check node or a vote node - a chain of model
+      |steps ending in the answer is refused. A check verifies a step; a vote takes two independent routes to the same quantity.
       |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its goal, so that its value is the
       |answer's value (a unit conversion or rounding asked for is part of the goal); do not split one computation between prog and calc.
       |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
@@ -42,17 +44,23 @@ object Planning:
       |{"id":"cost","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the variable cost per unit"},
       |{"id":"fixed","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the fixed costs"},
       |{"id":"units","kind":"derive","how":"calc","deps":["price","cost","fixed"],"schema":"number","goal":"$fixed/($price-$cost)"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["units"],"schema":"number","goal":""}]}
+      |{"id":"checked","kind":"check","how":"model","deps":["units"],"schema":"choice:yes,no","goal":"is units = fixed/(price-cost) right?"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["checked","units"],"schema":"number","goal":""}]}
       |
       |Example, problem "A program: x = 64; repeat 22 times: if x is even then x = x / 2 else x = x * 5 + 1; then print x":
       |{"nodes":[{"id":"run","kind":"derive","how":"prog","deps":[],"schema":"number","goal":"start x = 64; 22 times: if x is even x = x//2 else x = x*5+1; the final x"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin
+      |{"id":"checked","kind":"check","how":"model","deps":["run"],"schema":"choice:yes,no","goal":"trace the first three steps by hand and confirm them"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["checked","run"],"schema":"number","goal":""}]}""".stripMargin
       .replace("@@NODES@@", nodes.toString)
       .replace("@@TOOLS@@", Exact.standard.systems.map(l => "     \"" + l.name + "\" (" + l.use + "),").mkString("\n"))
 
   val system: String = systemFor(maxNodes)
 
   val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
+
+  /** the orchestrator's rules with the plan as a proof: the answer must rest on a check or a vote. A fallback chain of
+   * thought (planning failed) is not held to it - it is a weak run, not no run. */
+  val proof: Limits = limits.copy(proof = true)
 
   /** a calc node whose goal is words, not an expression, is a step for a model (not a reason to refuse the plan); the answer
    * node stays what it was */
@@ -130,7 +138,7 @@ object Planning:
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000, kind)
       val r = PlanJson.parse(text).map(p => promote(demote(repair(p, problem, kind)))).flatMap { p =>
-        val v = p.check(limits) ++ answerKind(p, kind) ++ tooMany(p)
+        val v = p.check(proof) ++ answerKind(p, kind) ++ tooMany(p)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
       (r, tokens)
@@ -147,6 +155,9 @@ object Planning:
           told = s"$task\n\nYour previous plan was refused: $why. " +
             (if why.startsWith("JSON") || why.startsWith("no JSON") then
               "Reply with ONE compact JSON object and nothing else: no trailing comma, every bracket closed."
+            else if why.contains("UnprovedAnswer") then
+              "The answer must rest on a check or a vote node: add one (a check that verifies the last step, " +
+                "or a vote over two routes)."
             else "Write a corrected plan.")
         case Right(_) => ()
     (out, spent)
@@ -274,7 +285,9 @@ object Run:
         case Right(p) => (p, "")
         case Left(why) => (Planning.fallback(problem, kind), s"fallback (${why.take(100)}): ")
       val extender = new RemotePlanner(plannerT, problem)
-      val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits,
+      // the plan as a proof, unless this is the fallback (a chain of thought, not a plan)
+      val rules = if fellBack.isEmpty then Planning.proof else Planning.limits
+      val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), rules,
         if extend then extender else Planner.fixed)
       val extended = extender.spent
       val answer = o.answer.map(r => Value.text(r.value)).getOrElse("")
@@ -299,9 +312,10 @@ object Run:
       val nodes = o.plan.nodes.size
       w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer),
         "tokens" -> Json.num(pt + extended + o.spent), "planner" -> Json.num(pt + extended),
-        "executors" -> Json.num(o.spent), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n")
+        "executors" -> Json.num(o.spent), "nodes" -> Json.num(nodes),
+        "extensions" -> Json.num(o.extensions), "ending" -> Json.str(ending)).render + "\n")
       w.flush()
-      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, " +
+      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, ${o.extensions} extensions, " +
         f"planner ${pt + extended} + executors ${o.spent} tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())

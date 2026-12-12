@@ -4,8 +4,8 @@ import okay.effects.json.Json
 
 
 /** A MODEL BEHIND AN OPENAI-COMPATIBLE ENDPOINT (okay-mlx, `weft serve`): a question, the reply and the tokens it cost.
- * A reasoning block (`</think>`) is cut from the reply, its tokens still counted. */
-final class Chat(val endpoint: String, val model: String, val grammar: Option[String] = None,
+ * A reasoning block (`</think>`) is cut from the reply, its tokens still counted. Not final: a test asks a fake one. */
+class Chat(val endpoint: String, val model: String, val grammar: Option[String] = None,
     val tap: Option[(String, String, String) => Unit] = None, val temperature: Double = 0):
   def ask(system: String, user: String, maxTokens: Int, kind: String = "",
       format: Option[String] = None): (String, Int) =
@@ -135,7 +135,7 @@ object RemotePlanner:
       |(a step that failed needs another route: a different method, or an exact tool), or change the deps of a node that
       |has not run yet. If the plan is fine, reply with it unchanged.
       |Rules: ids unique; deps only earlier ids; no cycles; at most ${Planning.maxNodes} nodes in all; the answer node is
-      |how=calc, vote or pick.""".stripMargin
+      |how=calc, vote or pick, and it must rest on a check or a vote node (a chain of model steps into the answer is refused).""".stripMargin
 
   /** what the planner reads: the problem, the plan as JSON, and each result as a short line */
   def prompt(problem: String, plan: Plan, results: Map[Id, Result]): String =

@@ -91,9 +91,10 @@ final case class Claim(text: String, rests: List[Id])
  * reasoning is kept (the graph carries the result only) */
 final case class Result(id: Id, status: Status, value: Value, claims: List[Claim], tokens: Int, trace: String)
 
-/** what a plan must keep to within, whoever wrote it */
+/** what a plan must keep to within, whoever wrote it. `proof`: the answer must rest on a check or a vote (the plan as a
+ * proof, not a chain of model steps ending in a pick) - the orchestrator asks it, a fallback chain of thought need not */
 final case class Limits(tokens: Int = 100000, rounds: Int = 8, minLevels: Int = 1, retries: Int = 1,
-    orchestrator: String = "orchestrator")
+    orchestrator: String = "orchestrator", proof: Boolean = false)
 
 enum Violation:
   case Duplicate(id: Id)
@@ -106,6 +107,9 @@ enum Violation:
   case BadExpression(node: Id, why: String)
   case AnswerKind(want: String, got: String)
   case TooManyNodes(have: Int, cap: Int)
+  /** the answer `node` rests on no check and no vote: `on` are the steps it takes its value from, none of them a
+   * proof */
+  case UnprovedAnswer(node: Id, on: List[Id])
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
@@ -121,6 +125,19 @@ final case class Plan(nodes: Vector[Node]):
       else { out += ready; done ++= ready.map(_.id); rest = later }
     out.result()
 
+  /** what `id` rests on through its dependencies, not itself (a cycle cannot run away with it) */
+  def rests(id: Id): Set[Id] =
+    val seen = scala.collection.mutable.Set.empty[Id]
+    var todo = byId.get(id).toList.flatMap(_.deps)
+    while todo.nonEmpty do
+      val d = todo.head; todo = todo.tail
+      if seen.add(d) then todo = byId.get(d).toList.flatMap(_.deps) ++ todo
+    seen.toSet
+
+  /** a node that justifies a value: a check (a claim verified) or a vote (routes that agree). The answer itself counts
+   * when it is a vote - its agreement is the proof. */
+  private def proof(n: Node): Boolean = n.kind == Kind.Check || n.how == How.Code("vote")
+
   /** the rules of §17.4: what the engine refuses, whoever wrote the plan */
   def check(limits: Limits): List[Violation] =
     val dup = nodes.groupBy(_.id).collect { case (id, ns) if ns.size > 1 => Violation.Duplicate(id) }.toList
@@ -133,9 +150,16 @@ final case class Plan(nodes: Vector[Node]):
     val none = if answers.isEmpty then List(Violation.NoAnswer) else Nil
     val shallow = if cyclic.isEmpty && unknown.isEmpty && levels.size < limits.minLevels
       then List(Violation.TooFewLevels(levels.size, limits.minLevels)) else Nil
+    // THE PLAN AS A PROOF: an answer rests on a check or a vote somewhere in what it is made of, not only on
+    // model steps
+    val proofs = nodes.filter(proof).map(_.id).toSet
+    val unproved =
+      if !limits.proof || dup.nonEmpty || unknown.nonEmpty || cyclic.nonEmpty then Nil
+      else answers.filter(n => !proofs.contains(n.id) && rests(n.id).intersect(proofs).isEmpty)
+        .map(n => Violation.UnprovedAnswer(n.id, n.deps))
     // a calc node is an expression over its dependencies: parsed now, so a plan that cannot run is refused before it does
     val exprs = nodes.flatMap { n => n.how match
       case How.Tool(name) if Exact.standard(name).exists(_.language.writing == Writing.Direct) =>
         Exact.standard.check(name, n.goal, n.deps.map(_.value).toSet).left.toOption.map(r => Violation.BadExpression(n.id, r.message))
       case _ => None }
-    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs
+    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ unproved ++ exprs
