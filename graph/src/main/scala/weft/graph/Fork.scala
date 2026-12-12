@@ -6,7 +6,7 @@ import okay.effects.json.Json
  * model (`POST /admin/spawn`), shares it between the roles that ask for the same one, and stops it when the last
  * user releases it — so a small controller/coder never makes the thinker's gateway swap models. A refusal (no room,
  * an older gateway without /admin/spawn) leaves the endpoint as it was: the roles then share the gateway as before.
- * Used when `ORCH_SPAWN=1`. */
+ * On by default (`ORCH_SPAWN=0` off). */
 object Fork:
   private val leased = java.util.concurrent.ConcurrentLinkedQueue[(String, Int)]()
   private val hook = new java.util.concurrent.atomic.AtomicBoolean(false)
@@ -21,7 +21,7 @@ object Fork:
         children.forEach(e => try Post.get(e + "/v1/models") catch case _: Exception => ()))
     t.setDaemon(true); t.setName("fork-keepalive"); t.start()
 
-  def enabled: Boolean = sys.env.get("ORCH_SPAWN").contains("1")
+  def enabled: Boolean = !sys.env.get("ORCH_SPAWN").contains("0")
 
   /** the endpoint to use for `model` asked of the gateway at `endpoint` */
   def lease(endpoint: String, model: String): String =
