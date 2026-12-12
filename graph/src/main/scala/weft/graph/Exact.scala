@@ -47,7 +47,7 @@ enum Device:
   case Cpu, Gpu
 
 /** what a request may spend: steps of the machine and wall-clock time */
-final case class Budget(steps: Long = 3_000_000L, millis: Long = 10_000L)
+final case class Budget(steps: Long = 100_000_000L, millis: Long = 15_000L)
 
 /** why a subsystem gave no answer, in words the one who wrote the source can act on */
 enum Refusal:
@@ -58,7 +58,7 @@ enum Refusal:
   def message: String = this match
     case Syntax(w) => s"the source does not parse: $w"
     case Runtime(w) => s"the program failed: $w"
-    case Budgeted(w) => s"the budget is spent: $w"
+    case Budgeted(w) => s"the budget is spent: $w — enumerate less: count with dynamic programming over a small state, not every case"
     case Unsupported(w) => s"not supported: $w"
 
 /** how a source comes to be: the goal IS it (an expression), or a model writes it from the goal */
