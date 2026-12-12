@@ -41,6 +41,15 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(st.recall(id("m")), Some("trace of m"))
   }
 
+  test("a node sees every result so far, not only its dependencies") {
+    val (ex, calls) = scripted(j => ok(j.node, 1))
+    val (out, _) = go(plan, ex)
+    assertEquals(calls(0).map(_.known.size), Vector(0, 0))   // the first level: nothing before it
+    assertEquals(calls(1).head.known.map(_.id.value), Vector("b1", "b2"))   // the merge sees its siblings too
+    assertEquals(calls(2).head.known.map(_.id.value), Vector("b1", "b2", "m"))
+    assertEquals(out.ending, Ending.Answered)
+  }
+
   test("a result that does not fit its schema is retried, then Failed, and what rests on it does not run") {
     var tries = 0
     val (ex, calls) = scripted { j =>
@@ -93,6 +102,32 @@ class EngineSuite extends munit.FunSuite:
     assert(kept.refusedExtensions.nonEmpty)
     assertEquals(kept.extensions, 0)
     assertEquals(kept.ending, Ending.Answered)
+  }
+
+  test("a failed node is repaired: the planner replaces it and the dependents rest on the replacement") {
+    val (ex, calls) = scripted { j =>
+      if j.node.id.value == "b1" then Result(j.node.id, Status.Failed, Value.Absent, Nil, 10, "b1 broke")
+      else
+        val v = if j.node.id.value == "m" || j.node.id.value == "a" then
+          j.inputs.values.map(_.value).collect { case Value.Num(x) => x }.sum else 21
+        ok(j.node, v) }
+    var repairs = 0
+    val pl: Planner.Host = (p, results) =>
+      if results.get(id("b1")).exists(_.status == Status.Failed) && !p.byId.contains(id("b3")) then
+        repairs += 1
+        val rewired = p.nodes.filterNot(_.id.value == "b1").map { n =>
+          if n.id.value == "m" then n.copy(deps = List(id("b2"), id("b3"))) else n }
+        Plan(rewired :+ node("b3", Kind.Derive))
+      else p
+    val (out, _) = go(plan, ex, pl)
+    assertEquals(repairs, 1)
+    assertEquals(out.extensions, 1)
+    assert(!out.plan.byId.contains(id("b1")))   // the failed node is gone from the plan, its result is kept
+    assertEquals(out.results(id("b1")).status, Status.Failed)
+    assertEquals(calls.flatten.find(_.node.id.value == "m").get.inputs.keySet, Set(id("b2"), id("b3")))
+    assertEquals(calls.map(_.map(_.node.id.value)).toList.flatten.count(_ == "b3"), 1)
+    assertEquals(out.ending, Ending.Answered)
+    assertEquals(out.answer.map(_.value), Some(Value.Num(42.0)))
   }
 
   test("Run.execute carries the planner through: a host that extends adds its node") {

@@ -2,8 +2,9 @@ package weft.graph
 
 import okay.scala3.*
 
-/** a node ready to run: its inputs are the results of its dependencies (and nothing else), `attempt` counts retries */
-final case class Job(node: Node, inputs: Map[Id, Result], attempt: Int)
+/** a node ready to run: its inputs are the results of its dependencies, `known` every result computed so far in the
+ * plan's order (so an executor sees its neighbours too, not only what it rests on), `attempt` counts retries */
+final case class Job(node: Node, inputs: Map[Id, Result], attempt: Int, known: Vector[Result] = Vector.empty)
 
 /** EXEC: what does the work. A level of nodes at once, so a handler can run them as one batch (§16); the answers are in
  * the jobs' order. A handler: a local model, a remote one, a tool, a script (tests). */
@@ -107,7 +108,8 @@ object Engine:
       else end(Ending.NoAnswer)
     else if rounds >= limits.rounds then end(Ending.OutOfRounds)
     else
-      attempt[R](ready.map(n => Job(n, n.deps.map(d => d -> done(d)).toMap, 0)), limits).flatMap { ran =>
+      val known = plan.nodes.flatMap(n => done.get(n.id))
+      attempt[R](ready.map(n => Job(n, n.deps.map(d => d -> done(d)).toMap, 0, known)), limits).flatMap { ran =>
         val cost = ran.map(_.tokens).sum
         val done2 = done ++ ran.map(r => r.id -> r)
         val saved = rescue(plan, done2)
@@ -121,7 +123,9 @@ object Engine:
             if next == plan then loop[R](plan, limits, done3, spent2, rounds + 1, ext, refused)
             else
               val v = next.check(limits.copy(minLevels = 1))
-              if v.isEmpty && done3.keySet.forall(next.byId.contains) then
+              // a node already run stays, unless it FAILED: a repair replaces it and rewires what rested on it
+              val kept = done3.forall((id, r) => r.status == Status.Failed || next.byId.contains(id))
+              if v.isEmpty && kept then
                 loop[R](next, limits, done3, spent2, rounds + 1, ext + 1, refused)
               else loop[R](plan, limits, done3, spent2, rounds + 1, ext, refused :+ (if v.isEmpty then List(Violation.Unknown(Id("(extension)"), Id("(a node already run was dropped)"))) else v)) } } }
 

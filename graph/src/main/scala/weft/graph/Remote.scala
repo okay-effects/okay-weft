@@ -77,7 +77,11 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
         val chosen = vote(vs.toVector)
         Result(n.id, if chosen == Value.Absent then Status.Failed else Status.Proved, chosen, Nil, 0, s"voted among ${vs.size}")
       case How.Model(_) =>
-        val known = n.deps.flatMap(j.inputs.get).map(r => s"- ${r.id} = ${show(r.value)}").mkString("\n")
+        // every result of the run so far, not only the dependencies: a neighbour's value is context a narrow node lost
+        val seen = if j.known.nonEmpty then j.known else n.deps.flatMap(j.inputs.get)
+        val known = seen.map { r =>
+          if r.status == Status.Failed then s"- ${r.id}: failed"
+          else s"- ${r.id} = ${show(r.value)}" }.mkString("\n")
         val user = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nKnown results:\n$known\n" else "") +
           s"\n${ask(n.schema)}"
         val (text, tokens) = chat.ask(system, user, n.budget)
@@ -131,9 +135,10 @@ object RemotePlanner:
       |whether the plan should change. Reply with the WHOLE plan as JSON and nothing else, in the same format:
       |{"nodes":[{"id":"n1","kind":"derive","how":"model","deps":[],"schema":"number","goal":"..."}, ...]}
       |kind: derive, check, merge, answer (exactly one); how: model, calc, vote, pick, prog.
-      |Keep every node that already ran, with its id and its goal. Add nodes for what the results show is still missing
-      |(a step that failed needs another route: a different method, or an exact tool), or change the deps of a node that
-      |has not run yet. If the plan is fine, reply with it unchanged.
+      |Keep every node that already ran, with its id and its goal, EXCEPT a failed one: leave it out, add a node with a
+      |new id for another route (a different method, or an exact tool), and give its dependents the new id in deps. Add
+      |nodes for what the results show is still missing, or change the deps of a node that has not run yet. If the plan
+      |is fine, reply with it unchanged.
       |Rules: ids unique; deps only earlier ids; no cycles; at most ${Planning.maxNodes} nodes in all; the answer node is
       |how=calc, vote or pick.""".stripMargin
 
