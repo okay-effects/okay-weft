@@ -145,10 +145,13 @@ class EngineSuite extends munit.FunSuite:
   test("an extending planner keeps the plan when the reply is not a plan, and the nodes it leaves out") {
     val reply = """{"nodes":[{"id":"b3","kind":"derive","goal":"one more","deps":["b1"],""" +
       """"schema":"number","how":"model"}]}"""
-    val next = RemotePlanner.read(reply, plan)
-    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "m", "a", "b3"))
+    // three nodes, so the extension still fits the plan's size cap
+    val small = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+      node("a", Kind.Answer, List("b1"), how = How.Code("pick"))))
+    val next = RemotePlanner.read(reply, small)
+    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "a", "b3"))
     assertEquals(next.byId(id("b3")).deps, List(id("b1")))
-    assertEquals(RemotePlanner.read("no plan here", plan), plan)
+    assertEquals(RemotePlanner.read("no plan here", small), small)
   }
 
   test("an answer node that failed while a dependency is proved answers with its value") {
@@ -170,6 +173,53 @@ class EngineSuite extends munit.FunSuite:
       node("x4", Kind.Derive), node("a", Kind.Answer, List("x1"), how = How.Code("pick"))))
     assert(Planning.tooMany(p, 4).exists(_.isInstanceOf[Violation.TooManyNodes]))
     assertEquals(Planning.tooMany(p, 5), Nil)
+  }
+
+  test("the plan as a proof: an answer rests on a check or a vote, and the error names the node") {
+    val proof = Limits(proof = true)
+    val raw = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive, List("b1")),
+      node("a", Kind.Answer, List("b2"), how = How.Code("pick"))))
+    assertEquals(raw.check(proof), List(Violation.UnprovedAnswer(id("a"), List(id("b2")))))
+    assertEquals(raw.check(Limits()), Nil)   // a fallback chain of thought is not held to it
+    val checked = Plan(Vector(node("b1", Kind.Derive),
+      node("c", Kind.Check, List("b1"), schema = Schema.Choice(List("yes", "no"))),
+      node("a", Kind.Answer, List("c"), how = How.Code("pick"))))
+    assertEquals(checked.check(proof), Nil)
+    // a vote anywhere in what the answer rests on proves it, even through a merge
+    val voted = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+      node("v", Kind.Derive, List("b1", "b2"), how = How.Code("vote")),
+      node("m", Kind.Merge, List("v")), node("a", Kind.Answer, List("m"), how = How.Code("pick"))))
+    assertEquals(voted.check(proof), Nil)
+    // the answer that votes is its own proof
+    val selfVote = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+      node("a", Kind.Answer, List("b1", "b2"), how = How.Code("vote"))))
+    assertEquals(selfVote.check(proof), Nil)
+  }
+
+  test("the planner's host asks the model through Chat after a level, and its extension is counted") {
+    val asked = scala.collection.mutable.Buffer.empty[String]
+    val chat = new Chat("http://fake", "fake") {
+      override def ask(system: String, user: String, maxTokens: Int, kind: String,
+          format: Option[String]): (String, Int) =
+        asked += user
+        ("""{"nodes":[{"id":"b3","kind":"derive","how":"model","deps":["b1"],""" +
+          """"schema":"number","goal":"one more"}]}""", 12)
+    }
+    val host = new RemotePlanner(chat, "the problem")
+    // three nodes, so the extension still fits the plan's size cap
+    val small = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+      node("a", Kind.Answer, List("b1"), how = How.Code("pick"))))
+    val next = host.extend(small, Map(id("b1") -> ok(node("b1", Kind.Derive), 1)))
+    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "a", "b3"))
+    assertEquals(next.byId(id("b3")).deps, List(id("b1")))
+    assertEquals(host.spent, 12)
+    assert(asked.head.contains("Results so far"))
+    // a call that fails leaves the plan as it was: an extension is an improvement, not the run
+    val broken = new RemotePlanner(new Chat("http://fake", "fake") {
+      override def ask(system: String, user: String, maxTokens: Int, kind: String,
+          format: Option[String]): (String, Int) = throw new RuntimeException("no host")
+    }, "the problem")
+    assertEquals(broken.extend(small, Map.empty), small)
   }
 
   test("a plan is repaired before it is refused: an answer node is added, an unknown dep dropped") {

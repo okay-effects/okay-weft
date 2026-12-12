@@ -11,8 +11,9 @@ import java.nio.file.{Files, Path}
  *        <tasks.jsonl> <answers.jsonl> [limit]"
  * Tokens are counted apart: the planner's, the executors'. */
 object Planning:
-  /** the plan's size cap: how many nodes the planner may write (a granularity knob, ORCH_MAX_NODES; 8 by default) */
-  def maxNodes: Int = sys.env.get("ORCH_MAX_NODES").flatMap(_.toIntOption).filter(_ > 0).getOrElse(8)
+  /** the plan's size cap: how many nodes the planner may write (a granularity knob, ORCH_MAX_NODES; 4 by default -
+   * coarser nodes, and the A/B against 8 is ORCH_MAX_NODES=8) */
+  def maxNodes: Int = sys.env.get("ORCH_MAX_NODES").flatMap(_.toIntOption).filter(_ > 0).getOrElse(4)
 
   /** the planner's instructions; `nodes` is the plan's size cap (4 against 8 is the granularity A/B) */
   def systemFor(nodes: Int): String =
@@ -24,35 +25,51 @@ object Planning:
       |kind: derive (a step), check (verify a claim; schema choice:yes,no), merge, answer (the final node: exactly one).
       |how: "model" (a small model does the goal; it sees the original problem and the results of the deps),
       |@@TOOLS@@
-      |     "vote" (the deps compute the same quantity in different ways; the majority or the median is taken),
+      |     "vote" (the deps compute the same quantity by independent routes; the majority or the median is taken),
       |     "pick" (the value of the last dep).
       |schema: number | text | choice:a,b,c.
-      |A "calc" node's goal is ONLY an arithmetic expression over numbers and $ids (e.g. "$a * $b / 2"), never words:
-      |a step that needs words is a "model" node.
+      |FEW nodes, each a whole step: at most @@NODES@@ nodes, and fewer is better. A goal is SELF-SUFFICIENT: it repeats
+      |every number it needs (from the problem, not only from a $id), says what the node must produce, and never is just
+      |a $id. A "calc" node's goal is ONLY an arithmetic expression over numbers and $ids (e.g. "$a * $b / 2"), never
+      |words: a step that needs words is a "model" node.
       |Write the JSON compact (no spaces, no line breaks), the keys of a node in this order: id, kind, how, deps, schema, goal.
-      |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; at most @@NODES@@ nodes; the answer node is how=calc,
+      |Rules: ids unique; deps only earlier ids; no cycles; at least two levels; the answer node is how=calc,
       |vote or pick, never model, and its schema is what the problem asks for (a number, or a word/name as text).
-      |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its goal, so that its value is the
-      |answer's value (a unit conversion or rounding asked for is part of the goal); do not split one computation between prog and calc.
-      |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL arithmetic once the numbers are known; for a hard quantity give two or three
-      |independent routes (different methods) and "vote". Each model node is small and self-contained: one fact or one step.
+      |THE ANSWER MUST REST ON A PROOF: somewhere in what it depends on (or itself, when it votes) there is a check
+      |node or a vote node - a chain of model steps ending in the answer is refused. A check verifies a step; a vote
+      |takes two independent routes to the same quantity.
+      |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its
+      |goal, so that its value is the answer's value (a unit conversion or rounding asked for is part of the goal);
+      |do not split one computation between prog and calc.
+      |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL
+      |arithmetic once the numbers are known. For a HARD quantity give two independent routes (different methods,
+      |neither resting on the other) and a "vote" node over them: a vote needs at least two routes.
       |
       |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
-      |{"nodes":[{"id":"price","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the selling price per unit"},
-      |{"id":"cost","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the variable cost per unit"},
-      |{"id":"fixed","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the fixed costs"},
-      |{"id":"units","kind":"derive","how":"calc","deps":["price","cost","fixed"],"schema":"number","goal":"$fixed/($price-$cost)"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["units"],"schema":"number","goal":""}]}
+      |{"nodes":[{"id":"margin","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the margin per unit: selling price 40 minus unit cost 25"},
+      |{"id":"units","kind":"derive","how":"calc","deps":["margin"],"schema":"number","goal":"30000/$margin"},
+      |{"id":"checked","kind":"check","how":"model","deps":["units"],"schema":"choice:yes,no","goal":"is $units = 30000/(40-25) right?"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["checked","units"],"schema":"number","goal":""}]}
+      |
+      |Example, problem "What is 17% of 240?" (a hard quantity: two routes, voted):
+      |{"nodes":[{"id":"r1","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"240*17/100"},
+      |{"id":"r2","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"0.17*240"},
+      |{"id":"ans","kind":"answer","how":"vote","deps":["r1","r2"],"schema":"number","goal":""}]}
       |
       |Example, problem "A program: x = 64; repeat 22 times: if x is even then x = x / 2 else x = x * 5 + 1; then print x":
       |{"nodes":[{"id":"run","kind":"derive","how":"prog","deps":[],"schema":"number","goal":"start x = 64; 22 times: if x is even x = x//2 else x = x*5+1; the final x"},
-      |{"id":"ans","kind":"answer","how":"pick","deps":["run"],"schema":"number","goal":""}]}""".stripMargin
+      |{"id":"checked","kind":"check","how":"model","deps":["run"],"schema":"choice:yes,no","goal":"trace the first three steps by hand and confirm them"},
+      |{"id":"ans","kind":"answer","how":"pick","deps":["checked","run"],"schema":"number","goal":""}]}""".stripMargin
       .replace("@@NODES@@", nodes.toString)
       .replace("@@TOOLS@@", Exact.standard.systems.map(l => "     \"" + l.name + "\" (" + l.use + "),").mkString("\n"))
 
   val system: String = systemFor(maxNodes)
 
-  val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1)
+  val limits: Limits = Limits(tokens = 40000, rounds = 8, minLevels = 2, retries = 1, maxNodes = Some(maxNodes))
+
+  /** the orchestrator's rules with the plan as a proof: the answer must rest on a check or a vote. A fallback chain of
+   * thought (planning failed) is not held to it - it is a weak run, not no run. */
+  val proof: Limits = limits.copy(proof = true)
 
   /** a calc node whose goal is words, not an expression, is a step for a model (not a reason to refuse the plan); the answer
    * node stays what it was */
@@ -130,7 +147,8 @@ object Planning:
     def once(user: String): (Either[String, Plan], Int) =
       val (text, tokens) = chat.ask(system, user, 6000, kind)
       val r = PlanJson.parse(text).map(p => promote(demote(repair(p, problem, kind)))).flatMap { p =>
-        val v = p.check(limits) ++ answerKind(p, kind) ++ tooMany(p)
+        // the size cap is in `proof` (a Limits), so `check` holds it too; the answer must rest on a proof
+        val v = p.check(proof) ++ answerKind(p, kind)
         if v.isEmpty then Right(p) else Left("the plan breaks the rules: " + v.mkString("; "))
       }
       (r, tokens)
@@ -147,6 +165,9 @@ object Planning:
           told = s"$task\n\nYour previous plan was refused: $why. " +
             (if why.startsWith("JSON") || why.startsWith("no JSON") then
               "Reply with ONE compact JSON object and nothing else: no trailing comma, every bracket closed."
+            else if why.contains("UnprovedAnswer") then
+              "The answer must rest on a check or a vote node: add one (a check that verifies the last step, " +
+                "or a vote over two routes)."
             else "Write a corrected plan.")
         case Right(_) => ()
     (out, spent)
@@ -274,7 +295,9 @@ object Run:
         case Right(p) => (p, "")
         case Left(why) => (Planning.fallback(problem, kind), s"fallback (${why.take(100)}): ")
       val extender = new RemotePlanner(plannerT, problem)
-      val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), Planning.limits,
+      // the plan as a proof, unless this is the fallback (a chain of thought, not a plan)
+      val rules = if fellBack.isEmpty then Planning.proof else Planning.limits
+      val (o, _) = Run.execute(plan, new RemoteExec(execT, problem), rules,
         if extend then extender else Planner.fixed)
       val extended = extender.spent
       val answer = o.answer.map(r => Value.text(r.value)).getOrElse("")
@@ -299,9 +322,10 @@ object Run:
       val nodes = o.plan.nodes.size
       w.write(Json.obj("id" -> Json.str(id), "answer" -> Json.str(answer),
         "tokens" -> Json.num(pt + extended + o.spent), "planner" -> Json.num(pt + extended),
-        "executors" -> Json.num(o.spent), "nodes" -> Json.num(nodes), "ending" -> Json.str(ending)).render + "\n")
+        "executors" -> Json.num(o.spent), "nodes" -> Json.num(nodes),
+        "extensions" -> Json.num(o.extensions), "ending" -> Json.str(ending)).render + "\n")
       w.flush()
-      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, " +
+      System.err.println(f"[${n + 1}/${tasks.size}] $id: $answer ($ending, $nodes nodes, ${o.extensions} extensions, " +
         f"planner ${pt + extended} + executors ${o.spent} tokens, ${(System.nanoTime() - t0) / 1e9}%.0f s)")
   w.close()
   trace.foreach(_.close())

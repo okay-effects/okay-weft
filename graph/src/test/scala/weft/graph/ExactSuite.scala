@@ -51,6 +51,15 @@ class ExactSuite extends munit.FunSuite:
     reg.names.foreach(n => assert(Planning.system.contains("\"" + n + "\""), n))
   }
 
+  test("the planner's prompt asks for few, self-sufficient nodes and a vote of independent routes") {
+    val s = Planning.system
+    assert(s.contains(s"at most ${Planning.maxNodes} nodes"), "the cap is in the prompt")
+    assert(s.contains("SELF-SUFFICIENT"), "a goal carries its own numbers")
+    assert(s.contains("two independent routes"), "a hard quantity is voted")
+    assert(s.contains("a vote needs at least two routes"), "a vote is no vote over one")
+    assertEquals(Planning.limits.maxNodes, Some(Planning.maxNodes), "the cap is a plan rule too")
+  }
+
   private def calc(src: String, in: (String, Datum)*) =
     reg.run(Request("calc", src, in.toMap)).map(a => Datum.show(a.value))
 
