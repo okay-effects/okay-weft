@@ -110,10 +110,13 @@ class EngineSuite extends munit.FunSuite:
   test("an extending planner keeps the plan when the reply is not a plan, and the nodes it leaves out") {
     val reply = """{"nodes":[{"id":"b3","kind":"derive","goal":"one more","deps":["b1"],""" +
       """"schema":"number","how":"model"}]}"""
-    val next = RemotePlanner.read(reply, plan)
-    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "m", "a", "b3"))
+    // three nodes, so the extension still fits the plan's size cap
+    val small = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),
+      node("a", Kind.Answer, List("b1"), how = How.Code("pick"))))
+    val next = RemotePlanner.read(reply, small)
+    assertEquals(next.nodes.map(_.id.value), Vector("b1", "b2", "a", "b3"))
     assertEquals(next.byId(id("b3")).deps, List(id("b1")))
-    assertEquals(RemotePlanner.read("no plan here", plan), plan)
+    assertEquals(RemotePlanner.read("no plan here", small), small)
   }
 
   test("an answer node that failed while a dependency is proved answers with its value") {

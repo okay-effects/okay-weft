@@ -37,6 +37,61 @@ class PlanGrammarSuite extends munit.FunSuite:
       assert(!m.schema.isInstanceOf[Schema.Choice], s"seed $seed: a choice answer for a number")
   }
 
+  /** is this text a whole plan the grammar can write? */
+  private def walkable(text: String): Boolean =
+    text.foldLeft(Option(PlanGrammar.start()))((m, c) => m.flatMap(_.next(c))).exists(_.done)
+
+  test("the plan's shape: 4 nodes, a vote of two independent routes, a goal that says what it needs") {
+    def plan(text: String): Plan = PlanJson.parse(text.stripMargin).fold(e => fail(e), identity)
+    val five = plan(
+      """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price 40"},
+        |{"id":"b","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the cost 25"},
+        |{"id":"c","kind":"derive","how":"calc","deps":["a","b"],"schema":"number","goal":"$a-$b"},
+        |{"id":"d","kind":"derive","how":"calc","deps":["c"],"schema":"number","goal":"30000/$c"},
+        |{"id":"ans","kind":"answer","how":"pick","deps":["d"],"schema":"number","goal":""}]}""")
+    assert(five.check(Planning.limits).exists(_.isInstanceOf[Violation.TooManyNodes]))
+    assertEquals(five.check(Limits(minLevels = 2)), Nil)   // the plan is fine: it is the cap that refuses it
+    def voted(deps: String, bDeps: String = "") = plan(
+      s"""{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"route one"},
+         |{"id":"b","kind":"derive","how":"model","deps":[$bDeps],"schema":"number","goal":"route two"},
+         |{"id":"v","kind":"derive","how":"vote","deps":[$deps],"schema":"number","goal":""},
+         |{"id":"ans","kind":"answer","how":"pick","deps":["v"],"schema":"number","goal":""}]}""")
+    assert(voted("\"a\"").check(Planning.limits).exists(_.isInstanceOf[Violation.WeakVote]), "one route is no vote")
+    assert(voted("\"a\",\"b\"", "\"a\"").check(Planning.limits).exists(_.isInstanceOf[Violation.DependentVote]),
+      "b rests on a: not a second opinion")
+    assertEquals(voted("\"a\",\"b\"").check(Planning.limits), Nil)
+    def model(goal: String) = plan(
+      s"""{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price 40"},
+         |{"id":"b","kind":"derive","how":"model","deps":["a"],"schema":"number","goal":"$goal"},
+         |{"id":"ans","kind":"answer","how":"pick","deps":["b"],"schema":"number","goal":""}]}""")
+    assert(model("$a").check(Planning.limits).exists(_.isInstanceOf[Violation.NotSelfContained]),
+      "a goal that is only a $id says nothing")
+    assertEquals(model("the discount on $a: 10% off").check(Planning.limits), Nil)
+    val blank = plan(
+      """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":""},
+        |{"id":"ans","kind":"answer","how":"pick","deps":["a"],"schema":"number","goal":""}]}""")
+    assert(blank.check(Planning.limits).exists(_.isInstanceOf[Violation.NoGoal]), "a node with no goal says nothing")
+    // the fallback is one model step with the problem itself: a problem of digits only is still a self-sufficient goal
+    assertEquals(Planning.fallback("12*12=?", "num").check(Planning.limits), Nil)
+  }
+
+  test("the grammar writes only votes of independent routes and goals with words") {
+    val a = """{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"route one"}"""
+    val bFree = """{"id":"b","kind":"derive","how":"model","deps":[],"schema":"number","goal":"route two"}"""
+    val bOnA = """{"id":"b","kind":"derive","how":"model","deps":["a"],"schema":"number","goal":"route two"}"""
+    def voted(b: String, deps: String) =
+      s"""{"nodes":[$a,$b,{"id":"v","kind":"derive","how":"vote","deps":[$deps],"schema":"number","goal":""},""" +
+        """{"id":"ans","kind":"answer","how":"pick","deps":["v"],"schema":"number","goal":""}]}"""
+    assert(walkable(voted(bFree, "\"a\",\"b\"")))
+    assert(!walkable(voted(bFree, "\"a\"")), "a vote needs two routes")
+    assert(!walkable(voted(bOnA, "\"a\",\"b\"")), "b rests on a")
+    def model(goal: String) =
+      s"""{"nodes":[$a,{"id":"b","kind":"derive","how":"model","deps":["a"],"schema":"number","goal":"$goal"},""" +
+        """{"id":"ans","kind":"answer","how":"pick","deps":["b"],"schema":"number","goal":""}]}"""
+    assert(walkable(model("the discount on $a: 10% off")))
+    assert(!walkable(model("$a")), "a goal that is only a $id")
+  }
+
   test("a written plan is accepted whole, and a broken one is not") {
     val good = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price"},""" +
       """{"id":"b","kind":"answer","how":"calc","deps":["a"],"schema":"number","goal":"$a*(2+1)"}]}"""

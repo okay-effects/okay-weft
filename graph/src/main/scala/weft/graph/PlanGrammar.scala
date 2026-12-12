@@ -6,7 +6,8 @@ import weft.Constraint
  * plan that passes `Plan.check` — not a form to be refused afterwards. Compact JSON (no whitespace), the keys in the
  * order id, kind, how, deps, schema, goal; and with it the rules of the plan: an id is new, a dependency is an earlier
  * node (so no cycle and none unknown), the answer is the last node and a calc/vote/pick one with a dependency (so two
- * levels), at most 8 nodes, and a calc goal is an expression over exactly its dependencies' `$ids`.
+ * levels), at most `Planning.maxNodes` nodes, a model's goal says what it needs in words, a vote is two routes that do
+ * not rest on each other, and a calc goal is an expression over exactly its dependencies' `$ids`.
  *
  * `want` is the kind of answer the task asks for (`num`, `ints`, `str`; empty: not said): the answer node cannot write
  * a schema that cannot give it - a fixed choice for a number, a number for a word.
@@ -23,6 +24,9 @@ object PlanGrammar:
     override def done: Boolean = false
 
   def start(want: String = ""): Mode = Lit("""{"nodes":[""", () => Node(Vector.empty, want))
+
+  /** a node already written: its id and the ids it rests on (a vote's routes must not rest on each other) */
+  private final case class Written(id: String, deps: Vector[String])
 
   /** the characters of `s`, then what follows */
   private final case class Lit(rest: String, k: () => Mode) extends Mode:
@@ -47,12 +51,16 @@ object PlanGrammar:
         if b.length > 12 || (b.length == 12 && taken.contains(b)) then None else Some(Ident(b, taken, k))
       else None
 
-  /** words, closed by a quote (no backslash, no control character) */
-  private final case class Text(len: Int, minLen: Int, k: () => Mode) extends Mode:
+  /** words, closed by a quote (no backslash, no control character); `needLetter` for a goal that must say what it means
+    * in words (a model's, a prog's), not only point at a `$id`: a letter inside a `$id` is no word */
+  private final case class Text(len: Int, minLen: Int, k: () => Mode, letters: Int = 0, inId: Boolean = false,
+      needLetter: Boolean = false) extends Mode:
     def next(c: Char): Option[Mode] =
-      if c == '"' then (if len >= minLen then Some(k()) else None)
+      if c == '"' then (if len >= minLen && (!needLetter || letters > 0) then Some(k()) else None)
       else if c == '\\' || c < ' ' || c == '�' || len >= maxGoal then None
-      else Some(Text(len + 1, minLen, k))
+      else
+        val id = c == '$' || (inId && ((c.isLower && c < 128) || c.isDigit || c == '_'))
+        Some(Text(len + 1, minLen, k, if c.isLetter && !id then letters + 1 else letters, id, needLetter))
 
   /** an arithmetic expression over `vars` (the node's dependencies), closed by a quote; after `maxExpr` characters only
     * what leads to the end is allowed */
@@ -91,42 +99,49 @@ object PlanGrammar:
     case object After extends Where
     def apply(vars: Vector[String], k: () => Mode): Mode = new Expr(0, 0, Operand(false), vars, k)
 
-  /** the plan so far: nodes written (their ids and whether each is complete) */
-  private def Node(ids: Vector[String], want: String): Mode =
-    Lit("""{"id":"""" , () => Ident("", ids, id => nodeBody(ids, id, want)))
+  /** the plan so far: the nodes written */
+  private def Node(written: Vector[Written], want: String): Mode =
+    Lit("""{"id":"""" , () => Ident("", written.map(_.id), id => nodeBody(written, id, want)))
 
-  private def nodeBody(ids: Vector[String], id: String, want: String): Mode =
-    val last = ids.length == maxNodes - 1
+  private def nodeBody(written: Vector[Written], id: String, want: String): Mode =
+    val last = written.length == maxNodes - 1
     val kinds =
-      if ids.isEmpty then Vector("assume", "derive")
+      if written.isEmpty then Vector("assume", "derive")
       else if last then Vector("answer")
       else Vector("assume", "derive", "check", "merge", "answer")
-    val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(ids, id, k, want)))
+    val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(written, id, k, want)))
     Lit(""","kind":"""", () => Pick("", kindOptions))
 
-  private def afterKind(ids: Vector[String], id: String, kind: String, want: String): Mode =
-    val hows =
+  private def afterKind(written: Vector[Written], id: String, kind: String, want: String): Mode =
+    val base =
       if kind == "answer" then Vector("calc", "vote", "pick")
-      else if ids.isEmpty then "model" +: Exact.standard.names
+      else if written.isEmpty then "model" +: Exact.standard.names
       else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
-    Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(ids, id, kind, h, want)))))
+    // a vote needs two routes that do not rest on each other
+    val hows = if votePossible(written) then base else base.filterNot(_ == "vote")
+    Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(written, id, kind, h, want)))))
 
-  private def afterHow(ids: Vector[String], id: String, kind: String, how: String, want: String): Mode =
-    val needs = kind == "answer" || how == "vote" || how == "pick"
-    Lit(""","deps":[""", () => deps(ids, id, kind, how, Vector.empty, if needs then 1 else 0, want))
+  private def afterHow(written: Vector[Written], id: String, kind: String, how: String, want: String): Mode =
+    val needs = if how == "vote" then 2 else if kind == "answer" || how == "pick" then 1 else 0
+    Lit(""","deps":[""", () => deps(written, id, kind, how, Vector.empty, needs, want))
 
-  /** the dependencies: earlier ids, each once; at least `min` of them */
-  private def deps(ids: Vector[String], id: String, kind: String, how: String, chosen: Vector[String], min: Int,
+  /** the dependencies: earlier ids, each once; at least `min` of them; a vote's routes independent of each other */
+  private def deps(written: Vector[Written], id: String, kind: String, how: String, chosen: Vector[String], min: Int,
       want: String): Mode =
-    val rest = ids.filterNot(chosen.contains)
+    def independent(d: String) = chosen.forall(c => !rests(written, d, c) && !rests(written, c, d))
+    // a vote can still reach its two routes after this choice
+    def pairable(d: String) = chosen.length + 1 >= min || written.exists(e => e.id != d && !chosen.contains(e.id) &&
+      (chosen :+ d).forall(c => !rests(written, e.id, c) && !rests(written, c, e.id)))
+    val rest = written.map(_.id).filterNot(chosen.contains)
+      .filter(d => how != "vote" || (independent(d) && pairable(d)))
     val lead = if chosen.isEmpty then "" else ","
-    val items = rest.map(d => (s"""$lead"$d"""", () => deps(ids, id, kind, how, chosen :+ d, min, want)))
-    val close = if chosen.length >= min then Vector(("]", () => afterDeps(ids, id, kind, how, chosen, want)))
+    val items = rest.map(d => (s"""$lead"$d"""", () => deps(written, id, kind, how, chosen :+ d, min, want)))
+    val close = if chosen.length >= min then Vector(("]", () => afterDeps(written, id, kind, how, chosen, want)))
       else Vector.empty
     Pick("", close ++ items)
 
   /** the schemas a node may write: any for a step; for the answer the task's kind (a number may come as text - the
-   * checker reads it; a word cannot be a number node, a number cannot be a fixed choice) */
+    * checker reads it; a word cannot be a number node, a number cannot be a fixed choice) */
   private def schemas(kind: String, want: String): Vector[String] =
     if kind != "answer" then Vector("number\"", "text\"", "choice:")
     else want match
@@ -134,26 +149,37 @@ object PlanGrammar:
       case "str" => Vector("text\"", "choice:")
       case _ => Vector("number\"", "text\"", "choice:")
 
-  private def afterDeps(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String],
+  private def afterDeps(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[String],
       want: String): Mode =
-    def after: () => Mode = () => afterSchema(ids, id, kind, how, deps, want)
+    def after: () => Mode = () => afterSchema(written, id, kind, how, deps, want)
     val options = schemas(kind, want).map {
       case "choice:" => ("choice:", () => Text(0, 1, after))
       case s => (s, after)
     }
     Lit(""","schema":"""", () => Pick("", options))
 
-  private def afterSchema(ids: Vector[String], id: String, kind: String, how: String, deps: Vector[String],
+  private def afterSchema(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[String],
       want: String): Mode =
-    val end: () => Mode = () => closeNode(ids :+ id, kind, want)
+    val end: () => Mode = () => closeNode(written :+ Written(id, deps), kind, want)
     Lit(""","goal":"""", () => how match
       case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps, end)
-      case "model" => Text(0, 3, end)
-      case t if Exact.standard(t).isDefined => Text(0, 3, end)
+      case "model" => Text(0, 3, end, needLetter = true)
+      case t if Exact.standard(t).isDefined => Text(0, 3, end, needLetter = t == "prog")
       case _ => Lit("\"", end))
 
-  private def closeNode(ids: Vector[String], kind: String, want: String): Mode =
-    Lit("}", () => if kind == "answer" then Lit("]}", () => End) else Lit(",", () => Node(ids, want)))
+  private def closeNode(written: Vector[Written], kind: String, want: String): Mode =
+    Lit("}", () => if kind == "answer" then Lit("]}", () => End) else Lit(",", () => Node(written, want)))
+
+  /** does `from` rest on `on`, directly or not (the nodes written so far) */
+  private def rests(written: Vector[Written], from: String, on: String): Boolean =
+    val by = written.map(w => w.id -> w.deps).toMap
+    val seen = scala.collection.mutable.Set.empty[String]
+    def go(i: String): Boolean = by.getOrElse(i, Vector.empty).exists(d => d == on || (seen.add(d) && go(d)))
+    go(from)
+
+  /** two written nodes that do not rest on each other: a vote is possible */
+  private def votePossible(written: Vector[Written]): Boolean =
+    written.exists(d => written.exists(e => e.id != d.id && !rests(written, d.id, e.id) && !rests(written, e.id, d.id)))
 
   private case object End extends Mode:
     def next(c: Char): Option[Mode] = None

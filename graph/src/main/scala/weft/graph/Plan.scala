@@ -91,9 +91,9 @@ final case class Claim(text: String, rests: List[Id])
  * reasoning is kept (the graph carries the result only) */
 final case class Result(id: Id, status: Status, value: Value, claims: List[Claim], tokens: Int, trace: String)
 
-/** what a plan must keep to within, whoever wrote it */
+/** what a plan must keep to within, whoever wrote it; `maxNodes` caps the plan's size when a caller sets it */
 final case class Limits(tokens: Int = 100000, rounds: Int = 8, minLevels: Int = 1, retries: Int = 1,
-    orchestrator: String = "orchestrator")
+    orchestrator: String = "orchestrator", maxNodes: Option[Int] = None)
 
 enum Violation:
   case Duplicate(id: Id)
@@ -106,10 +106,21 @@ enum Violation:
   case BadExpression(node: Id, why: String)
   case AnswerKind(want: String, got: String)
   case TooManyNodes(have: Int, cap: Int)
+  case NoGoal(node: Id)
+  case NotSelfContained(node: Id)
+  case WeakVote(node: Id, deps: Int)
+  case DependentVote(node: Id, first: Id, second: Id)
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
   def byId: Map[Id, Node] = nodes.map(n => n.id -> n).toMap
+
+  /** every node `id` rests on, directly or not (a cycle ends where a node is seen again) */
+  def ancestors(id: Id): Set[Id] =
+    val out = scala.collection.mutable.Set.empty[Id]
+    def go(i: Id): Unit = byId.get(i).foreach(_.deps.foreach(d => if out.add(d) then go(d)))
+    go(id)
+    out.toSet
 
   /** the nodes in layers: a layer's dependencies are all in earlier layers (a cycle or an unknown dependency leaves nodes out) */
   def levels: Vector[Vector[Node]] =
@@ -138,4 +149,21 @@ final case class Plan(nodes: Vector[Node]):
       case How.Tool(name) if Exact.standard(name).exists(_.language.writing == Writing.Direct) =>
         Exact.standard.check(name, n.goal, n.deps.map(_.value).toSet).left.toOption.map(r => Violation.BadExpression(n.id, r.message))
       case _ => None }
-    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs
+    // COARSER PLANS: the cap when the limits set one, a goal that says what it does, and a model's (or prog's)
+    // step that carries its own words rather than only pointing at its dependencies
+    val many = limits.maxNodes.filter(nodes.size > _).map(cap => Violation.TooManyNodes(nodes.size, cap)).toList
+    val blank = nodes.collect { case n if n.kind != Kind.Answer && n.how != How.Code("vote") &&
+      n.how != How.Code("pick") && n.goal.trim.isEmpty => Violation.NoGoal(n.id) }.toList
+    // a goal that names a dependency but says nothing about it ("$a"): no word outside the $ids
+    val pointed = nodes.collect { case n if n.kind == Kind.Derive && n.deps.nonEmpty &&
+      (n.how.isInstanceOf[How.Model] || n.how == How.Tool("prog")) &&
+      !"""\$[A-Za-z0-9_]+""".r.replaceAllIn(n.goal, "").exists(_.isLetter) =>
+        Violation.NotSelfContained(n.id) }.toList
+    // REDUNDANCY: a vote is at least two routes, and no route rests on another (else it is no second opinion)
+    val votes = nodes.filter(_.how == How.Code("vote"))
+    val weak = votes.collect { case n if n.deps.size < 2 => Violation.WeakVote(n.id, n.deps.size) }
+    val dependent = votes.flatMap(n => n.deps.combinations(2).collect {
+      case List(a, b) if ancestors(a).contains(b) || ancestors(b).contains(a) =>
+        Violation.DependentVote(n.id, a, b) }).toList
+    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs ++ many ++ blank ++ pointed ++
+      weak ++ dependent
