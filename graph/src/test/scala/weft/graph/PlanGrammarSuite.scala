@@ -21,7 +21,7 @@ class PlanGrammarSuite extends munit.FunSuite:
     for seed <- 1L to 400L do
       val text = walk(seed)
       val plan = PlanJson.parse(text).fold(e => fail(s"seed $seed: $e in `$text`"), identity)
-      val violations = plan.check(Planning.limits)
+      val violations = plan.check(Planning.proof)
       assert(violations.isEmpty, s"seed $seed: $violations in `$text`")
       assert(plan.nodes.last.kind == Kind.Answer)
       assert(plan.nodes.length <= PlanGrammar.maxNodes)
@@ -86,23 +86,49 @@ class PlanGrammarSuite extends munit.FunSuite:
     assert(!walkable(voted(bFree, "\"a\"")), "a vote needs two routes")
     assert(!walkable(voted(bOnA, "\"a\",\"b\"")), "b rests on a")
     def model(goal: String) =
-      s"""{"nodes":[$a,{"id":"b","kind":"derive","how":"model","deps":["a"],"schema":"number","goal":"$goal"},""" +
-        """{"id":"ans","kind":"answer","how":"pick","deps":["b"],"schema":"number","goal":""}]}"""
+      s"""{"nodes":[$a,{"id":"b","kind":"derive","how":"model","deps":[],"schema":"number","goal":"$goal"},""" +
+        """{"id":"ans","kind":"answer","how":"vote","deps":["a","b"],"schema":"number","goal":""}]}"""
     assert(walkable(model("the discount on $a: 10% off")))
     assert(!walkable(model("$a")), "a goal that is only a $id")
   }
 
   test("a written plan is accepted whole, and a broken one is not") {
-    val good = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price"},""" +
-      """{"id":"b","kind":"answer","how":"calc","deps":["a"],"schema":"number","goal":"$a*(2+1)"}]}"""
+    val good = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number",""" +
+      """"goal":"the price"},""" +
+      """{"id":"a2","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the cost"},""" +
+      """{"id":"v","kind":"derive","how":"vote","deps":["a","a2"],"schema":"number","goal":""},""" +
+      """{"id":"b","kind":"answer","how":"calc","deps":["v"],"schema":"number","goal":"$v*(2+1)"}]}"""
     var m = PlanGrammar.start()
     for c <- good do m = m.next(c).getOrElse(fail(s"refused `$c` after ${good.take(good.indexOf(c))}"))
     assert(m.done)
     def refused(text: String): Boolean =
-      text.foldLeft(Option(PlanGrammar.start()))((m, c) => m.flatMap(_.next(c))).isEmpty
-    assert(refused(good.replace("\"deps\":[\"a\"]", "\"deps\":[\"zz\"]")), "an unknown dependency")
+      text.foldLeft(Option(PlanGrammar.start()))((m, c) => m.flatMap(_.next(c))) match
+        case Some(m) => !m.done
+        case None => true
+    assert(refused(good.replace("\"deps\":[\"a\",\"a2\"]", "\"deps\":[\"zz\"]")), "an unknown dependency")
     assert(refused(good.replace("\"id\":\"b\"", "\"id\":\"a\"")), "a repeated id")
-    assert(refused(good.replace("$a*(2+1)", "Calculate the area")), "words in a calc goal")
-    assert(refused(good.replace("\"deps\":[\"a\"]", "\"deps\":[]")), "an answer without a dependency")
-    assert(refused(good.replace("$a", "$b")), "a variable that is no dependency")
+    assert(refused(good.replace("$v*(2+1)", "Calculate the area")), "words in a calc goal")
+    assert(refused(good.replace("\"deps\":[\"v\"]", "\"deps\":[]")), "an answer without a dependency")
+    assert(refused(good.replace("$v", "$b")), "a variable that is no dependency")
+  }
+
+  test("the grammar keeps an unproved answer out: it rests on a check or a vote") {
+    def refused(text: String): Boolean =
+      text.foldLeft(Option(PlanGrammar.start()))((m, c) => m.flatMap(_.next(c))) match
+        case Some(m) => !m.done
+        case None => true
+    val chain = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number",""" +
+      """"goal":"the price"},""" +
+      """{"id":"b","kind":"answer","how":"calc","deps":["a"],"schema":"number","goal":"$a*2"}]}"""
+    assert(refused(chain), "a calc answer on a raw model step")
+    // an answer voting is its own proof (over two independent routes)
+    val voted = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the price"},""" +
+      """{"id":"a2","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the cost"},""" +
+      """{"id":"b","kind":"answer","how":"vote","deps":["a","a2"],"schema":"number","goal":""}]}"""
+    assert(!refused(voted))
+    // a check before it is the proof a calc answer needs
+    val checked = chain.replace("""{"id":"b","kind":"answer","how":"calc","deps":["a"]""",
+      """{"id":"c","kind":"check","how":"model","deps":["a"],"schema":"choice:yes,no","goal":"is it right"},""" +
+        """{"id":"b","kind":"answer","how":"calc","deps":["c"]""").replace("$a*2", "$c*2")
+    assert(!refused(checked))
   }

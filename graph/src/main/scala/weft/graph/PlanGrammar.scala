@@ -6,8 +6,9 @@ import weft.Constraint
  * plan that passes `Plan.check` — not a form to be refused afterwards. Compact JSON (no whitespace), the keys in the
  * order id, kind, how, deps, schema, goal; and with it the rules of the plan: an id is new, a dependency is an earlier
  * node (so no cycle and none unknown), the answer is the last node and a calc/vote/pick one with a dependency (so two
- * levels), at most `Planning.maxNodes` nodes, a model's goal says what it needs in words, a vote is two routes that do
- * not rest on each other, and a calc goal is an expression over exactly its dependencies' `$ids`.
+ * levels), at most `Planning.maxNodes` nodes, the answer rests on a check or a vote (the plan as a proof; a vote answer
+ * is its own), a model's goal says what it needs in words, a vote is two routes that do not rest on each other, and a
+ * calc goal is an expression over exactly its dependencies' `$ids`.
  *
  * `want` is the kind of answer the task asks for (`num`, `ints`, `str`; empty: not said): the answer node cannot write
  * a schema that cannot give it - a fixed choice for a number, a number for a word.
@@ -24,9 +25,6 @@ object PlanGrammar:
     override def done: Boolean = false
 
   def start(want: String = ""): Mode = Lit("""{"nodes":[""", () => Node(Vector.empty, want))
-
-  /** a node already written: its id and the ids it rests on (a vote's routes must not rest on each other) */
-  private final case class Written(id: String, deps: Vector[String])
 
   /** the characters of `s`, then what follows */
   private final case class Lit(rest: String, k: () => Mode) extends Mode:
@@ -99,22 +97,32 @@ object PlanGrammar:
     case object After extends Where
     def apply(vars: Vector[String], k: () => Mode): Mode = new Expr(0, 0, Operand(false), vars, k)
 
-  /** the plan so far: the nodes written */
+  /** the plan so far: the nodes written, each with the ids it rests on and whether it is a proof (a check or a vote,
+    * itself or among what it rests on) */
+  private final case class Written(id: String, deps: Vector[String], proof: Boolean)
+
   private def Node(written: Vector[Written], want: String): Mode =
     Lit("""{"id":"""" , () => Ident("", written.map(_.id), id => nodeBody(written, id, want)))
 
   private def nodeBody(written: Vector[Written], id: String, want: String): Mode =
     val last = written.length == maxNodes - 1
-    val kinds =
+    val canAnswer = written.exists(_.proof) || votePossible(written)
+    val base =
       if written.isEmpty then Vector("assume", "derive")
       else if last then Vector("answer")
       else Vector("assume", "derive", "check", "merge", "answer")
+    // an answer must be able to rest on a proof (or a vote): before the last slot, a check is forced when none can
+    val kinds =
+      if last then base
+      else if !canAnswer && written.length == maxNodes - 2 then Vector("check")
+      else base.filter(k => k != "answer" || canAnswer)
     val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(written, id, k, want)))
     Lit(""","kind":"""", () => Pick("", kindOptions))
 
   private def afterKind(written: Vector[Written], id: String, kind: String, want: String): Mode =
     val base =
-      if kind == "answer" then Vector("calc", "vote", "pick")
+      // an answer is a proof itself by voting; a calc or pick one needs a proof already in what it can rest on
+      if kind == "answer" then (if written.exists(_.proof) then Vector("calc", "vote", "pick") else Vector("vote"))
       else if written.isEmpty then "model" +: Exact.standard.names
       else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
     // a vote needs two routes that do not rest on each other
@@ -123,21 +131,24 @@ object PlanGrammar:
 
   private def afterHow(written: Vector[Written], id: String, kind: String, how: String, want: String): Mode =
     val needs = if how == "vote" then 2 else if kind == "answer" || how == "pick" then 1 else 0
-    Lit(""","deps":[""", () => deps(written, id, kind, how, Vector.empty, needs, want))
+    // a non-vote answer must have a proof among its dependencies
+    val prove = kind == "answer" && how != "vote"
+    Lit(""","deps":[""", () => deps(written, id, kind, how, Vector.empty, needs, prove, want))
 
-  /** the dependencies: earlier ids, each once; at least `min` of them; a vote's routes independent of each other */
-  private def deps(written: Vector[Written], id: String, kind: String, how: String, chosen: Vector[String], min: Int,
-      want: String): Mode =
-    def independent(d: String) = chosen.forall(c => !rests(written, d, c) && !rests(written, c, d))
+  /** the dependencies: earlier ids, each once; at least `min` of them, one a proof when `prove`; a vote's routes
+    * independent of each other */
+  private def deps(written: Vector[Written], id: String, kind: String, how: String, chosen: Vector[Written], min: Int,
+      prove: Boolean, want: String): Mode =
+    def independent(d: Written) = chosen.forall(c => !rests(written, d.id, c.id) && !rests(written, c.id, d.id))
     // a vote can still reach its two routes after this choice
-    def pairable(d: String) = chosen.length + 1 >= min || written.exists(e => e.id != d && !chosen.contains(e.id) &&
-      (chosen :+ d).forall(c => !rests(written, e.id, c) && !rests(written, c, e.id)))
-    val rest = written.map(_.id).filterNot(chosen.contains)
+    def pairable(d: Written) = chosen.length + 1 >= min || written.exists(e => e.id != d.id &&
+      !chosen.exists(_.id == e.id) && (chosen :+ d).forall(c => !rests(written, e.id, c.id) && !rests(written, c.id, e.id)))
+    val rest = written.filterNot(s => chosen.exists(_.id == s.id))
       .filter(d => how != "vote" || (independent(d) && pairable(d)))
     val lead = if chosen.isEmpty then "" else ","
-    val items = rest.map(d => (s"""$lead"$d"""", () => deps(written, id, kind, how, chosen :+ d, min, want)))
-    val close = if chosen.length >= min then Vector(("]", () => afterDeps(written, id, kind, how, chosen, want)))
-      else Vector.empty
+    val items = rest.map(d => (s"""$lead"${d.id}"""", () => deps(written, id, kind, how, chosen :+ d, min, prove, want)))
+    val close = if chosen.length >= min && (!prove || chosen.exists(_.proof))
+      then Vector(("]", () => afterDeps(written, id, kind, how, chosen, want))) else Vector.empty
     Pick("", close ++ items)
 
   /** the schemas a node may write: any for a step; for the answer the task's kind (a number may come as text - the
@@ -149,7 +160,7 @@ object PlanGrammar:
       case "str" => Vector("text\"", "choice:")
       case _ => Vector("number\"", "text\"", "choice:")
 
-  private def afterDeps(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[String],
+  private def afterDeps(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[Written],
       want: String): Mode =
     def after: () => Mode = () => afterSchema(written, id, kind, how, deps, want)
     val options = schemas(kind, want).map {
@@ -158,11 +169,12 @@ object PlanGrammar:
     }
     Lit(""","schema":"""", () => Pick("", options))
 
-  private def afterSchema(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[String],
+  private def afterSchema(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[Written],
       want: String): Mode =
-    val end: () => Mode = () => closeNode(written :+ Written(id, deps), kind, want)
+    val done = Written(id, deps.map(_.id), kind == "check" || how == "vote" || deps.exists(_.proof))
+    val end: () => Mode = () => closeNode(written :+ done, kind, want)
     Lit(""","goal":"""", () => how match
-      case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps, end)
+      case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps.map(_.id), end)
       case "model" => Text(0, 3, end, needLetter = true)
       case t if Exact.standard(t).isDefined => Text(0, 3, end, needLetter = t == "prog")
       case _ => Lit("\"", end))

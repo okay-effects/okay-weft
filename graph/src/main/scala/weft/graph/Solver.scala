@@ -136,9 +136,12 @@ object Solver:
               tokens += pt
               p match
                 case Right(plan) =>
-                  val (out, _) = weft.graph.Run.execute(plan, planned, Planning.limits)
-                  tokens += out.spent
-                  ns = ns :+ Note(step, "plan", str(o, "goal"), out.answer.map(_.value).getOrElse(Value.Absent), "by decomposition")
+                  // after each level the planner may extend the plan; the extensions are counted with the tokens
+                  val extender = new RemotePlanner(planner, problem)
+                  val (out, _) = weft.graph.Run.execute(plan, planned, Planning.proof, extender)
+                  tokens += out.spent + extender.spent
+                  val why = "by decomposition" + (if out.extensions > 0 then s", ${out.extensions} extensions" else "")
+                  ns = ns :+ Note(step, "plan", str(o, "goal"), out.answer.map(_.value).getOrElse(Value.Absent), why)
                 case Left(why) => ns = ns :+ Note(step, "plan", str(o, "goal"), Value.Absent, s"no plan: ${why.take(100)}")
             case other => told = s"\n(unknown action $other)\n"
     result.get

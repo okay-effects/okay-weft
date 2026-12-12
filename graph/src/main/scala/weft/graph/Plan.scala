@@ -91,9 +91,11 @@ final case class Claim(text: String, rests: List[Id])
  * reasoning is kept (the graph carries the result only) */
 final case class Result(id: Id, status: Status, value: Value, claims: List[Claim], tokens: Int, trace: String)
 
-/** what a plan must keep to within, whoever wrote it; `maxNodes` caps the plan's size when a caller sets it */
+/** what a plan must keep to within, whoever wrote it. `maxNodes` caps the plan's size when a caller sets it; `proof`:
+ * the answer must rest on a check or a vote (the plan as a proof, not a chain of model steps ending in a pick) - the
+ * orchestrator asks it, a fallback chain of thought need not */
 final case class Limits(tokens: Int = 100000, rounds: Int = 8, minLevels: Int = 1, retries: Int = 1,
-    orchestrator: String = "orchestrator", maxNodes: Option[Int] = None)
+    orchestrator: String = "orchestrator", maxNodes: Option[Int] = None, proof: Boolean = false)
 
 enum Violation:
   case Duplicate(id: Id)
@@ -110,17 +112,13 @@ enum Violation:
   case NotSelfContained(node: Id)
   case WeakVote(node: Id, deps: Int)
   case DependentVote(node: Id, first: Id, second: Id)
+  /** the answer `node` rests on no check and no vote: `on` are the steps it takes its value from, none of them a
+   * proof */
+  case UnprovedAnswer(node: Id, on: List[Id])
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
   def byId: Map[Id, Node] = nodes.map(n => n.id -> n).toMap
-
-  /** every node `id` rests on, directly or not (a cycle ends where a node is seen again) */
-  def ancestors(id: Id): Set[Id] =
-    val out = scala.collection.mutable.Set.empty[Id]
-    def go(i: Id): Unit = byId.get(i).foreach(_.deps.foreach(d => if out.add(d) then go(d)))
-    go(id)
-    out.toSet
 
   /** the nodes in layers: a layer's dependencies are all in earlier layers (a cycle or an unknown dependency leaves nodes out) */
   def levels: Vector[Vector[Node]] =
@@ -131,6 +129,19 @@ final case class Plan(nodes: Vector[Node]):
       if ready.isEmpty then go = false
       else { out += ready; done ++= ready.map(_.id); rest = later }
     out.result()
+
+  /** what `id` rests on through its dependencies, not itself (a cycle cannot run away with it) */
+  def rests(id: Id): Set[Id] =
+    val seen = scala.collection.mutable.Set.empty[Id]
+    var todo = byId.get(id).toList.flatMap(_.deps)
+    while todo.nonEmpty do
+      val d = todo.head; todo = todo.tail
+      if seen.add(d) then todo = byId.get(d).toList.flatMap(_.deps) ++ todo
+    seen.toSet
+
+  /** a node that justifies a value: a check (a claim verified) or a vote (routes that agree). The answer itself counts
+   * when it is a vote - its agreement is the proof. */
+  private def proof(n: Node): Boolean = n.kind == Kind.Check || n.how == How.Code("vote")
 
   /** the rules of §17.4: what the engine refuses, whoever wrote the plan */
   def check(limits: Limits): List[Violation] =
@@ -144,6 +155,13 @@ final case class Plan(nodes: Vector[Node]):
     val none = if answers.isEmpty then List(Violation.NoAnswer) else Nil
     val shallow = if cyclic.isEmpty && unknown.isEmpty && levels.size < limits.minLevels
       then List(Violation.TooFewLevels(levels.size, limits.minLevels)) else Nil
+    // THE PLAN AS A PROOF: an answer rests on a check or a vote somewhere in what it is made of, not only on
+    // model steps
+    val proofs = nodes.filter(proof).map(_.id).toSet
+    val unproved =
+      if !limits.proof || dup.nonEmpty || unknown.nonEmpty || cyclic.nonEmpty then Nil
+      else answers.filter(n => !proofs.contains(n.id) && rests(n.id).intersect(proofs).isEmpty)
+        .map(n => Violation.UnprovedAnswer(n.id, n.deps))
     // a calc node is an expression over its dependencies: parsed now, so a plan that cannot run is refused before it does
     val exprs = nodes.flatMap { n => n.how match
       case How.Tool(name) if Exact.standard(name).exists(_.language.writing == Writing.Direct) =>
@@ -163,7 +181,7 @@ final case class Plan(nodes: Vector[Node]):
     val votes = nodes.filter(_.how == How.Code("vote"))
     val weak = votes.collect { case n if n.deps.size < 2 => Violation.WeakVote(n.id, n.deps.size) }
     val dependent = votes.flatMap(n => n.deps.combinations(2).collect {
-      case List(a, b) if ancestors(a).contains(b) || ancestors(b).contains(a) =>
+      case List(a, b) if rests(a).contains(b) || rests(b).contains(a) =>
         Violation.DependentVote(n.id, a, b) }).toList
-    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ exprs ++ many ++ blank ++ pointed ++
-      weak ++ dependent
+    dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ unproved ++ exprs ++ many ++ blank ++
+      pointed ++ weak ++ dependent
