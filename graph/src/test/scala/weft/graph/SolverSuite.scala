@@ -30,6 +30,14 @@ class SolverSuite extends munit.FunSuite:
     assertEquals(Hybrid.canon(Value.Str(fallback(Vector(Note(1, "think", "q", Value.Num(5), ""))))), "5")
   }
 
+  test("a reasoning's rounding of a computed number is that number; a different number stays") {
+    val ns = Vector(Note(1, "compute", "g", Value.Num(15.517241379310345), "", 1))
+    assertEquals(Solver.unrounded(Value.Str("16"), ns), Value.Num(15.517241379310345))
+    assertEquals(Solver.unrounded(Value.Str("15.5"), ns), Value.Num(15.517241379310345))
+    assertEquals(Solver.unrounded(Value.Str("20"), ns), Value.Str("20"))
+    assertEquals(Solver.unrounded(Value.Str("16"), Vector.empty), Value.Str("16"))
+  }
+
   test("a tie of witnesses goes to the earliest compute; a value two computes both wrote beats a single one") {
     val tie = Vector(Note(1, "compute", "g", Value.Num(3950), "1 of 3", 1), Note(2, "compute", "g", Value.Num(100), "1 of 3", 1))
     assertEquals(Hybrid.canon(Value.Str(fallback(tie))), "3950")

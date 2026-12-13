@@ -1,5 +1,7 @@
 package weft.graph
 
+import scala.util.chaining.*
+
 import okay.effects.json.Json
 
 import java.nio.file.{Files, Path}
@@ -85,6 +87,19 @@ object Solver:
       Hybrid.text(best.minBy(_.step).value)
     else Hybrid.decide(ns.reverse.map(n => n.instrument -> n.value).toList).answer
 
+  /** a reasoning's number that is only a ROUNDING of a number a machine computed (16 for 15.517: the thinker rounds as the
+   * problem allows) is the machine's number: it is not a second opinion, and it must not outvote the exact value */
+  def unrounded(v: Value, ns: Vector[Note]): Value =
+    val t = Hybrid.text(v).trim.replace(",", "")
+    val num = """-?\d+(?:\.\d+)?""".r
+    if !num.matches(t) then v
+    else
+      val x = t.toDouble
+      val half = 0.5 * math.pow(10, -t.indexOf('.').pipe(i => if i < 0 then 0 else t.length - i - 1))
+      ns.reverse.iterator.filter(_.instrument == "compute").map(_.value).filter(_ != Value.Absent)
+        .find(c => Hybrid.text(c).trim.toDoubleOption.exists(y => y != x && math.abs(y - x) <= half + 1e-12))
+        .getOrElse(v)
+
   /** one problem: the controller picks instruments until it answers or the caps are met */
   def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
@@ -120,7 +135,7 @@ object Solver:
               val (text, tk) = thinker.ask(thinkerSystem, ctx, 3500)
               tokens += tk
               val why = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("why:")).map(_.trim.drop(4).trim).getOrElse("")
-              val v = RemoteExec.read(text, Schema.Text)
+              val v = unrounded(RemoteExec.read(text, Schema.Text), ns)
               val agreed = if kind == "verify" then
                 if Hybrid.canon(v) == Hybrid.canon(Value.Str(str(o, "claim"))) then "agrees with the claim" else "DIFFERS from the claim"
               else ""
