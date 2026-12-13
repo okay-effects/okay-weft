@@ -51,7 +51,7 @@ object Solver:
       |Answer with the value alone (a number, or the word asked for).""".stripMargin
 
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
-    "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'."
+    "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'. Do not round the answer: even when the problem says a rounding is enough, give at least 4 significant digits."
 
   final case class Note(step: Int, instrument: String, ask: String, value: Value, why: String, agree: Int = 0)
 
