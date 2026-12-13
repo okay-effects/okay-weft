@@ -18,7 +18,9 @@ object Fork:
     val t = Thread(() =>
       while true do
         try Thread.sleep(120000L) catch case _: InterruptedException => ()
-        children.forEach(e => try Post.get(e + "/v1/models") catch case _: Exception => ()))
+        children.forEach(e => try Post.get(e + "/v1/models") catch case x: Exception =>
+          // a run that waits on a child that is gone hangs without an error: say so, loudly, where the log is read
+          System.err.println(s"[fork] WARNING: $e does not answer (${x.getMessage}): the run will hang on it; stop it and start again")))
     t.setDaemon(true); t.setName("fork-keepalive"); t.start()
 
   def enabled: Boolean = !sys.env.get("ORCH_SPAWN").contains("0")
