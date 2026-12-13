@@ -1,6 +1,4 @@
-        // widening: 64, 2048, 16384, the whole vocabulary (each read of all of it is megabytes of garbage a step)
-        if ok.nonEmpty || n >= vocab then pure(ok)
-        else viable(math.min(if n < 2048 then 2048 else if n < 16384 then 16384 else vocab, vocab)) }package weft.models
+package weft.models
 
 import okay.scala3.*
 import okay.scala3.std.*
@@ -220,7 +218,9 @@ object Lm:
             have += 1
           k += 1
         val ok = found.result()
-        if ok.nonEmpty || n >= vocab then pure(ok) else viable(math.min(if n < 2048 then 2048 else if n < 16384 then 16384 else vocab, vocab)) }
+        // widening: 64, 2048, 16384, the whole vocabulary (each read of all of it is megabytes of garbage a step)
+        if ok.nonEmpty || n >= vocab then pure(ok)
+        else viable(math.min(if n < 2048 then 2048 else if n < 16384 then 16384 else vocab, vocab)) }
     for
       ok <- viable(math.min(64, vocab))
       _ <- Tensor.sweep[R](keepAll*)
