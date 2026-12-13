@@ -59,6 +59,7 @@ object Prog:
   case object Break extends Stmt
   case object Continue extends Stmt
   case object Pass extends Stmt
+  final case class Assert(c: Expr, msg: Option[Expr]) extends Stmt
   final case class ImportFrom(module: String, names: List[(String, String)]) extends Stmt
 
   // ---- lexer (with indentation)
@@ -211,6 +212,10 @@ object Prog:
       case T.Id("break") => p += 1; Break
       case T.Id("continue") => p += 1; Continue
       case T.Id("pass") => p += 1; Pass
+      case T.Id("assert") =>
+        p += 1
+        val c = expr()
+        Assert(c, if accept(",") then Some(expr()) else None)
       case T.Id("import") => p += 1; while peek != T.NL && peek != T.End && !isOp(";") do p += 1; Pass
       case T.Id("from") =>
         p += 1
@@ -478,6 +483,9 @@ object Prog:
             try block(body, env) catch case ContinueF => () }
           catch case BreakF => ()
         case Def(n, ps, body) => env.set(n, Fn(n, ps.map((a, d) => (a, d)), body, env))
+        case Assert(c, msg) =>
+          if !truthy(eval(c, env)) then
+            throw Error("assertion failed" + msg.fold("")(m => ": " + show(eval(m, env))))
         case Return(e) => throw ReturnF(e.fold(NoneV: V)(eval(_, env)))
         case Break => throw BreakF
         case Continue => throw ContinueF

@@ -106,6 +106,12 @@ class ProgSuite extends munit.FunSuite:
     assertEquals(Prog.run(src).map(d => Prog.show(d.value)), Right("276"))
   }
 
+  test("assert: silent when true, a runtime error with its message when false") {
+    assertEquals(Prog.run("x = 3\nassert x == 3, f\"bad {x}\"\nanswer = x\n").map(d => Prog.show(d.value)), Right("3"))
+    val r = Prog.run("x = 4\nassert x == 3, f\"bad {x}\"\nanswer = x\n")
+    assert(r.isLeft && r.left.exists(_.contains("assertion failed: bad 4")), r.toString)
+  }
+
   test("the counting-L2 brute force (6^8 sequences) finishes, and how long it takes") {
     val src = "import itertools\ncount = 0\nfor seq in itertools.product(range(1, 7), repeat=8):\n    if sum(seq) == 20:\n        valid = True\n        for i in range(7):\n            if seq[i] == seq[i+1]:\n                valid = False\n                break\n        if valid:\n            count += 1\nanswer = count\n"
     val t0 = System.nanoTime()
