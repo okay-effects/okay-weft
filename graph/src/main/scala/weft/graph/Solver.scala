@@ -101,7 +101,10 @@ object Solver:
         .getOrElse(v)
 
   /** one problem: the controller picks instruments until it answers or the caps are met */
-  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
+  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, asked: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
+    // every role reads the problem without the rounding it allows ("2 significant digits are enough"): a 4B controller
+    // that sees it answers 16 for the exact 15.517 the machine computed
+    val problem = RemoteExec.unallowed(asked)
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
     var pushed = false
