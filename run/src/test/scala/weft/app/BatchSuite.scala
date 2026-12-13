@@ -81,3 +81,27 @@ class BatchSuite extends munit.FunSuite:
         assert(reused >= first.length, s"only $reused tokens reused of at least ${first.length}")
         assert(b.zip(whole).takeWhile(_ == _).length >= math.min(4, whole.length))
     }
+
+  /** GROWING KEY BUFFERS: a sequence is given room for its prompt and a little more, and the buffers grow as the answer
+   * does; the tokens are those of a sequence given room for all of them at once (300 tokens: past 256, so one growth) */
+  for repo <- Seq("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3.5-0.8B-MLX-4bit") do
+    Models.snapshot(repo).foreach { dir =>
+      test(s"$repo: buffers that grow give the tokens of buffers given whole"):
+        val alone = Engine(repo, dir)
+        val essays = Seq("Write a long essay about rivers, deltas and the cities built on them.",
+          "Write a long story about a lighthouse keeper and the sea.")
+        val prompts = essays.map(q => alone.chat.ask(q, Map("enable_thinking" -> false)).toVector).toVector
+        alone.close()
+        def run(room: Int): Vector[Vector[Int]] =
+          val batch = BatchEngine(repo, dir, headroom = room)
+          val pool = Executors.newFixedThreadPool(prompts.length)
+          val got = prompts.map(p => pool.submit(new Callable[Vector[Int]]:
+            def call(): Vector[Int] = batch.generate(p, 300, _ => (), reuse = false))).map(_.get())
+          batch.close(); pool.shutdown(); got
+        val whole = run(4096)
+        val grown = run(16)
+        val agree = grown.zip(whole).map((g, w) => g.zip(w).takeWhile(_ == _).length)
+        println(s"$repo: grown buffers equal to whole ones for ${agree.mkString(", ")} of ${whole.map(_.length).mkString(", ")} tokens")
+        assert(whole.exists(_.length > 256), s"no answer passes the first 256 positions: ${whole.map(_.length)}")
+        agree.zip(whole).foreach((a, w) => assert(a >= math.min(w.length, 24), s"differ at $a: $grown vs $whole"))
+    }

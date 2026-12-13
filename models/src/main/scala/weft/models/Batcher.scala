@@ -58,10 +58,15 @@ object Batcher:
    * count of tokens does not bound it (40 short requests held ~8 GB of a 4B on the shared gateway) */
   def prefixBytes: Long = (sys.env.get("WEFT_BATCH_PREFIX_GB").flatMap(_.toDoubleOption).getOrElse(1.0) * (1L << 30)).toLong
 
+  /** the positions a new sequence's key buffers hold beyond its prompt (`WEFT_BATCH_HEADROOM`, default 1024); they grow
+   * (256 at a time) when the answer needs more. Before, a sequence got room for all of `max_tokens` at once: 1.1 GB of
+   * a 4B for a request that asked for 34000, whatever it wrote — seven of them held 8 GB and slowed the machine */
+  def headroom: Int = sys.env.get("WEFT_BATCH_HEADROOM").flatMap(_.toIntOption).filter(_ > 0).getOrElse(1024)
+
   /** the prompt tokens not fed because a cached state held them, since the start (a measure, for tests and the bench) */
   val reusedTokens = java.util.concurrent.atomic.AtomicLong(0)
 
-  def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk)(
+  def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk, room: Int = Batcher.headroom)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
     /** a running job: its state after the tokens fed so far, how many it has sent, and the last one (not yet fed) */
     final case class Live(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int] = Vector.empty)
@@ -160,7 +165,10 @@ object Batcher:
             Batcher.reusedTokens.addAndGet(c)
             pure(v :+ Pend(job, s, c))
           case None =>
-            lm.fresh[R](((job.prompt.length + job.max + 255) / 256) * 256, held(running) ++ pinned(v))
+            // room for the prompt and a little more, not for `max`: the buffers grow as the answer does (`ensure`), and a
+            // client that asks for 34000 tokens of thinking is not paid 1 GB of key buffers at once — nor are the other
+            // rows, which a batched step grows to the largest one's
+            lm.fresh[R](((job.prompt.length + math.min(job.max, room) + 255) / 256) * 256, held(running) ++ pinned(v))
               .map(st => v :+ Pend(job, st, 0))))
 
     /** CHUNKED PREFILL: the next `chunk` tokens of the first waiting prompt, one round of the running sequences between

@@ -31,7 +31,8 @@ trait Generator:
  *
  * Limits (SPEC §16): a prompt is prefilled `chunk` tokens a round, the running sequences stepping between the chunks; a finished request's state serves a later prompt that begins with it
  * (`reuse` is ignored, every request starts from a fresh state). */
-final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.chunk) extends Generator:
+final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.chunk, headroom: Int = Batcher.headroom)
+    extends Generator:
   val chat: Chat = Chat.load(dir)
   private val family: LmFamily = LmFamily.parse(Files.readString(dir.resolve("config.json")))
   private val catalog = Catalog.fromDirectory(dir)
@@ -86,7 +87,7 @@ final class BatchEngine(val name: String, val dir: Path, chunk: Int = Batcher.ch
       backendRef = Some(backend.nn)
       val result = run(Throws.run(Sessions.handler[Rest, Failing, Unit](host)(
         Tensor.handler[Row, Rest, Unit](backend.nn)(
-          family.load[Row](catalog).flatMap(lm => Batcher.serve[Row](lm, chunk))))))
+          family.load[Row](catalog).flatMap(lm => Batcher.serve[Row](lm, chunk, headroom))))))
       result.left.foreach(e => failAll(new IllegalStateException(e.message)))
     catch case e: Throwable => failAll(e)
     finally
