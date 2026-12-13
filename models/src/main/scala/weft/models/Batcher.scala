@@ -83,9 +83,11 @@ object Batcher:
     def held(ls: Vector[Live]): List[T] = ls.toList.flatMap(l => lm.keep(l.st))
 
     /** a token for each row of `logits` [1, rows, vocab]: row i chosen as `rows(i)` says (a sampling, the token index, a
-     * constraint if the job has one); the rows without a constraint ONE read for all of them, each row under a constraint
-     * its own (`Lm.constrainedPick`: the first token it allows). `keepT`: what else the program needs (the states) */
-    def choose(logits: T, rows: Vector[(Sampling, Int, Option[Constraint])], keepT: List[T]): Vector[Int] ! R =
+     * constraint if the job has one, the tokens the job sent so far for the penalties); the rows without a constraint
+     * ONE read for all of them, each row under a constraint its own (`Lm.constrainedPick`: the first token it allows).
+     * `keepT`: what else the program needs (the states) */
+    def choose(logits: T, rows: Vector[(Sampling, Int, Option[Constraint], Vector[Int])],
+        keepT: List[T]): Vector[Int] ! R =
       val vocab = logits.shape.dims(2).value.get.toInt
       def rowOf(i: Int): T ! R =
         if rows.length == 1 then pure(logits) else Tensor.slice[R](logits, List(0, i, 0), List(1, i + 1, vocab))
@@ -94,18 +96,20 @@ object Batcher:
       for
         // the constrained rows first, while `logits` is kept for the rows that follow
         picked <- seq(under.map { i =>
-          val (s, count, c) = rows(i)
-          rowOf(i).flatMap(row => Lm.constrainedPick[R](row, c.get, s, count, logits :: keepT)) })
+          val (s, count, c, sent) = rows(i)
+          rowOf(i).flatMap(row => Lm.penalized[R](row, sent, s)
+            .flatMap(l => Lm.constrainedPick[R](l, c.get, s, count, logits :: keepT))) })
         free <-
           if plain.isEmpty then pure(Vector.empty[Int])
           else
             for
               ts <- seq(plain.map { i =>
-                val (s, count, _) = rows(i)
+                val (s, count, _, sent) = rows(i)
                 for
                   row <- rowOf(i)
-                  a <- if s.temperature <= 0 then Tensor.argmax[R](row)
-                    else Tensor.sample[R](row, s.temperature, s.topK, s.topP, s.seed + count)
+                  l <- Lm.penalized[R](row, sent, s)
+                  a <- if s.temperature <= 0 then Tensor.argmax[R](l)
+                    else Tensor.sample[R](l, s.temperature, s.topK, s.topP, s.seed + count)
                 yield a })
               all <- if ts.length == 1 then pure(ts.head) else Tensor.concat[R](ts.toList, 1)
               _ <- Tensor.sweep[R]((all :: keepT)*)
@@ -176,7 +180,7 @@ object Batcher:
         out <-
           if done then
             for
-              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint)), lm.keep(r._2) ++ others)
+              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint, Vector.empty)), lm.keep(r._2) ++ others)
               l <- settle(p.job, r._2, 0, t.head, Vector.empty)
             yield (rest, running ++ l)
           else pure((p.copy(st = r._2, fed = p.fed + piece.length) +: rest, running))
@@ -187,7 +191,8 @@ object Batcher:
       for
         r <- lm.stepMany[R](running.map(_.token), running.map(_.st))
         (logits, sts) = r
-        t <- choose(logits, running.map(l => (l.job.sampling, l.made, l.job.constraint)), sts.toList.flatMap(lm.keep))
+        t <- choose(logits, running.map(l => (l.job.sampling, l.made, l.job.constraint, l.sent)),
+          sts.toList.flatMap(lm.keep))
         next <- settleAll(running.indices.toVector.map(i => (running(i).job, sts(i), running(i).made, t(i), running(i).sent)))
       yield next
 

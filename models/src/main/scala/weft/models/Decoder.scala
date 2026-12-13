@@ -122,8 +122,10 @@ object DecoderConfig:
 
 /** HOW A TOKEN IS CHOSEN: greedily (temperature 0), or drawn from softmax(logits / temperature) among the `topK`
  * likeliest (0: all) and of them the smallest set reaching `topP` (1: all). `seed` makes the run reproducible: step i
- * draws with seed + i */
-final case class Sampling(temperature: Float = 0f, topK: Int = 0, topP: Float = 1f, seed: Int = 0)
+ * draws with seed + i. OpenAI's penalties: a token already generated loses `presencePenalty` once and
+ * `frequencyPenalty` per occurrence (`Lm.penalized`). */
+final case class Sampling(temperature: Float = 0f, topK: Int = 0, topP: Float = 1f, seed: Int = 0,
+    presencePenalty: Float = 0f, frequencyPenalty: Float = 0f)
 
 object Sampling:
   val greedy: Sampling = Sampling()

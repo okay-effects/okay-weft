@@ -57,7 +57,9 @@ final class Serve(initial: String, port: Int, host: String = "127.0.0.1", batch:
       val stream = req.field("stream").exists(_.boolean)
       val sampling = Sampling(req.field("temperature").map(_.double.toFloat).getOrElse(0f),
         req.field("top_k").map(_.int).getOrElse(0), req.field("top_p").map(_.double.toFloat).getOrElse(1f),
-        req.field("seed").map(_.int).getOrElse(scala.util.Random.nextInt(1 << 20)))
+        req.field("seed").map(_.int).getOrElse(scala.util.Random.nextInt(1 << 20)),
+        req.field("presence_penalty").map(_.double.toFloat).getOrElse(0f),
+        req.field("frequency_penalty").map(_.double.toFloat).getOrElse(0f))
       // a request with a seed asks for a run that reproduces: the whole prompt is computed, not taken from the cache
       val reuse = req.field("seed").isEmpty
       val e = engineFor(model)

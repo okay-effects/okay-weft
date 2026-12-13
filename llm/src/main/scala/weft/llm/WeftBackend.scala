@@ -12,9 +12,8 @@ import java.util.concurrent.{Executors, LinkedBlockingQueue}
  * contains the other: okay-llm and okay-mlx do not know Weft; Weft's core does not know okay-llm. This module is the
  * only place that knows both.
  *
- * Honest limits: penalties (`presence`, `frequency`) are not drawn by Weft's `Sample` and are ignored; `quote`
- * (constrained output) is not implemented here, and `format` only for the named grammars (`plan`, `prog`): the answer
- * is the model's own otherwise. */
+ * Honest limits: `quote` (constrained output) is not implemented here, and `format` only for the named grammars
+ * (`plan`, `prog`): the answer is the model's own otherwise. */
 final class WeftBackend(open: () => Generator) extends Llm.Backend:
   // MLX streams belong to the thread that made them: the model is loaded, and every generation runs, on this one
   private val mlx = Executors.newSingleThreadExecutor(r => Thread.ofPlatform().daemon().name("weft-mlx").unstarted(r))
@@ -60,8 +59,7 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
           case "prog" => Some(weft.graph.ProgConstraint(text, engine.stops))
           case _ => None
       }
-    private val sampling = weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0),
-      s.topP.getOrElse(1.0).toFloat, s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)))
+    private val sampling = WeftBackend.sampling(s)
     private val worker = (if engine.concurrent then pool else mlx).submit[Unit] { () =>
       try
         val ids = Vector.newBuilder[Int]
@@ -98,6 +96,13 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     def close(): Unit = worker.get()
 
 object WeftBackend:
+  /** okay-llm's sampling as Weft's: a missing field is the default (temperature 0 is greedy), a missing seed drawn
+   * once; the presence and frequency penalties cross as they are (0 is none) */
+  def sampling(s: okay.llm.Sampling): weft.models.Sampling =
+    weft.models.Sampling(s.temperature.getOrElse(0.0).toFloat, s.topK.getOrElse(0), s.topP.getOrElse(1.0).toFloat,
+      s.seed.map(_.toInt).getOrElse(scala.util.Random.nextInt(1 << 20)),
+      s.presencePenalty.getOrElse(0.0).toFloat, s.frequencyPenalty.getOrElse(0.0).toFloat)
+
   /** the model in `dir`, loaded on the backend's own MLX thread */
   /** requests that run TOGETHER (SPEC §16): `WEFT_BATCH=1` (a model with no adapter), every family but Qwen4 (its batched
    * step is not yet measured on the real model); `WEFT_BATCH=all` includes it */

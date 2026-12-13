@@ -666,10 +666,10 @@ sides (the rule of §7: integration is a package, not a change of the core). Imp
   Open: run a block beside a language model in one Weft program (the block's residual joined to the model's); the
   results of okay-forge (adapters) as versions in the Workshop (§5).
 - **okay-llm / okay-mlx.** The direction Weft → okay-llm is implemented (`WeftBackend`); MLX streams belong to the
-  thread that made them, so the backend owns one thread on which the model loads and every generation runs. Not
-  drawn by Weft's `Sample` and so ignored: presence and frequency penalties; `format` and `quote` constraints are
-  not implemented (the answer is the model's own). The direction okay-llm → Weft (a Weft program using an okay-mlx
-  gateway as a model, `/use <url>`) is open.
+  thread that made them, so the backend owns one thread on which the model loads and every generation runs. Presence
+  and frequency penalties are taken off the logits before the draw (`Lm.penalized`); `format` and `quote`
+  constraints are not implemented (the answer is the model's own). The direction okay-llm → Weft (a Weft program
+  using an okay-mlx gateway as a model, `/use <url>`) is open.
 - **Neither core** (`okay-weft`, `okay-llm`) names the other; neither does okay-inlay.
 
 ## 15. Any architecture

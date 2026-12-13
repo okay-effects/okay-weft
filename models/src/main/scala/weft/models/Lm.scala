@@ -65,15 +65,21 @@ trait Lm:
     /** UNDER A CONSTRAINT (`Lm.constrainedPick`): the draw is the first token the constraint allows */
     def constrained(logits: T, st: State, i: Int, c: Constraint): Int ! R =
       Lm.constrainedPick[R](logits, c, sampling, i, keep(st) ++ pinned)
-    def chosen(logits: T, st: State, i: Int): Int ! R = if constraint.isDefined then constrained(logits, st, i, constraint.get) else
-      for
-        a <- if sampling.temperature <= 0 then Tensor.argmax[R](logits)
-          else Tensor.sample[R](logits, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
-        _ <- Tensor.sweep[R]((a :: keep(st) ++ pinned)*)
-        t <- Tensor.readInts[R](a)
-      yield t.head
+    /** a token for the logits, with the penalties of everything generated so far (`seen`) taken off first */
+    def chosen(logits: T, st: State, i: Int, seen: Vector[Int]): Int ! R =
+      Lm.penalized[R](logits, seen, sampling).flatMap { l =>
+        if constraint.isDefined then constrained(l, st, i, constraint.get)
+        else
+          for
+            a <- if sampling.temperature <= 0 then Tensor.argmax[R](l)
+              else Tensor.sample[R](l, sampling.temperature, sampling.topK, sampling.topP, sampling.seed + i)
+            _ <- Tensor.sweep[R]((a :: keep(st) ++ pinned)*)
+            t <- Tensor.readInts[R](a)
+          yield t.head }
     // a stop token ends the text: it is neither sent nor kept
-    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify && constraint.isEmpty
+    // guesses are verified greedily on the raw logits: with penalties the choice is not that argmax
+    val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify && constraint.isEmpty &&
+      sampling.presencePenalty == 0f && sampling.frequencyPenalty == 0f
     def loop(count: Int, token: Int, st: State, acc: Vector[Int]): (Vector[Int], State) ! R =
       if stop.contains(token) then pure((acc, st))
       else
@@ -89,7 +95,7 @@ trait Lm:
               for
                 ids <- Tensor.ids[R](Shape(1, 1), token)
                 r <- step[R](ids, st1, pinned)
-                t <- chosen(r._1, r._2, count)
+                t <- chosen(r._1, r._2, count, kept)
                 out <- loop(count + 1, t, r._2, kept)
               yield out
             if guesses.nonEmpty then verify(count, token, guesses, st, kept)
@@ -137,7 +143,7 @@ trait Lm:
       ids <- Tensor.ids[R](Shape(1, last.length), last*)
       r <- step[R](ids, fed, pinned)
       _ = { checkpoint(r._2); pinned = extra ++ keep(r._2) }
-      first <- chosen(r._1, r._2, 0)
+      first <- chosen(r._1, r._2, 0, Vector.empty)
       out <- loop(1, first, r._2, Vector.empty)
     yield out
 
@@ -147,6 +153,23 @@ object Lm:
 
   /** the prompt in pieces of at most `prefillChunk` (never none: the last one makes the first token) */
   def pieces(rest: Vector[Int]): List[Vector[Int]] = rest.grouped(prefillChunk).toList
+
+  /** THE LOGITS WITH OPENAI'S PENALTIES for what was generated: a token that appeared loses `presencePenalty` once and
+   * `frequencyPenalty` per occurrence. No penalty set: the logits as they are, no node added. The vocabulary-sized
+   * vector is built on the host, so a run with penalties pays one upload a step */
+  def penalized[R[_]](logits: T, generated: Vector[Int], s: Sampling)(
+      using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
+    val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
+    if (s.presencePenalty == 0f && s.frequencyPenalty == 0f) || vocab <= 0 then pure(logits)
+    else
+      val loss = Array.fill(vocab)(0f)
+      generated.groupBy(identity).foreach((t, ts) =>
+        if t >= 0 && t < vocab then loss(t) -= s.presencePenalty + s.frequencyPenalty * ts.size)
+      for
+        x <- if logits.ty.dtype == DType.F32 then pure(logits) else Tensor.cast[R](logits, DType.F32)
+        p <- Tensor.const[R](Shape(vocab), loss.toSeq*)
+        out <- Tensor.add[R](x, p)
+      yield out
 
   /** A TOKEN UNDER A CONSTRAINT: the likeliest tokens by their logits (widening: 64, 2048, the whole vocabulary), the first
    * that the constraint allows is the draw (greedy), or a draw among the first allowed (temperature). `keepAll`: what the
