@@ -53,6 +53,11 @@ object Batcher:
   /** the most tokens the finished requests' states may hold for later prompts (`WEFT_BATCH_PREFIX_TOKENS`, 20000) */
   def prefixTokens: Int = sys.env.get("WEFT_BATCH_PREFIX_TOKENS").flatMap(_.toIntOption).getOrElse(20000)
 
+  /** the memory the finished requests' states may hold (`WEFT_BATCH_PREFIX_GB`, default 1): a state's size is its tensors',
+   * and a model with a recurrent part (Qwen3.5) holds a fixed amount per state however short the prompt was, so a
+   * count of tokens does not bound it (40 short requests held ~8 GB of a 4B on the shared gateway) */
+  def prefixBytes: Long = (sys.env.get("WEFT_BATCH_PREFIX_GB").flatMap(_.toDoubleOption).getOrElse(1.0) * (1L << 30)).toLong
+
   /** the prompt tokens not fed because a cached state held them, since the start (a measure, for tests and the bench) */
   val reusedTokens = java.util.concurrent.atomic.AtomicLong(0)
 
@@ -69,7 +74,9 @@ object Batcher:
       if job.reuse then
         val held = (job.prompt ++ sent).take(lm.length(st))
         cache = cache :+ Entry(held, st)
-        while cache.length > 1 && cache.map(_.tokens.length).sum > Batcher.prefixTokens do cache = cache.tail
+        def bytes: Long = cached.distinctBy(_.id).map(Bytes.tensor).sum
+        while cache.length > 1 && (cache.map(_.tokens.length).sum > Batcher.prefixTokens || bytes > Batcher.prefixBytes) do
+          cache = cache.tail
 
     def seq[A](xs: Vector[A ! R]): Vector[A] ! R =
       xs.foldLeft(pure(Vector.empty[A]): Vector[A] ! R)((acc, x) => acc.flatMap(v => x.map(v :+ _)))
