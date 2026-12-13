@@ -16,7 +16,7 @@ class Chat(val endpoint: String, val model: String, val grammar: Option[String] 
         "name" -> Json.str(g), "kind" -> Json.str(kind))) ++
       Chat.penalties.map((k, v) => k -> Json.num(v))
     val body = Json.obj(fields*).render
-    val resp = Post.json(endpoint + "/v1/chat/completions", body)
+    val resp = Fork.guarded(endpoint)((url, limit) => Post.json(url + "/v1/chat/completions", body, limit))
     val j = Json.fromText(resp)
     val text = j("choices").list.headOption.map(c => c("message")("content")).collect { case Json.Str(s) => s }.getOrElse("")
     val tokens = j("usage").field("completion_tokens").map(_.int).getOrElse(0)

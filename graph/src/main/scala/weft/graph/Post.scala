@@ -11,7 +11,9 @@ object Post:
   /** the same, through a restart of the service: a refused or dropped connection, an empty answer or an HTTP 5xx (a model
    * service being updated) is tried again after a pause (1 s, doubling to 15 s) for `ORCH_RETRY_SECONDS` (default 3600: a big model takes minutes to load);
    * only then it fails. An answer that is an error of the request (4xx) is not tried again */
-  def json(url: String, body: String, limit: Long = sys.env.get("ORCH_RETRY_SECONDS").flatMap(_.toIntOption).getOrElse(3600) * 1000L): String =
+  def defaultLimit: Long = sys.env.get("ORCH_RETRY_SECONDS").flatMap(_.toIntOption).getOrElse(3600) * 1000L
+
+  def json(url: String, body: String, limit: Long = defaultLimit): String =
     val start = System.currentTimeMillis()
     var pause = 1000L
     var result: Option[String] = None
