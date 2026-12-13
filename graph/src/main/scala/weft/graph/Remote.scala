@@ -46,7 +46,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
         val r = rs(i)
         val known = r.variables.map((k, v) => s"$k = $v").mkString("\n")
         val user = s"Problem:\n$problem\n\nYour step: ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
-          s"\nThe value must be ${r.expect}." + r.history
+          s"\nWrite the program; its `answer` must be ${r.expect}." + r.history
         val (text, t) = chat.ask(r.system, user, r.budget, format = Option(r.lang).filter(_.nonEmpty))
         Write.Reply(text, t)
       catch case e: Exception => Write.Reply(s"# no source: ${e.getMessage}", 0) }) }
