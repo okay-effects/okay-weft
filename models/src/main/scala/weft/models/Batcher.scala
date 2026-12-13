@@ -68,8 +68,10 @@ object Batcher:
 
   def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk, room: Int = Batcher.headroom)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
-    /** a running job: its state after the tokens fed so far, how many it has sent, and the last one (not yet fed) */
-    final case class Live(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int] = Vector.empty)
+    /** a running job: its state after the tokens fed so far, how many it has sent, the last one (not yet fed), and how
+     * many times each sent token appeared (the penalties' counts) */
+    final case class Live(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int] = Vector.empty,
+        counts: Map[Int, Int] = Map.empty)
     /** a finished sequence's state with the tokens it holds: what a later prompt that begins with them need not feed again */
     final case class Entry(tokens: Vector[Int], st: lm.State)
     var cache = Vector.empty[Entry]
@@ -88,10 +90,10 @@ object Batcher:
     def held(ls: Vector[Live]): List[T] = ls.toList.flatMap(l => lm.keep(l.st))
 
     /** a token for each row of `logits` [1, rows, vocab]: row i chosen as `rows(i)` says (a sampling, the token index, a
-     * constraint if the job has one, the tokens the job sent so far for the penalties); the rows without a constraint
+     * constraint if the job has one, the counts of the tokens it sent for the penalties); the rows without a constraint
      * ONE read for all of them, each row under a constraint its own (`Lm.constrainedPick`: the first token it allows).
      * `keepT`: what else the program needs (the states) */
-    def choose(logits: T, rows: Vector[(Sampling, Int, Option[Constraint], Vector[Int])],
+    def choose(logits: T, rows: Vector[(Sampling, Int, Option[Constraint], Map[Int, Int])],
         keepT: List[T]): Vector[Int] ! R =
       val vocab = logits.shape.dims(2).value.get.toInt
       def rowOf(i: Int): T ! R =
@@ -101,18 +103,18 @@ object Batcher:
       for
         // the constrained rows first, while `logits` is kept for the rows that follow
         picked <- seq(under.map { i =>
-          val (s, count, c, sent) = rows(i)
-          rowOf(i).flatMap(row => Lm.penalized[R](row, sent, s)
+          val (s, count, c, counts) = rows(i)
+          rowOf(i).flatMap(row => Lm.penalized[R](row, counts, s)
             .flatMap(l => Lm.constrainedPick[R](l, c.get, s, count, logits :: keepT))) })
         free <-
           if plain.isEmpty then pure(Vector.empty[Int])
           else
             for
               ts <- seq(plain.map { i =>
-                val (s, count, _, sent) = rows(i)
+                val (s, count, _, counts) = rows(i)
                 for
                   row <- rowOf(i)
-                  l <- Lm.penalized[R](row, sent, s)
+                  l <- Lm.penalized[R](row, counts, s)
                   a <- if s.temperature <= 0 then Tensor.argmax[R](l)
                     else Tensor.sample[R](l, s.temperature, s.topK, s.topP, s.seed + count)
                 yield a })
@@ -128,7 +130,8 @@ object Batcher:
 
 
     /** a job that has chosen `token` after `made` sent: ended (a stop token, or `max` sent) or running on */
-    def settle(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int]): Option[Live] ! R =
+    def settle(job: Job, st: lm.State, made: Int, token: Int, sent: Vector[Int],
+        counts: Map[Int, Int]): Option[Live] ! R =
       if job.stop.contains(token) then
         remember(job, st, sent)
         Sessions.finish[R](job.id).map(_ => None)
@@ -137,11 +140,11 @@ object Batcher:
           if made + 1 >= job.max then
             remember(job, st, sent :+ token)
             Sessions.finish[R](job.id).map(_ => None)
-          else pure(Some(Live(job, st, made + 1, token, sent :+ token))) }
+          else pure(Some(Live(job, st, made + 1, token, sent :+ token, Lm.counted(counts, token)))) }
 
-    def settleAll(rows: Vector[(Job, lm.State, Int, Int, Vector[Int])]): Vector[Live] ! R =
+    def settleAll(rows: Vector[(Job, lm.State, Int, Int, Vector[Int], Map[Int, Int])]): Vector[Live] ! R =
       rows.foldLeft(pure(Vector.empty[Live]): Vector[Live] ! R)((acc, r) =>
-        acc.flatMap(v => settle(r._1, r._2, r._3, r._4, r._5).map(o => v ++ o)))
+        acc.flatMap(v => settle(r._1, r._2, r._3, r._4, r._5, r._6).map(o => v ++ o)))
 
     /** a job whose prompt is being fed: its state after `fed` tokens of it */
     final case class Pend(job: Job, st: lm.State, fed: Int)
@@ -188,8 +191,8 @@ object Batcher:
         out <-
           if done then
             for
-              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint, Vector.empty)), lm.keep(r._2) ++ others)
-              l <- settle(p.job, r._2, 0, t.head, Vector.empty)
+              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint, Map.empty)), lm.keep(r._2) ++ others)
+              l <- settle(p.job, r._2, 0, t.head, Vector.empty, Map.empty)
             yield (rest, running ++ l)
           else pure((p.copy(st = r._2, fed = p.fed + piece.length) +: rest, running))
       yield out
@@ -199,9 +202,10 @@ object Batcher:
       for
         r <- lm.stepMany[R](running.map(_.token), running.map(_.st))
         (logits, sts) = r
-        t <- choose(logits, running.map(l => (l.job.sampling, l.made, l.job.constraint, l.sent)),
+        t <- choose(logits, running.map(l => (l.job.sampling, l.made, l.job.constraint, l.counts)),
           sts.toList.flatMap(lm.keep))
-        next <- settleAll(running.indices.toVector.map(i => (running(i).job, sts(i), running(i).made, t(i), running(i).sent)))
+        next <- settleAll(running.indices.toVector.map(i =>
+          (running(i).job, sts(i), running(i).made, t(i), running(i).sent, running(i).counts)))
       yield next
 
     def loop(pending: Vector[Pend], running: Vector[Live]): Unit ! R =

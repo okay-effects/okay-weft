@@ -13,7 +13,7 @@ class PenaltySuite extends munit.FunSuite:
     run(Throws.run(Tensor.handler[App, Failing, Vector[Float]](ReferenceBackend())(
       for
         x <- Tensor.const[App](Shape(1, 1, logits.length), logits*)
-        y <- Lm.penalized[App](x, generated, s)
+        y <- Lm.penalized[App](x, generated.foldLeft(Map.empty[Int, Int])(Lm.counted), s)
         out <- Tensor.read[App](y)
       yield out))) match
       case Right(v) => v
@@ -39,4 +39,10 @@ class PenaltySuite extends munit.FunSuite:
 
   test("an id outside the vocabulary is ignored") {
     assertEquals(apply(xs, Vector(9), Sampling(presencePenalty = 1f)), xs)
+  }
+
+  test("the counts are kept as tokens come, as many as the whole history holds") {
+    val history = Vector(2, 2, 0, 2, 5, 0)
+    assertEquals(history.foldLeft(Map.empty[Int, Int])(Lm.counted),
+      history.groupBy(identity).view.mapValues(_.size).toMap)
   }

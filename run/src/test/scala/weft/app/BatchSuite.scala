@@ -82,6 +82,26 @@ class BatchSuite extends munit.FunSuite:
         assert(b.zip(whole).takeWhile(_ == _).length >= math.min(4, whole.length))
     }
 
+  /** PENALTIES: a row's counts (the batched choose) give the tokens of the single loop, which keeps its own counts */
+  for repo <- Seq("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3.5-0.8B-MLX-4bit") do
+    Models.snapshot(repo).foreach { dir =>
+      test(s"$repo: presence and frequency penalties give the batched answer of the single run"):
+        val alone = Engine(repo, dir)
+        val prompts = questions.take(3).map(q => alone.chat.ask(q, Map("enable_thinking" -> false)).toVector).toVector
+        val s = Sampling(temperature = 0.7, seed = 11, presencePenalty = 1.5, frequencyPenalty = 0.5)
+        val expected = prompts.map(p => alone.generate(p, 32, _ => (), s, reuse = false))
+        alone.close()
+        val batch = BatchEngine(repo, dir)
+        val pool = Executors.newFixedThreadPool(prompts.length)
+        val got = prompts.map(p => pool.submit(new Callable[Vector[Int]]:
+          def call(): Vector[Int] = batch.generate(p, 32, _ => (), s, reuse = false))).map(_.get())
+        batch.close(); pool.shutdown()
+        val agree = got.zip(expected).map((g, e) => g.zip(e).takeWhile(_ == _).length)
+        println(s"$repo penalties: tokens equal to the single run: ${agree.mkString(", ")}")
+        agree.zip(expected).foreach((a, e) =>
+          assert(a >= math.min(2, e.length), s"only $a tokens agree: $got vs $expected"))
+    }
+
   /** GROWING KEY BUFFERS: a sequence is given room for its prompt and a little more, and the buffers grow as the answer
    * does; the tokens are those of a sequence given room for all of them at once (300 tokens: past 256, so one growth) */
   for repo <- Seq("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3.5-0.8B-MLX-4bit") do

@@ -65,9 +65,9 @@ trait Lm:
     /** UNDER A CONSTRAINT (`Lm.constrainedPick`): the draw is the first token the constraint allows */
     def constrained(logits: T, st: State, i: Int, c: Constraint): Int ! R =
       Lm.constrainedPick[R](logits, c, sampling, i, keep(st) ++ pinned)
-    /** a token for the logits, with the penalties of everything generated so far (`seen`) taken off first */
-    def chosen(logits: T, st: State, i: Int, seen: Vector[Int]): Int ! R =
-      Lm.penalized[R](logits, seen, sampling).flatMap { l =>
+    /** a token for the logits, with the penalties of everything generated so far (`counts`) taken off first */
+    def chosen(logits: T, st: State, i: Int, counts: Map[Int, Int]): Int ! R =
+      Lm.penalized[R](logits, counts, sampling).flatMap { l =>
         if constraint.isDefined then constrained(l, st, i, constraint.get)
         else
           for
@@ -80,7 +80,8 @@ trait Lm:
     // guesses are verified greedily on the raw logits: with penalties the choice is not that argmax
     val speculating = (guess > 0 || drafts > 0) && sampling.temperature <= 0 && canVerify && constraint.isEmpty &&
       sampling.presencePenalty == 0f && sampling.frequencyPenalty == 0f
-    def loop(count: Int, token: Int, st: State, acc: Vector[Int]): (Vector[Int], State) ! R =
+    def loop(count: Int, token: Int, st: State, acc: Vector[Int],
+        counts: Map[Int, Int]): (Vector[Int], State) ! R =
       if stop.contains(token) then pure((acc, st))
       else
         emit(token).flatMap { _ =>
@@ -95,19 +96,21 @@ trait Lm:
               for
                 ids <- Tensor.ids[R](Shape(1, 1), token)
                 r <- step[R](ids, st1, pinned)
-                t <- chosen(r._1, r._2, count, kept)
-                out <- loop(count + 1, t, r._2, kept)
+                t <- chosen(r._1, r._2, count, counts)
+                out <- loop(count + 1, t, r._2, kept, Lm.counted(counts, t))
               yield out
-            if guesses.nonEmpty then verify(count, token, guesses, st, kept)
+            if guesses.nonEmpty then verify(count, token, guesses, st, kept, counts)
             else if speculating && drafts > 0 && canDraft && max - count - 1 > 0 then
               // nothing in the text to guess from: the model's own head guesses
               draft[R](st, token, math.min(drafts, max - count - 1), pinned).flatMap { (g, st1) =>
                 val gs = g.takeWhile(!stop.contains(_))
-                if gs.isEmpty then plain(st1) else verify(count, token, gs, st1, kept) }
+                if gs.isEmpty then plain(st1) else verify(count, token, gs, st1, kept, counts) }
             else plain(st) }
     // the token and its guesses fed in one pass; the model's own choice at each position says how many guesses were right.
     // A state is a value: the old one is still there to feed again just the right ones when some were wrong
-    def verify(count: Int, token: Int, guesses: Vector[Int], st: State, kept: Vector[Int]): (Vector[Int], State) ! R =
+    // guesses run only when no penalty is set (`speculating`), so `counts` goes on unchanged
+    def verify(count: Int, token: Int, guesses: Vector[Int], st: State, kept: Vector[Int],
+        counts: Map[Int, Int]): (Vector[Int], State) ! R =
       for
         ids <- Tensor.ids[R](Shape(1, 1 + guesses.length), (token +: guesses)*)
         r <- stepAll[R](ids, st, keep(st) ++ pinned)
@@ -125,7 +128,7 @@ trait Lm:
               s2 <- step[R](again, st, pinned)
             yield s2._2
         _ <- accepted.foldLeft(pure(()): Unit ! R)((a, t) => a.flatMap(_ => emit(t)))
-        out <- loop(count + right + 1, p(right), next, kept ++ accepted)
+        out <- loop(count + right + 1, p(right), next, kept ++ accepted, counts)
       yield out
     for
       state <- from.fold(fresh[R]((rest.length + max + 255) / 256 * 256, extra))(pure(_))
@@ -143,8 +146,8 @@ trait Lm:
       ids <- Tensor.ids[R](Shape(1, last.length), last*)
       r <- step[R](ids, fed, pinned)
       _ = { checkpoint(r._2); pinned = extra ++ keep(r._2) }
-      first <- chosen(r._1, r._2, 0, Vector.empty)
-      out <- loop(1, first, r._2, Vector.empty)
+      first <- chosen(r._1, r._2, 0, Map.empty)
+      out <- loop(1, first, r._2, Vector.empty, Lm.counted(Map.empty, first))
     yield out
 
 object Lm:
@@ -154,17 +157,22 @@ object Lm:
   /** the prompt in pieces of at most `prefillChunk` (never none: the last one makes the first token) */
   def pieces(rest: Vector[Int]): List[Vector[Int]] = rest.grouped(prefillChunk).toList
 
+  /** how many times each generated token appeared, after one more `t` (the penalties' counts, kept as tokens come so
+   * a step does not scan the whole history again) */
+  def counted(counts: Map[Int, Int], t: Int): Map[Int, Int] = counts.updated(t, counts.getOrElse(t, 0) + 1)
+
   /** THE LOGITS WITH OPENAI'S PENALTIES for what was generated: a token that appeared loses `presencePenalty` once and
-   * `frequencyPenalty` per occurrence. No penalty set: the logits as they are, no node added. The vocabulary-sized
-   * vector is built on the host, so a run with penalties pays one upload a step */
-  def penalized[R[_]](logits: T, generated: Vector[Int], s: Sampling)(
+   * `frequencyPenalty` per occurrence. `counts` is `counted` over the tokens generated so far. No penalty set: the
+   * logits as they are, no node added. The vocabulary-sized vector is built on the host, so a run with penalties pays
+   * one upload a step; keeping it on the device would need it kept through every sweep (a state the loops do not
+   * carry) for a gain only a penalty-using run pays */
+  def penalized[R[_]](logits: T, counts: Map[Int, Int], s: Sampling)(
       using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
     val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
-    if (s.presencePenalty == 0f && s.frequencyPenalty == 0f) || vocab <= 0 then pure(logits)
+    if (s.presencePenalty == 0f && s.frequencyPenalty == 0f) || vocab <= 0 || counts.isEmpty then pure(logits)
     else
       val loss = Array.fill(vocab)(0f)
-      generated.groupBy(identity).foreach((t, ts) =>
-        if t >= 0 && t < vocab then loss(t) -= s.presencePenalty + s.frequencyPenalty * ts.size)
+      counts.foreach((t, c) => if t >= 0 && t < vocab then loss(t) -= s.presencePenalty + s.frequencyPenalty * c)
       for
         x <- if logits.ty.dtype == DType.F32 then pure(logits) else Tensor.cast[R](logits, DType.F32)
         p <- Tensor.const[R](Shape(vocab), loss.toSeq*)
