@@ -13,7 +13,8 @@ class Chat(val endpoint: String, val model: String, val grammar: Option[String] 
       "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
         Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
       format.orElse(grammar).map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"),
-        "name" -> Json.str(g), "kind" -> Json.str(kind)))
+        "name" -> Json.str(g), "kind" -> Json.str(kind))) ++
+      Chat.penalties.map((k, v) => k -> Json.num(v))
     val body = Json.obj(fields*).render
     val resp = Post.json(endpoint + "/v1/chat/completions", body)
     val j = Json.fromText(resp)
@@ -167,6 +168,13 @@ object RemotePlanner:
         if merged.nodes.size > Planning.maxNodes then plan else merged   // over the cap: no extension
 
 object Chat:
+  /** THE SAMPLING PENALTIES sent with every request, OpenAI's fields: `ORCH_PRESENCE_PENALTY` (a token's logit less this
+   * once it has been made) and `ORCH_FREQUENCY_PENALTY` (less this for each time). Unset: not sent, the gateway's own
+   * (its models.json) holds. A greedy 4B repeats itself into a token limit (`out of tokens`): the penalties are for that */
+  def penalties: Seq[(String, Double)] =
+    Seq("presence_penalty" -> "ORCH_PRESENCE_PENALTY", "frequency_penalty" -> "ORCH_FREQUENCY_PENALTY")
+      .flatMap((field, env) => sys.env.get(env).flatMap(_.toDoubleOption).map(field -> _))
+
   /** THE PLAN GRAMMAR IS ASKED OF EVERY PLANNER (SPEC §17.6): an endpoint that knows it (Weft) decodes under it, the
    * others ignore the field - so a model need not be named `weft/...` to get it */
   def grammarFor(model: String): Option[String] = Some("plan")
