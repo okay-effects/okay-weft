@@ -129,13 +129,21 @@ object Solver:
               // THREE PROGRAMS, written independently (the first greedy, two drawn), RUN by a machine, their values voted: the
               // machine is exact, the program is the model's, and one program is one chance for a slip
               val goal = str(o, "goal")
-              val rs = writers.indices.map { i =>
-                val node = Node(Id(s"s${step}p$i"), Kind.Derive, goal, Nil, Schema.Text, 1500, How.Tool("prog"))
-                var out: Option[Result] = None
-                val th = Thread(new Runnable { def run(): Unit =
-                  out = Some(try weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), writers(i)).head
-                    catch case e: Exception => Result(node.id, Status.Failed, Value.Absent, Nil, 0, s"error: ${e.getMessage}")) })
-                th.start(); (th, () => out.get) }.map((th, get) => { th.join(); get() })
+              def write(ws: Vector[RemoteExec], tag: String): Vector[Result] =
+                ws.indices.map { i =>
+                  val node = Node(Id(s"s${step}$tag$i"), Kind.Derive, goal, Nil, Schema.Text, 1500, How.Tool("prog"))
+                  var out: Option[Result] = None
+                  val th = Thread(new Runnable { def run(): Unit =
+                    out = Some(try weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), ws(i)).head
+                      catch case e: Exception => Result(node.id, Status.Failed, Value.Absent, Nil, 0, s"error: ${e.getMessage}")) })
+                  th.start(); (th, () => out.get) }.map((th, get) => { th.join(); get() }).toVector
+              val first = write(writers, "p")
+              // the small writer could not agree on a program (every one failed, or no two gave the same value): the thinker, a
+              // model that can write the harder ones (a dynamic program), writes two more, and all the values are voted
+              def agreeing(rs: Vector[Result]) = rs.filter(r => r.status != Status.Failed && r.value != Value.Absent)
+                .groupBy(r => Hybrid.canon(r.value)).values.map(_.size).maxOption.getOrElse(0)
+              val rs = if agreeing(first) >= 2 || coder.model == thinker.model then first
+                else first ++ write(Vector(new RemoteExec(thinker, problem), new RemoteExec(thinker.at(0.5), problem)), "t")
               tokens += rs.map(_.tokens).sum
               val ok = rs.filter(r => r.status != Status.Failed && r.value != Value.Absent)
               val groups = ok.groupBy(r => Hybrid.canon(r.value)).toList.sortBy(-_._2.size)
