@@ -29,3 +29,11 @@ class SolverSuite extends munit.FunSuite:
     assertEquals(Hybrid.canon(Value.Str(fallback(ns))), "276")
     assertEquals(Hybrid.canon(Value.Str(fallback(Vector(Note(1, "think", "q", Value.Num(5), ""))))), "5")
   }
+
+  test("a tie of witnesses goes to the earliest compute; a value two computes both wrote beats a single one") {
+    val tie = Vector(Note(1, "compute", "g", Value.Num(3950), "1 of 3", 1), Note(2, "compute", "g", Value.Num(100), "1 of 3", 1))
+    assertEquals(Hybrid.canon(Value.Str(fallback(tie))), "3950")
+    val twice = Vector(Note(1, "compute", "g", Value.Num(7), "1 of 3", 1), Note(2, "compute", "g", Value.Num(9), "1 of 3", 1),
+      Note(3, "compute", "g", Value.Num(9), "1 of 3", 1))
+    assertEquals(Hybrid.canon(Value.Str(fallback(twice))), "9")
+  }

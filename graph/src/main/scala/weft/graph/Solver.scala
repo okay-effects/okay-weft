@@ -71,10 +71,15 @@ object Solver:
 
   final case class Run(answer: String, steps: Vector[Note], tokens: Int, ending: String)
 
-  /** no answer chosen: the value the machine's programs agreed on most (the latest of the best), else what the notes agree on */
+  /** no answer chosen: the value the machine's programs agreed on most (the most witnesses, a tie to the earliest), else what the notes agree on */
   def fallback(ns: Vector[Note]): String =
     val exact = ns.filter(n => n.instrument == "compute" && n.value != Value.Absent)
-    if exact.nonEmpty then Hybrid.text(exact.maxBy(n => (n.agree, n.step)).value)
+    // a value counts every program that wrote it, in every compute (the same value from two computes is two witnesses); a tie goes
+    // to the EARLIEST (a later compute was asked with the first's answer in its question: it is not independent)
+    if exact.nonEmpty then
+      val byValue = exact.groupBy(n => Hybrid.canon(n.value))
+      val best = byValue.values.maxBy(g => (g.map(_.agree).sum, -g.map(_.step).min))
+      Hybrid.text(best.minBy(_.step).value)
     else Hybrid.decide(ns.reverse.map(n => n.instrument -> n.value).toList).answer
 
   /** one problem: the controller picks instruments until it answers or the caps are met */
