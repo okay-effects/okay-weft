@@ -46,7 +46,8 @@ object Solver:
       |  model reasoning: for counting, a simulation, number theory or an exhaustive search they can agree and both be wrong (a
       |  slip in the same formula), so there at least one route must be a compute. Do not spend steps for nothing.
       |- a rounding the problem allows is a tolerance, not a target: answer with the computed value as it stands (at least 4
-      |  significant digits), never rounded harder than the problem says (15.517 stays 15.517, not 16).
+      |  significant digits), never rounded harder than the problem says (15.517 stays 15.517, not 16). Copy a note's value digit for digit,
+      |  the decimal point included (a note that says 0.49 is answered 0.49, not 49), unless the problem asks another unit.
       |Answer with the value alone (a number, or the word asked for).""".stripMargin
 
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
