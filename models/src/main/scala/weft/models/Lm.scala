@@ -185,18 +185,39 @@ object Lm:
   def constrainedPick[R[_]](logits: T, c: Constraint, sampling: Sampling, i: Int, keepAll: List[T])(
       using In[Tensor, R], In[Throws % ShapeError, R]): Int ! R =
     val vocab = logits.shape.dims.last.value.map(_.toInt).getOrElse(0)
-    def ranked(n: Int): Vector[(Int, Float)] ! R =
-      if n >= vocab then Tensor.read[R](logits).map(v => v.zipWithIndex.map((x, j) => (j, x)))
+    /** the candidates as two primitive arrays (token ids, their logits): the whole vocabulary is 248k of them, and
+     * boxed pairs for each, a step, a row made tens of MB of garbage that the collector let the heap grow for */
+    def ranked(n: Int): (Array[Int], Array[Float]) ! R =
+      if n >= vocab then Tensor.read[R](logits).map(v => (Array.range(0, v.length), v.toArray))
       else
         for
           idx <- Tensor.topK[R](logits, n)
           vals <- Tensor.takeAlong[R](logits, idx)
           is <- Tensor.readInts[R](idx)
           vs <- Tensor.read[R](vals)
-        yield is.zip(vs)
+        yield (is.toArray, vs.toArray)
+    /** the positions by logit, largest first, the smaller position first among equals: one primitive sort of keys
+     * (the logit's bits ordered, then the position) */
+    def order(vs: Array[Float]): Array[Long] =
+      val keys = Array.tabulate(vs.length) { p =>
+        val b = java.lang.Float.floatToIntBits(vs(p))
+        val asc = if b < 0 then ~b else b | Int.MinValue
+        (((~asc).toLong & 0xFFFFFFFFL) << 32) | p.toLong }
+      java.util.Arrays.sort(keys)
+      keys
     def viable(n: Int): Vector[(Int, Float)] ! R =
-      ranked(n).flatMap { cands =>
-        val ok = cands.sortBy((j, x) => (-x, j)).iterator.filter((j, _) => c.allows(j)).take(40).toVector
+      ranked(n).flatMap { (ids, vs) =>
+        val keys = order(vs)
+        val found = Vector.newBuilder[(Int, Float)]
+        var have = 0
+        var k = 0
+        while have < 40 && k < keys.length do
+          val p = (keys(k) & 0xFFFFFFFFL).toInt
+          if c.allows(ids(p)) then
+            found += ((ids(p), vs(p)))
+            have += 1
+          k += 1
+        val ok = found.result()
         if ok.nonEmpty || n >= vocab then pure(ok) else viable(math.min(if n < 2048 then 2048 else vocab, vocab)) }
     for
       ok <- viable(math.min(64, vocab))
