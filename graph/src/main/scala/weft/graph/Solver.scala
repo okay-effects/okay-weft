@@ -45,6 +45,8 @@ object Solver:
       |- answer as soon as the result is solid: two routes agree, or one exact computation. A think and a verify are both a
       |  model reasoning: for counting, a simulation, number theory or an exhaustive search they can agree and both be wrong (a
       |  slip in the same formula), so there at least one route must be a compute. Do not spend steps for nothing.
+      |- a rounding the problem allows is a tolerance, not a target: answer with the computed value as it stands (at least 4
+      |  significant digits), never rounded harder than the problem says (15.517 stays 15.517, not 16).
       |Answer with the value alone (a number, or the word asked for).""".stripMargin
 
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
