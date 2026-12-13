@@ -89,6 +89,7 @@ object Solver:
   def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, problem: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
+    var pushed = false
     var result: Option[Run] = None
     val writers = Vector(coder, coder.at(0.5), coder.at(0.8)).map(new RemoteExec(_, problem))
     val planned = new RemoteExec(thinker, problem)
@@ -106,7 +107,12 @@ object Solver:
           case Right(o) => str(o, "do") match
             case "answer" =>
               val v = str(o, "value")
-              finish(v, if ns.nonEmpty then "answered" else "answered unaided")
+              // a number no machine has computed is one model's reasoning (two of them can agree and both slip): once, the
+              // controller is told to run a compute before it answers
+              if !pushed && v.trim.toDoubleOption.isDefined && !ns.exists(_.instrument == "compute") then
+                pushed = true
+                told = "\n(No compute has run: a number from reasoning alone can be wrong even when two reasonings agree. Run a compute for it, then answer.)\n"
+              else finish(v, if ns.nonEmpty then "answered" else "answered unaided")
             case kind @ ("think" | "verify") =>
               val goal = if kind == "think" then str(o, "goal")
                 else s"Solve the problem from scratch by a DIFFERENT method than the claim `${str(o, "claim")}` came from, and say what you get."
