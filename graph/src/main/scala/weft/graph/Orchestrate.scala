@@ -38,6 +38,10 @@ object Planning:
       |THE ANSWER MUST REST ON A PROOF: somewhere in what it depends on (or itself, when it votes) there is a check
       |node or a vote node - a chain of model steps ending in the answer is refused. A check verifies a step; a vote
       |takes two independent routes to the same quantity.
+      |WHEN UNSURE, the smallest accepted plan is two exact routes of the same number and a vote (no model check needed):
+      |{"nodes":[{"id":"r1","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"<the expression one way>"},
+      |{"id":"r2","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"<the same quantity another way>"},
+      |{"id":"ans","kind":"answer","how":"vote","deps":["r1","r2"],"schema":"number","goal":""}]}
       |A "prog" node computes by itself everything it is told: put ALL the numbers and the final question in its
       |goal, so that its value is the answer's value (a unit conversion or rounding asked for is part of the goal);
       |do not split one computation between prog and calc.
