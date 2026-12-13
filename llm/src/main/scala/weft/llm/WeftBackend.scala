@@ -32,6 +32,11 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     pool.shutdown()
     mlx.shutdown()
 
+  /** the characters of each token, decoded once for the engine: a grammar asks for them over thousands of tokens at every
+   * step of every request, and each decode (and a table of them a request) was megabytes of garbage a step */
+  private val tokenTexts = java.util.concurrent.ConcurrentHashMap[Int, String]()
+  private def tokenText(t: Int): String = tokenTexts.computeIfAbsent(t, k => engine.chat.tokenizer.decode(Vector(k)))
+
   private def prompt(ask: Ask): Vector[Int] =
     val kwargs = Map[String, Any]("enable_thinking" -> ask.thinking, "preserve_thinking" -> true)
     engine.chat.prompt(Ask.systemFirst(ask.messages), ask.tools, kwargs).toVector
@@ -51,7 +56,7 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     /** `response_format: {"type": "weft_grammar", "name": "plan"}` (SPEC §17.6) or `"prog"` (§17.8): the grammar of
      * that name decodes the answer; the plan's `kind` is the answer's kind */
     private val grammar: () => Option[weft.Constraint] = () =>
-      def text(t: Int): String = engine.chat.tokenizer.decode(Vector(t))
+      def text(t: Int): String = tokenText(t)
       val kind = ask.format.flatMap(f => f.field("kind")).map(_.string).getOrElse("")
       ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar")).flatMap { f =>
         f.field("name").map(_.string).getOrElse("") match

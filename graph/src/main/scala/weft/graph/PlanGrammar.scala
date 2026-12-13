@@ -202,8 +202,8 @@ object PlanGrammar:
  * kind (see `PlanGrammar.start`) */
 final class PlanConstraint(text: Int => String, stops: Set[Int], want: String = "") extends Constraint:
   private var mode: PlanGrammar.Mode = PlanGrammar.start(want)
-  private val cache = scala.collection.mutable.HashMap.empty[Int, String]
-  private def chars(t: Int): String = cache.getOrElseUpdate(t, try text(t) catch case _: Exception => "")
+  /** `text` is the caller's to make cheap (the backend decodes each token once): no table of strings a constraint */
+  private def chars(t: Int): String = try text(t) catch case _: Exception => ""
 
   /** the mode after a token's characters, or none */
   private def through(t: Int): Option[PlanGrammar.Mode] =
