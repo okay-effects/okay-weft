@@ -38,6 +38,12 @@ class SolverSuite extends munit.FunSuite:
     assertEquals(Solver.unrounded(Value.Str("16"), Vector.empty), Value.Str("16"))
   }
 
+  test("a rounding the problem allows is hidden from the program writer") {
+    assertEquals(RemoteExec.unallowed("What current flows, in mA? Answer with the number, 2 significant digits are enough."),
+      "What current flows, in mA? Answer with the number.")
+    assertEquals(RemoteExec.unallowed("Answer with the number (2% tolerance)."), "Answer with the number (2% tolerance).")
+  }
+
   test("a tie of witnesses goes to the earliest compute; a value two computes both wrote beats a single one") {
     val tie = Vector(Note(1, "compute", "g", Value.Num(3950), "1 of 3", 1), Note(2, "compute", "g", Value.Num(100), "1 of 3", 1))
     assertEquals(Hybrid.canon(Value.Str(fallback(tie))), "3950")

@@ -45,7 +45,9 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
       out(i) = try
         val r = rs(i)
         val known = r.variables.map((k, v) => s"$k = $v").mkString("\n")
-        val user = s"Problem:\n$problem\n\nYour step (a hint, possibly wrong, from whoever steers: if it names a formula, check it against the problem, and write the program the problem calls for): ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
+        // a program computes the value in full: a rounding the problem allows ("2 significant digits are enough") is
+        // taken away from what the writer reads, or the 4B prints 16.0 for 15.517
+        val user = s"Problem:\n${RemoteExec.unallowed(problem)}\n\nYour step (a hint, possibly wrong, from whoever steers: if it names a formula, check it against the problem, and write the program the problem calls for): ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
           s"\nWrite the program; its `answer` must be ${r.expect}." + r.history
         val (text, t) = chat.ask(r.system, user, r.budget, format = Option(r.lang).filter(_.nonEmpty))
         Write.Reply(text, t)
@@ -195,6 +197,10 @@ object Chat:
     else new Chat(endpoint, model)
 
 object RemoteExec:
+  /** the problem without the rounding it allows */
+  def unallowed(problem: String): String =
+    problem.replaceAll("(?i),?\\s*(\\w+) (significant digits|decimal places) (is|are) enough", "")
+
   /** the value a reply gives by a schema; `Absent` when it gives none */
   def read(text: String, s: Schema): Value =
     val tail = text.linesIterator.toList.reverse.find(_.trim.toLowerCase.startsWith("answer:")).map(_.trim.drop(7).trim).getOrElse(text.trim)
