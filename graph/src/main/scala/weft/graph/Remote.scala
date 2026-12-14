@@ -87,7 +87,12 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
           else s"- ${r.id} = ${show(r.value)}" }.mkString("\n")
         val user = s"Problem:\n$problem\n\nYour step: ${n.goal}\n" + (if known.nonEmpty then s"\nKnown results:\n$known\n" else "") +
           s"\n${ask(n.schema)}"
-        val (text, tokens) = chat.ask(system, user, n.budget)
+        // a finite answer is a symbol of the formal side: the gateway decodes only the schema's options
+        val (format, kind) = n.schema match
+          case Schema.Choice(os) if os.nonEmpty && os.forall(o => o.nonEmpty && !o.contains(",")) =>
+            (Some("options"), os.mkString(","))
+          case _ => (None, "")
+        val (text, tokens) = chat.ask(system, user, n.budget, kind, format)
         val value = read(text, n.schema)
         val status = (n.kind, value) match
           case (Kind.Check, Value.Str(s)) if s.equalsIgnoreCase("no") => Status.Refuted
@@ -97,7 +102,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
 
   private def ask(s: Schema): String = s match
     case Schema.Number(u) => s"End with 'Answer: <a number${if u.nonEmpty then s" in $u" else ""}>'."
-    case Schema.Choice(os) => s"End with 'Answer: <one of ${os.mkString(", ")}>'."
+    case Schema.Choice(os) => s"Reply with exactly one of: ${os.mkString(", ")} - nothing else, no 'Answer:' line."
     case Schema.Text => "End with 'Answer: <your answer>'."
 
   private def show(v: Value): String = if v == Value.Absent then "(none)" else Value.text(v)

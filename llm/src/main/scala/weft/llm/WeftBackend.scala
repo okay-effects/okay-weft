@@ -53,8 +53,9 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
     @volatile private var endAt = 0L
     private val began = System.nanoTime()
     private val s = ask.sampling
-    /** `response_format: {"type": "weft_grammar", "name": "plan"}` (SPEC §17.6) or `"prog"` (§17.8): the grammar of
-     * that name decodes the answer; the plan's `kind` is the answer's kind */
+    /** `response_format: {"type": "weft_grammar", "name": "plan"}` (SPEC §17.6), `"prog"` (§17.8) or `"options"`:
+     * the grammar of that name decodes the answer; the plan's `kind` is the answer's kind, the options' are its
+     * symbols (comma separated) */
     private val grammar: () => Option[weft.Constraint] = () =>
       def text(t: Int): String = tokenText(t)
       val kind = ask.format.flatMap(f => f.field("kind")).map(_.string).getOrElse("")
@@ -62,6 +63,9 @@ final class WeftBackend(open: () => Generator) extends Llm.Backend:
         f.field("name").map(_.string).getOrElse("") match
           case "plan" => Some(weft.graph.PlanConstraint(text, engine.stops, kind))
           case "prog" => Some(weft.graph.ProgConstraint(text, engine.stops))
+          case "options" =>
+            val os = kind.split(",", -1).toVector.filter(_.nonEmpty)
+            if os.isEmpty then None else Some(weft.graph.OptionsConstraint(text, engine.stops, os))
           case _ => None
       }
     private val sampling = WeftBackend.sampling(s)

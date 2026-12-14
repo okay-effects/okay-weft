@@ -48,6 +48,10 @@ object Planning:
       |Use "model" nodes only to READ the problem (extract a quantity, choose a formula); use "calc" for ALL
       |arithmetic once the numbers are known. For a HARD quantity give two independent routes (different methods,
       |neither resting on the other) and a "vote" node over them: a vote needs at least two routes.
+      |A READER is a "model" node with schema choice:a,b,c: it reads the problem and says ONE of them, and the endpoint
+      |decodes ONLY those (it cannot say anything else), so the symbol is sure. Use one to fix a reading, a formula or
+      |a route; the nodes after it use the picked value as $id (in a prog goal it is a string variable, in a model
+      |goal it is context), then a check or a vote, then the answer.
       |
       |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
       |{"nodes":[{"id":"margin","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the margin per unit: selling price 40 minus unit cost 25"},
