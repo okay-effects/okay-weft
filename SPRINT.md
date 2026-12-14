@@ -106,4 +106,9 @@ resident Qwen4; they wait for each other.
 - [x] The `prog` grammar: `ProgGrammar` beside `PlanGrammar` (a `GrammarMode`), name "prog" in `response_format`
   (`Write.Request.lang`, `Chat.ask`, `WeftBackend`, `PlanPort` by name). 9375a98 + f02ceb6. Smoke on :8091 (Qwen3.5-4B,
   one task, ORCH_PLANS/ORCH_TRACE in a temp dir): 3 nodes, a prog node, Answered 7716 (expected 7716).
+- [x] THE READER's first slice: `OptionsGrammar` (SPEC §17.6) - a finite Choice decoded only among its schema's
+  options, name "options" with the symbols in `kind` (`Chat.request`, `WeftBackend`, `PlanPort`), sent for every
+  Choice node; the planner's reader recipe (options are the answers themselves). ddecd07 + 8719e02 + 7a2ce06.
+  Smoke on :8091: two readers in a plan, each exactly one option, vote -> answer. Next: a trained reader, and a
+  plan check that a reader's symbol fits what rests on it (a placeholder choice failed its number node).
 - [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
