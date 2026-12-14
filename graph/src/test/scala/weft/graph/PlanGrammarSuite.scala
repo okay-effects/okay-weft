@@ -75,6 +75,18 @@ class PlanGrammarSuite extends munit.FunSuite:
     assertEquals(Planning.fallback("12*12=?", "num").check(Planning.limits), Nil)
   }
 
+  test("the grammar writes a route: a reader, its candidates, the one it names") {
+    val text =
+      """{"nodes":[{"id":"rd","kind":"derive","how":"model","deps":[],"schema":"choice:c","goal":"which route"},
+        |{"id":"c","kind":"check","how":"model","deps":[],"schema":"choice:yes,no","goal":"is it right"},
+        |{"id":"rt","kind":"derive","how":"route","deps":["rd","c"],"schema":"number","goal":""},
+        |{"id":"ans","kind":"answer","how":"pick","deps":["c","rt"],"schema":"text","goal":""}]}""".stripMargin
+        .replace("\n", "")
+    assert(walkable(text))
+    val p = PlanJson.parse(text).fold(e => fail(e), identity)
+    assertEquals(p.check(Limits(minLevels = 2)), Nil, p.check(Limits(minLevels = 2)).mkString("; "))
+  }
+
   test("the grammar writes only votes of independent routes and goals with words") {
     val a = """{"id":"a","kind":"derive","how":"model","deps":[],"schema":"number","goal":"route one"}"""
     val bFree = """{"id":"b","kind":"derive","how":"model","deps":[],"schema":"number","goal":"route two"}"""
@@ -126,9 +138,9 @@ class PlanGrammarSuite extends munit.FunSuite:
       """{"id":"a2","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the cost"},""" +
       """{"id":"b","kind":"answer","how":"vote","deps":["a","a2"],"schema":"number","goal":""}]}"""
     assert(!refused(voted))
-    // a check before it is the proof a calc answer needs
+    // a check before it is the proof a calc answer needs (the check's symbol is no number: the calc does not use it)
     val checked = chain.replace("""{"id":"b","kind":"answer","how":"calc","deps":["a"]""",
       """{"id":"c","kind":"check","how":"model","deps":["a"],"schema":"choice:yes,no","goal":"is it right"},""" +
-        """{"id":"b","kind":"answer","how":"calc","deps":["c"]""").replace("$a*2", "$c*2")
+        """{"id":"b","kind":"answer","how":"calc","deps":["c","a"]""")
     assert(!refused(checked))
   }

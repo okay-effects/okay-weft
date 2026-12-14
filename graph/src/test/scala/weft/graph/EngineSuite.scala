@@ -79,6 +79,32 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(why(Plan(Vector(node("b", Kind.Derive)))), List(Violation.NoAnswer))
     assertEquals(why(plan, Limits(minLevels = 5)), List(Violation.TooFewLevels(3, 5)))
     assertEquals(why(Plan(Vector(node("a", Kind.Answer), node("a", Kind.Derive)))), List(Violation.Duplicate(id("a"))))
+    // a reader's symbols read as a number: no option is one
+    val reader = node("rd", Kind.Derive, schema = Schema.Choice(List("a", "b")))
+    val taker = node("t", Kind.Derive, List("rd"), how = How.Code("pick"))
+    val read = Plan(Vector(reader, taker, node("a", Kind.Answer, List("t"))))
+    assert(read.check(Limits()).exists(_.isInstanceOf[Violation.ChoiceNotNumber]))
+    val numeric = node("rn", Kind.Derive, schema = Schema.Choice(List("1", "2")))
+    val readOk = Plan(Vector(numeric, taker.copy(deps = List(id("rn"))), node("a", Kind.Answer, List("t"))))
+    assert(!readOk.check(Limits()).exists(_.isInstanceOf[Violation.ChoiceNotNumber]), "an option that is a number")
+    // a route's reader names the candidates it depends on
+    val two = node("rd2", Kind.Derive, schema = Schema.Choice(List("x", "y")))
+    val route = node("rt", Kind.Derive, List("rd2", "x", "y"), how = How.Code("route"))
+    val routed = Plan(Vector(two, node("x", Kind.Derive), node("y", Kind.Derive), route,
+      node("ans", Kind.Answer, List("rt"))))
+    assert(!routed.check(Limits()).exists(_.isInstanceOf[Violation.BadRoute]))
+    val short = routed.copy(nodes = routed.nodes.map(n => if n.id == id("rt") then n.copy(deps = List(id("rd2"), id("x"))) else n))
+    assert(short.check(Limits()).exists(_.isInstanceOf[Violation.BadRoute]), "y is no dep of the route")
+  }
+
+  test("a route sends on the dep its symbol names") {
+    val rs = Vector(Result(id("x"), Status.Proved, Value.Num(1), Nil, 0, ""),
+      Result(id("y"), Status.Proved, Value.Str("2"), Nil, 0, ""))
+    val y = RemoteExec.routed(id("rt"), "y", rs, Schema.Number(""))
+    assertEquals((y.status, y.value), (Status.Proved, Value.Num(2.0)))
+    val none = RemoteExec.routed(id("rt"), "z", rs, Schema.Number(""))
+    assertEquals(none.status, Status.Failed)
+    assert(none.trace.contains("no route `z`"), none.trace)
   }
 
   test("after a level the orchestrator may extend the plan; an extension the rules refuse is dropped and counted") {
@@ -183,7 +209,7 @@ class EngineSuite extends munit.FunSuite:
     assertEquals(raw.check(Limits()), Nil)   // a fallback chain of thought is not held to it
     val checked = Plan(Vector(node("b1", Kind.Derive),
       node("c", Kind.Check, List("b1"), schema = Schema.Choice(List("yes", "no"))),
-      node("a", Kind.Answer, List("c"), how = How.Code("pick"))))
+      node("a", Kind.Answer, List("c"), how = How.Code("pick"), schema = Schema.Text)))
     assertEquals(checked.check(proof), Nil)
     // a vote anywhere in what the answer rests on proves it, even through a merge
     val voted = Plan(Vector(node("b1", Kind.Derive), node("b2", Kind.Derive),

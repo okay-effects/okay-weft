@@ -36,7 +36,7 @@ object PlanJson:
             case "model" => How.Model("executor")
             case "orchestrator" => How.Model("orchestrator")
             case t if Exact.standard(t).isDefined => How.Tool(t)
-            case h @ ("vote" | "pick") => How.Code(h)
+            case h @ ("vote" | "pick" | "route") => How.Code(h)
             case h => throw new IllegalArgumentException(s"unknown how `$h`")
           val schema = n.field("schema") match
             case None => Schema.Text

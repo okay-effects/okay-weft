@@ -81,6 +81,10 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
         last.fold(Result(n.id, Status.Failed, Value.Absent, Nil, 0, "no dependency"))(r =>
           Result(n.id, if r.status == Status.Failed then Status.Failed else Status.Proved, n.schema.coerce(r.value),
             Nil, 0, s"picked ${r.id}"))
+      case How.Code("route") =>
+        val reader = n.deps.headOption.flatMap(j.inputs.get)
+        val symbol = reader.map(_.value).collect { case Value.Str(s) => s.trim }.getOrElse("")
+        RemoteExec.routed(n.id, symbol, n.deps.drop(1).flatMap(j.inputs.get).toVector, n.schema)
       case How.Code(_) =>
         val vs = n.deps.flatMap(j.inputs.get).filter(_.status != Status.Failed).map(_.value)
         val chosen = vote(vs.toVector)
@@ -219,6 +223,13 @@ object RemoteExec:
   /** the problem without the rounding it allows */
   def unallowed(problem: String): String =
     problem.replaceAll("(?i),?\\s*(\\w+) (significant digits|decimal places) (is|are) enough", "")
+
+  /** a route's result: the candidate `symbol` names, as the route's schema wants it; a failure says what was there */
+  def routed(id: Id, symbol: String, candidates: Vector[Result], schema: Schema): Result =
+    candidates.find(_.id.value == symbol).fold(Result(id, Status.Failed, Value.Absent, Nil, 0,
+      s"no route `$symbol` among ${candidates.map(_.id).mkString(", ")}"))(r =>
+      Result(id, if r.status == Status.Failed then Status.Failed else Status.Proved, schema.coerce(r.value), Nil, 0,
+        s"routed to ${r.id}"))
 
   /** the value a reply gives by a schema; `Absent` when it gives none */
   def read(text: String, s: Schema): Value =

@@ -64,6 +64,13 @@ object PlanGrammar:
         val id = c == '$' || (inId && ((c.isLower && c < 128) || c.isDigit || c == '_'))
         Some(Text(len + 1, minLen, k, if c.isLetter && !id then letters + 1 else letters, id, needLetter))
 
+  /** the symbols of a choice schema, closed by a quote: the text is kept, for the rules that later read them */
+  private final case class Options(buf: String, k: String => Mode) extends Mode:
+    def next(c: Char): Option[Mode] =
+      if c == '"' then (if buf.nonEmpty then Some(k(buf)) else None)
+      else if c == '\\' || c < ' ' || c == '�' || buf.length >= maxGoal then None
+      else Some(Options(buf + c, k))
+
   /** an arithmetic expression over `vars` (the node's dependencies), closed by a quote; after `maxExpr` characters only
     * what leads to the end is allowed */
   private final case class Expr(len: Int, depth: Int, where: Expr.Where, vars: Vector[String], k: () => Mode) extends Mode:
@@ -101,9 +108,9 @@ object PlanGrammar:
     case object After extends Where
     def apply(vars: Vector[String], k: () => Mode): Mode = new Expr(0, 0, Operand(false), vars, k)
 
-  /** the plan so far: the nodes written, each with the ids it rests on and whether it is a proof (a check or a vote,
-    * itself or among what it rests on) */
-  private final case class Written(id: String, deps: Vector[String], proof: Boolean)
+  /** the plan so far: the nodes written, each with the ids it rests on, whether it is a proof (a check or a vote,
+    * itself or among what it rests on), and the symbols of a choice schema (none for another) */
+  private final case class Written(id: String, deps: Vector[String], proof: Boolean, options: Vector[String] = Vector.empty)
 
   private def Node(written: Vector[Written], want: String): Mode =
     Lit("""{"id":"""" , () => Ident("", written.map(_.id), id => nodeBody(written, id, want)))
@@ -129,15 +136,43 @@ object PlanGrammar:
       if kind == "answer" then (if written.exists(_.proof) then Vector("calc", "vote", "pick") else Vector("vote"))
       else if written.isEmpty then "model" +: Exact.standard.names
       else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
-    // a vote needs two routes that do not rest on each other
-    val hows = if votePossible(written) then base else base.filterNot(_ == "vote")
+    // a vote needs two routes that do not rest on each other; a route needs a reader whose symbols are all written
+    val hows0 = if votePossible(written) then base else base.filterNot(_ == "vote")
+    val hows = if kind != "answer" && written.exists(routeable(written, _)) then hows0 :+ "route" else hows0
     Lit(""","how":"""", () => Pick("", hows.map(h => (s"""$h"""" , () => afterHow(written, id, kind, h, want)))))
 
   private def afterHow(written: Vector[Written], id: String, kind: String, how: String, want: String): Mode =
-    val needs = if how == "vote" then 2 else if kind == "answer" || how == "pick" then 1 else 0
-    // a non-vote answer must have a proof among its dependencies
-    val prove = kind == "answer" && how != "vote"
-    Lit(""","deps":[""", () => deps(written, id, kind, how, Vector.empty, needs, prove, want))
+    if how == "route" then Lit(""","deps":[""", () => routeDeps(written, id, kind, want))
+    else
+      val needs = if how == "vote" then 2 else if kind == "answer" || how == "pick" then 1 else 0
+      // a non-vote answer must have a proof among its dependencies
+      val prove = kind == "answer" && how != "vote"
+      Lit(""","deps":[""", () => deps(written, id, kind, how, Vector.empty, needs, prove, want))
+
+  /** a reader whose symbols are all nodes written: a route may name it */
+  private def routeable(written: Vector[Written], r: Written): Boolean =
+    r.options.nonEmpty && r.options.forall(o => written.exists(_.id == o))
+
+  /** a choice's symbols as a number (its options are numbers, or it has no symbols) */
+  private def numeric(d: Written): Boolean =
+    d.options.isEmpty || d.options.exists(o => o.trim.toDoubleOption.isDefined)
+
+  /** a route's dependencies: the reader first, then each of its symbols (all written, in any order) */
+  private def routeDeps(written: Vector[Written], id: String, kind: String, want: String): Mode =
+    val readers = written.filter(routeable(written, _))
+    Pick("", readers.map(r => (s""""${r.id}"""", () => routeChoices(written, r, Vector.empty, id, kind, want))))
+
+  private def routeChoices(written: Vector[Written], reader: Written, chosen: Vector[String], id: String, kind: String,
+      want: String): Mode =
+    val rest = reader.options.filterNot(chosen.contains)
+    val lead = ","  // the reader is already written
+    val items = rest.map(o => (s"""$lead"$o"""", () => routeChoices(written, reader, chosen :+ o, id, kind, want)))
+    val close =
+      if rest.isEmpty then
+        Vector(("]", () => afterDeps(written, id, kind, "route", reader +: chosen.flatMap(c => written.find(_.id == c)),
+          want)))
+      else Vector.empty
+    Pick("", close ++ items)
 
   /** the dependencies: earlier ids, each once; at least `min` of them, one a proof when `prove`; a vote's routes
     * independent of each other */
@@ -166,19 +201,25 @@ object PlanGrammar:
 
   private def afterDeps(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[Written],
       want: String): Mode =
-    def after: () => Mode = () => afterSchema(written, id, kind, how, deps, want)
-    val options = schemas(kind, want).map {
-      case "choice:" => ("choice:", () => Text(0, 1, after))
-      case s => (s, after)
+    def after(options: Vector[String]): () => Mode = () => afterSchema(written, id, kind, how, deps, want, options)
+    // a number out of a choice needs an option that is a number
+    val numberOk = !(how == "pick" || how == "vote") || deps.forall(numeric)
+    val options = schemas(kind, want).filter(o => o != "number\"" || numberOk).map {
+      case "choice:" =>
+        ("choice:", () => Options("", s =>
+          afterSchema(written, id, kind, how, deps, want, s.split(",").toVector.map(_.trim).filter(_.nonEmpty))))
+      case s => (s, after(Vector.empty))
     }
     Lit(""","schema":"""", () => Pick("", options))
 
   private def afterSchema(written: Vector[Written], id: String, kind: String, how: String, deps: Vector[Written],
-      want: String): Mode =
-    val done = Written(id, deps.map(_.id), kind == "check" || how == "vote" || deps.exists(_.proof))
+      want: String, options: Vector[String]): Mode =
+    val done = Written(id, deps.map(_.id), kind == "check" || how == "vote" || deps.exists(_.proof), options)
     val end: () => Mode = () => closeNode(written :+ done, kind, want)
     Lit(""","goal":"""", () => how match
-      case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) => Expr(deps.map(_.id), end)
+      // a calc's variables are the deps a number can come from: a choice only when its symbols are numbers
+      case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) =>
+        Expr(deps.filter(d => d.options.isEmpty || numeric(d)).map(_.id), end)
       case "model" => Text(0, 3, end, needLetter = true)
       case t if Exact.standard(t).isDefined => Text(0, 3, end, needLetter = t == "prog")
       case _ => Lit("\"", end))

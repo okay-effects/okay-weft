@@ -54,6 +54,9 @@ object Planning:
       |Use one to fix a reading, a formula or a route; a node after it uses the picked value as $id (pick passes it on,
       |a number schema reads a number out of it; a prog goal takes it as a variable, a model goal as context), then a
       |check or a vote, then the answer.
+      |A ROUTE node (how route) sends on the result of ONE of its deps: its first dep is a reader whose options are the
+      |ids of the others, and its value is the one the symbol names (the others run too, only the named one is passed
+      |on). Use it when the reading decides which subagent's work counts.
       |
       |Example, problem "A shop sells at 40 with unit cost 25 and fixed costs 30000; units to break even?":
       |{"nodes":[{"id":"margin","kind":"derive","how":"model","deps":[],"schema":"number","goal":"the margin per unit: selling price 40 minus unit cost 25"},

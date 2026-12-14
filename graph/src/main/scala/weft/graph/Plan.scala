@@ -115,6 +115,11 @@ enum Violation:
   /** the answer `node` rests on no check and no vote: `on` are the steps it takes its value from, none of them a
    * proof */
   case UnprovedAnswer(node: Id, on: List[Id])
+  /** a node reads a choice's symbol as a number (a calc using it, a pick or a vote into a number schema) and no option
+   * is a number */
+  case ChoiceNotNumber(reader: Id, node: Id, options: List[String])
+  /** a route is not a symbol of its reader among the nodes it depends on: `why` says which */
+  case BadRoute(node: Id, why: String)
 
 /** a DAG of nodes */
 final case class Plan(nodes: Vector[Node]):
@@ -171,7 +176,7 @@ final case class Plan(nodes: Vector[Node]):
     // step that carries its own words rather than only pointing at its dependencies
     val many = limits.maxNodes.filter(nodes.size > _).map(cap => Violation.TooManyNodes(nodes.size, cap)).toList
     val blank = nodes.collect { case n if n.kind != Kind.Answer && n.how != How.Code("vote") &&
-      n.how != How.Code("pick") && n.goal.trim.isEmpty => Violation.NoGoal(n.id) }.toList
+      n.how != How.Code("pick") && n.how != How.Code("route") && n.goal.trim.isEmpty => Violation.NoGoal(n.id) }.toList
     // a goal that names a dependency but says nothing about it ("$a"): no word outside the $ids
     val pointed = nodes.collect { case n if n.kind == Kind.Derive && n.deps.nonEmpty &&
       (n.how.isInstanceOf[How.Model] || n.how == How.Tool("prog")) &&
@@ -183,5 +188,33 @@ final case class Plan(nodes: Vector[Node]):
     val dependent = votes.flatMap(n => n.deps.combinations(2).collect {
       case List(a, b) if rests(a).contains(b) || rests(b).contains(a) =>
         Violation.DependentVote(n.id, a, b) }).toList
+    // A READER'S SYMBOLS FIT WHO READS THEM: a number taken from a choice needs an option that is a number
+    def isNum(s: String): Boolean = s.trim.toDoubleOption.isDefined
+    val misfit = nodes.flatMap { r => r.schema match
+      case Schema.Choice(os) if !os.exists(isNum) =>
+        nodes.filter(_.deps.contains(r.id)).flatMap { d =>
+          val asNumber = (d.schema.isInstanceOf[Schema.Number] &&
+            (d.how == How.Code("pick") || d.how == How.Code("vote"))) ||
+            (d.how == How.Tool("calc") && Plan.names(d.goal, r.id))
+          if asNumber then List(Violation.ChoiceNotNumber(r.id, d.id, os)) else Nil }
+      case _ => Nil }
+    // A ROUTE runs one of its deps by the symbol its reader gives: the options are the ids of the candidates
+    val badRoutes = nodes.filter(_.how == How.Code("route")).flatMap { n =>
+      val candidates = n.deps.drop(1)
+      n.deps.headOption.flatMap(byId.get) match
+        case None => List(Violation.BadRoute(n.id, "no dependency"))
+        case Some(r) => r.schema match
+          case Schema.Choice(os) =>
+            val missing = os.filterNot(o => candidates.exists(_.value == o))
+            if candidates.isEmpty then List(Violation.BadRoute(n.id, "no candidate after the reader"))
+            else if missing.nonEmpty then List(Violation.BadRoute(n.id, s"no node ${missing.mkString(", ")}"))
+            else Nil
+          case s => List(Violation.BadRoute(n.id, s"the first is $s, not a choice"))
+    }
     dup ++ unknown ++ cyclic ++ over ++ selfAnswer ++ none ++ shallow ++ unproved ++ exprs ++ many ++ blank ++
-      pointed ++ weak ++ dependent
+      pointed ++ weak ++ dependent ++ misfit ++ badRoutes
+
+object Plan:
+  /** `goal` names the id `id` as a variable ($id) */
+  private[graph] def names(goal: String, id: Id): Boolean =
+    ("""\$""" + java.util.regex.Pattern.quote(id.value) + """(?!\w)""").r.findFirstIn(goal).isDefined
