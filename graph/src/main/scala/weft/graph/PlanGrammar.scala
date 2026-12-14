@@ -34,6 +34,10 @@ object PlanGrammar:
   /** one of several texts (none a prefix of another), then what that one leads to */
   private final case class Pick(typed: String, options: Vector[(String, () => Mode)]) extends Mode:
     def next(c: Char): Option[Mode] =
+      // every option starts with what is typed: a character no option continues with is turned away without building anything
+      val at = typed.length
+      if !options.exists(o => o._1.length > at && o._1.charAt(at) == c) then None else step(c)
+    private def step(c: Char): Option[Mode] =
       val t = typed + c
       options.filter(_._1.startsWith(t)) match
         case Vector() => None
@@ -209,7 +213,16 @@ final class PlanConstraint(text: Int => String, stops: Set[Int], want: String = 
   private def through(t: Int): Option[PlanGrammar.Mode] =
     val s = chars(t)
     if s.isEmpty then None
-    else s.foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c)))
+    else
+      var m: PlanGrammar.Mode = mode
+      var i = 0
+      var alive = true
+      while alive && i < s.length do
+        m.next(s.charAt(i)) match
+          case Some(n) => m = n
+          case None => alive = false
+        i += 1
+      if alive then Some(m) else None
 
   def allows(t: Int): Boolean = if stops.contains(t) then mode.done else !mode.done && through(t).isDefined
   def commit(t: Int): Unit = if !stops.contains(t) then through(t).foreach(m => mode = m)
