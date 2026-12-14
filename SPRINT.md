@@ -109,6 +109,12 @@ resident Qwen4; they wait for each other.
 - [x] THE READER's first slice: `OptionsGrammar` (SPEC §17.6) - a finite Choice decoded only among its schema's
   options, name "options" with the symbols in `kind` (`Chat.request`, `WeftBackend`, `PlanPort`), sent for every
   Choice node; the planner's reader recipe (options are the answers themselves). ddecd07 + 8719e02 + 7a2ce06.
-  Smoke on :8091: two readers in a plan, each exactly one option, vote -> answer. Next: a trained reader, and a
-  plan check that a reader's symbol fits what rests on it (a placeholder choice failed its number node).
+  Smoke on :8091: two readers in a plan, each exactly one option, vote -> answer.
+- [x] The reader's symbol USED, and checked: `Plan.check` refuses a number taken from a choice with no numeric option
+  (a calc naming it, a pick or vote into a number schema) and a route whose reader names no dependency; `how route`
+  sends on the candidate its reader names (PlanJson, RemoteExec.routed). The plan grammar keeps the options of each
+  node written, writes a route only of an eligible reader and all its symbols, and leaves a non-numeric choice out of
+  a calc's variables. 043ed69. EngineSuite + PlanGrammarSuite cover them.
+- [ ] Next: a smoke of a route plan on :8091; then a trained reader (a LoRA over one domain, measured against the
+  untrained model).
 - [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
