@@ -9,13 +9,7 @@ class Chat(val endpoint: String, val model: String, val grammar: Option[String] 
     val tap: Option[(String, String, String) => Unit] = None, val temperature: Double = 0):
   def ask(system: String, user: String, maxTokens: Int, kind: String = "",
       format: Option[String] = None): (String, Int) =
-    val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(temperature), "max_tokens" -> Json.num(maxTokens),
-      "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
-        Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
-      format.orElse(grammar).map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"),
-        "name" -> Json.str(g), "kind" -> Json.str(kind))) ++
-      Chat.penalties.map((k, v) => k -> Json.num(v))
-    val body = Json.obj(fields*).render
+    val body = request(system, user, maxTokens, kind, format)
     val resp = Fork.guarded(endpoint)((url, limit) => Post.json(url + "/v1/chat/completions", body, limit))
     val j = Json.fromText(resp)
     val text = j("choices").list.headOption.map(c => c("message")("content")).collect { case Json.Str(s) => s }.getOrElse("")
@@ -23,6 +17,18 @@ class Chat(val endpoint: String, val model: String, val grammar: Option[String] 
     val reply = text.split("</think>").last.trim
     tap.foreach(_(system, user, reply))
     (reply, tokens)
+
+  /** the body of a request: the model, the sampling, the messages, and the grammar when one is asked - by name, with
+   * `kind` (the plan's answer kind, the options' symbols) */
+  def request(system: String, user: String, maxTokens: Int, kind: String = "",
+      format: Option[String] = None): String =
+    val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(temperature), "max_tokens" -> Json.num(maxTokens),
+      "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
+        Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
+      format.orElse(grammar).map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"),
+        "name" -> Json.str(g), "kind" -> Json.str(kind))) ++
+      Chat.penalties.map((k, v) => k -> Json.num(v))
+    Json.obj(fields*).render
 
   /** the same model, every exchange handed to `f` (system, user, reply) */
   def tapped(f: (String, String, String) => Unit): Chat = new Chat(endpoint, model, grammar, Some(f), temperature)
