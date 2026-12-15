@@ -138,7 +138,7 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
   not tok/s. Done when: both numbers on the same 5 tasks.
 - [ ] **3. A mark at the roles' shared system prompt** (okay-mlx / mlx-scala): the roles differ but share ~335 tokens;
   make the cache take them always, not only on a lucky order.
-- [ ] **4. Planning improvements from data**: after 8–10 tasks, split failures by stage (planning / budget / executor /
+- [ ] **4. Planning improvements from data** (all35 first run 36/39; the 3 wrong were writer defects, fixed same day, rerun 3/3; full rerun on the final version running 2026-12-15 evening: runs/all35.*): after 8–10 tasks, split failures by stage (planning / budget / executor /
   voting), compare with Qwen4 CoT 35/39 and agentic 37–38/39; fix the biggest stage; RESULTS.md + memory.
 - [ ] **5. Early exit statistics**: how often the two level-1 programs disagree (so greedy runs as third); if nearly
   always, the saving is small.
