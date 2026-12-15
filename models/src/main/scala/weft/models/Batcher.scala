@@ -66,6 +66,13 @@ object Batcher:
   /** the prompt tokens not fed because a cached state held them, since the start (a measure, for tests and the bench) */
   val reusedTokens = java.util.concurrent.atomic.AtomicLong(0)
 
+  /** the jobs that took the state of a prompt being fed, the same as theirs, instead of feeding it again (`n` answers to
+   * one prompt: the prompt is read once), since the start */
+  val twinJobs = java.util.concurrent.atomic.AtomicLong(0)
+
+  /** twins on or off (`WEFT_BATCH_TWINS=0` off): to compare the answers with and without them */
+  @volatile var twinsOn: Boolean = sys.env.get("WEFT_BATCH_TWINS").forall(_ != "0")
+
   def serve[R[_]](lm: Lm, chunk: Int = Batcher.chunk, room: Int = Batcher.headroom)(
       using In[Tensor, R], In[Throws % ShapeError, R], In[Sessions, R]): Unit ! R =
     /** a running job: its state after the tokens fed so far, how many it has sent, the last one (not yet fed), and how
@@ -146,8 +153,9 @@ object Batcher:
       rows.foldLeft(pure(Vector.empty[Live]): Vector[Live] ! R)((acc, r) =>
         acc.flatMap(v => settle(r._1, r._2, r._3, r._4, r._5, r._6).map(o => v ++ o)))
 
-    /** a job whose prompt is being fed: its state after `fed` tokens of it */
-    final case class Pend(job: Job, st: lm.State, fed: Int)
+    /** a job whose prompt is being fed: its state after `fed` tokens of it, and its TWINS: the jobs with the same prompt
+     * that came while it was fed, which feed nothing and take the state it reaches */
+    final case class Pend(job: Job, st: lm.State, fed: Int, twins: Vector[Job] = Vector.empty)
     def pinned(ps: Vector[Pend]): List[T] = ps.toList.flatMap(p => lm.keep(p.st))
 
     /** the longest prefix of `job`'s prompt a cached state holds (at least one token is left to feed); the entry leaves the
@@ -159,10 +167,27 @@ object Batcher:
         cache.iterator.map(e => e -> e.tokens.zip(job.prompt).takeWhile(_ == _).length.min(last)).filter(_._2 > 0).toVector
           .sortBy(-_._2).iterator.flatMap((e, c) => lm.cut(e.st, c).map(s => (e, s, c))).nextOption()
 
-    /** the jobs that came, each with a state: a cached one that holds the start of its prompt, else one for no tokens */
-    def enter(jobs: List[Job], running: Vector[Live]): Vector[Pend] ! R =
-      jobs.foldLeft(pure(Vector.empty[Pend]): Vector[Pend] ! R)((acc, job) =>
-        acc.flatMap(v => reusable(job) match
+    /** the jobs that came, each with a state: a cached one that holds the start of its prompt, else one for no tokens. A
+     * job whose prompt is the very prompt of one still being fed (those waiting, or that came before it in this round) is
+     * its twin: the one it joins is returned changed. Returns the waiting ones and the new ones */
+    def enter(jobs: List[Job], running: Vector[Live], waiting: Vector[Pend]): (Vector[Pend], Vector[Pend]) ! R =
+      type Both = (Vector[Pend], Vector[Pend])
+      jobs.foldLeft(pure((waiting, Vector.empty[Pend])): Both ! R)((both, job) =>
+        both.flatMap { (old, v) =>
+          def same(p: Pend): Boolean = p.job.prompt.length == job.prompt.length && p.job.prompt == job.prompt
+          val inOld = if Batcher.twinsOn then old.indexWhere(same) else -1
+          val inNew = if Batcher.twinsOn then v.indexWhere(same) else -1
+          if inOld >= 0 then
+            Batcher.twinJobs.incrementAndGet()
+            pure((old.updated(inOld, old(inOld).copy(twins = old(inOld).twins :+ job)), v))
+          else if inNew >= 0 then
+            Batcher.twinJobs.incrementAndGet()
+            pure((old, v.updated(inNew, v(inNew).copy(twins = v(inNew).twins :+ job))))
+          else entered(job, running, v).map(v2 => (old, v2)) })
+
+    /** one job that came, as a pending one (a cached state that holds the start of its prompt, else a fresh one) */
+    def entered(job: Job, running: Vector[Live], v: Vector[Pend]): Vector[Pend] ! R =
+        reusable(job) match
           case Some((e, s, c)) =>
             cache = cache.filterNot(_ eq e)
             Batcher.reusedTokens.addAndGet(c)
@@ -172,7 +197,7 @@ object Batcher:
             // client that asks for 34000 tokens of thinking is not paid 1 GB of key buffers at once — nor are the other
             // rows, which a batched step grows to the largest one's
             lm.fresh[R](((job.prompt.length + math.min(job.max, room) + 255) / 256) * 256, held(running) ++ pinned(v))
-              .map(st => v :+ Pend(job, st, 0))))
+              .map(st => v :+ Pend(job, st, 0))
 
     /** CHUNKED PREFILL: the next `chunk` tokens of the first waiting prompt, one round of the running sequences between
      * two chunks (a long prompt stalls the others for a chunk, not for the whole prompt). The last chunk gives the
@@ -190,10 +215,20 @@ object Batcher:
         done = p.fed + piece.length >= p.job.prompt.length
         out <-
           if done then
-            for
-              t <- choose(r._1, Vector((p.job.sampling, 0, p.job.constraint, Map.empty)), lm.keep(r._2) ++ others)
-              l <- settle(p.job, r._2, 0, t.head, Vector.empty, Map.empty)
-            yield (rest, running ++ l)
+            // the job and its twins each draw a first token from the same logits, and go on with the one state (a state is
+            // a value: a step makes a new one, so they do not disturb each other)
+            def first(js: Vector[Job], acc: Vector[Live]): Vector[Live] ! R =
+              js.headOption match
+                case None => pure(acc)
+                case Some(job) =>
+                  val more = js.tail.nonEmpty
+                  for
+                    t <- choose(r._1, Vector((job.sampling, 0, job.constraint, Map.empty)),
+                      lm.keep(r._2) ++ others ++ (if more then List(r._1) else Nil))
+                    l <- settle(job, r._2, 0, t.head, Vector.empty, Map.empty)
+                    out <- first(js.tail, acc ++ l)
+                  yield out
+            first(p.job +: p.twins, Vector.empty).map(ls => (rest, running ++ ls))
           else pure((p.copy(st = r._2, fed = p.fed + piece.length) +: rest, running))
       yield out
 
@@ -213,8 +248,8 @@ object Batcher:
         case None => pure(())
         case Some(jobs) =>
           for
-            entered <- enter(jobs, running)
-            queue = pending ++ entered
+            came <- enter(jobs, running, pending)
+            queue = came._1 ++ came._2
             moved <- if queue.isEmpty then pure((queue, running)) else advance(queue, running)
             (waiting, running1) = moved
             _ <- Sessions.pin[R](pinned(waiting) ++ cached)

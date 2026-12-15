@@ -125,3 +125,41 @@ class BatchSuite extends munit.FunSuite:
         assert(whole.exists(_.length > 256), s"no answer passes the first 256 positions: ${whole.map(_.length)}")
         agree.zip(whole).foreach((a, w) => assert(a >= math.min(w.length, 24), s"differ at $a: $grown vs $whole"))
     }
+
+  /** TWINS: `n` answers to one prompt read the prompt once. Three requests with the same prompt, at once: two of them are
+   * twins (they fed nothing), each answers as the prompt alone does; with draws of their own they differ */
+  for repo <- Seq("mlx-community/Qwen3-0.6B-4bit", "mlx-community/Qwen3.5-0.8B-MLX-4bit") do
+    Models.snapshot(repo).foreach { dir =>
+      test(s"$repo: requests with one prompt read it once and answer as it does alone"):
+        val alone = Engine(repo, dir)
+        val p = alone.chat.ask("Write two sentences about a lighthouse keeper.", Map("enable_thinking" -> false)).toVector
+        val expected = alone.generate(p, 40, _ => (), Sampling.greedy, reuse = false)
+        alone.close()
+        val batch = BatchEngine(repo, dir)
+        // the same prompt on its own in the batch: what the twins must give (a near tie may turn against the single run)
+        val single = batch.generate(p, 40, _ => (), Sampling.greedy)
+        val pool = Executors.newFixedThreadPool(3)
+        def run(s: Sampling): Vector[Vector[Int]] =
+          val gate = new java.util.concurrent.CountDownLatch(1)
+          val fs = (1 to 3).map(i => pool.submit(new Callable[Vector[Int]]:
+            def call(): Vector[Int] = { gate.await(); batch.generate(p, 40, _ => (), s.copy(seed = s.seed + 1000 * i)) }))
+          gate.countDown()
+          fs.map(_.get()).toVector
+        val before = Batcher.twinJobs.get
+        val greedy = run(Sampling.greedy)
+        val twins = Batcher.twinJobs.get - before
+        Batcher.twinsOn = false
+        val apart = run(Sampling.greedy)
+        Batcher.twinsOn = true
+        val drawn = run(Sampling(temperature = 0.9f))
+        batch.close()
+        pool.shutdown()
+        println(s"$repo: twins $twins; greedy tokens equal to the batch alone: " +
+          greedy.map(g => g.zip(single).takeWhile(_ == _).length).mkString(", ") + s" of ${single.length}; to the single run: " +
+          greedy.map(g => g.zip(expected).takeWhile(_ == _).length).mkString(", ") + s" of ${expected.length}")
+        println(s"$repo: three at once, no twins: equal to the twins: ${apart.map(_ == greedy.head).mkString(", ")}; to the batch alone: " +
+          apart.map(g => g.zip(single).takeWhile(_ == _).length).mkString(", "))
+        assert(twins >= 1, s"no request took another's prompt ($twins)")
+        greedy.foreach(g => assert(g.zip(single).takeWhile(_ == _).length >= math.min(2, single.length), s"$g vs $single"))
+        assert(drawn.distinct.length >= 2, s"three draws gave one text: $drawn")
+    }
