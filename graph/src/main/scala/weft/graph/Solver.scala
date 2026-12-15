@@ -155,13 +155,27 @@ object Solver:
                     out = Some(try weft.graph.Run.level(Vector(Job(node, Map.empty, 0)), ws(i)).head
                       catch case e: Exception => Result(node.id, Status.Failed, Value.Absent, Nil, 0, s"error: ${e.getMessage}")) })
                   th.start(); (th, () => out.get) }.map((th, get) => { th.join(); get() }).toVector
-              val first = write(writers, "p")
+              // ONE LEVEL of k programs for the goal through one writer: its requests are the same, so they go as one request
+              // for k answers (`Chat.askMany`) and the gateway runs them side by side
+              def level(w: RemoteExec, k: Int, tag: String): Vector[Result] =
+                val jobs = (0 until k).toVector.map(i =>
+                  Job(Node(Id(s"s${step}$tag$i"), Kind.Derive, goal, Nil, Schema.Text, 1500, How.Tool("prog")), Map.empty, 0))
+                try weft.graph.Run.level(jobs, w)
+                catch case e: Exception =>
+                  jobs.map(j => Result(j.node.id, Status.Failed, Value.Absent, Nil, 0, s"error: ${e.getMessage}"))
+              // `ORCH_WRITERS=3`: the three at once (greedy, two drawn), as before; by default two drawn programs first, in one
+              // request, and a third (the greedy one) only when the two do not agree: at most 2 sequences at the gateway at a time
+              val threeAtOnce = sys.env.get("ORCH_WRITERS").contains("3")
+              val first = if threeAtOnce then write(writers, "p") else level(writers(1), 2, "p")
               // the small writer could not agree on a program (every one failed, or no two gave the same value): the thinker, a
               // model that can write the harder ones (a dynamic program), writes two more, and all the values are voted
               def agreeing(rs: Vector[Result]) = rs.filter(r => r.status != Status.Failed && r.value != Value.Absent)
                 .groupBy(r => Hybrid.canon(r.value)).values.map(_.size).maxOption.getOrElse(0)
-              val rs = if agreeing(first) >= 2 || coder.model == thinker.model then first
-                else first ++ write(Vector(new RemoteExec(thinker, problem), new RemoteExec(thinker.at(0.5), problem)), "t")
+              val second = if threeAtOnce || agreeing(first) >= 2 then first else first ++ level(writers(0), 1, "q")
+              val rs = if agreeing(second) >= 2 || coder.model == thinker.model then second
+                else if threeAtOnce then
+                  second ++ write(Vector(new RemoteExec(thinker, problem), new RemoteExec(thinker.at(0.5), problem)), "t")
+                else second ++ level(new RemoteExec(thinker.at(0.5), problem), 2, "t")
               tokens += rs.map(_.tokens).sum
               val ok = rs.filter(r => r.status != Status.Failed && r.value != Value.Absent)
               val groups = ok.groupBy(r => Hybrid.canon(r.value)).toList.sortBy(-_._2.size)

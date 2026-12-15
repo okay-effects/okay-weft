@@ -18,15 +18,33 @@ class Chat(val endpoint: String, val model: String, val grammar: Option[String] 
     tap.foreach(_(system, user, reply))
     (reply, tokens)
 
+  /** `n` ANSWERS TO ONE PROMPT IN ONE REQUEST (OpenAI's `n`): the gateway starts them together, so a batching backend
+   * steps them side by side and the model's weights are read once for all of them, where n requests at once are n
+   * sequences each asking for its own. The request's tokens are given to the first answer. A gateway that ignores `n`
+   * answers once: the rest are asked singly. `ORCH_SAMPLES=0`: n requests, as before */
+  def askMany(system: String, user: String, maxTokens: Int, n: Int, kind: String = "",
+      format: Option[String] = None): Vector[(String, Int)] =
+    if n <= 1 || !Chat.samples then Vector.fill(math.max(n, 1))(()).map(_ => ask(system, user, maxTokens, kind, format))
+    else
+      val body = request(system, user, maxTokens, kind, format, n)
+      val resp = Fork.guarded(endpoint)((url, limit) => Post.json(url + "/v1/chat/completions", body, limit))
+      val j = Json.fromText(resp)
+      val texts = j("choices").list.map(c => c("message")("content")).collect { case Json.Str(s) => s.split("</think>").last.trim }
+      val tokens = j("usage").field("completion_tokens").map(_.int).getOrElse(0)
+      texts.foreach(r => tap.foreach(_(system, user, r)))
+      val got = texts.take(n).zipWithIndex.map((r, i) => (r, if i == 0 then tokens else 0))
+      got ++ Vector.fill(n - got.length)(()).map(_ => ask(system, user, maxTokens, kind, format))
+
   /** the body of a request: the model, the sampling, the messages, and the grammar when one is asked - by name, with
-   * `kind` (the plan's answer kind, the options' symbols) */
+   * `kind` (the plan's answer kind, the options' symbols); `n` answers when more than one is asked */
   def request(system: String, user: String, maxTokens: Int, kind: String = "",
-      format: Option[String] = None): String =
+      format: Option[String] = None, n: Int = 1): String =
     val fields = Seq("model" -> Json.str(model), "temperature" -> Json.num(temperature), "max_tokens" -> Json.num(maxTokens),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("system"), "content" -> Json.str(system)),
         Json.obj("role" -> Json.str("user"), "content" -> Json.str(user)))) ++
       format.orElse(grammar).map(g => "response_format" -> Json.obj("type" -> Json.str("weft_grammar"),
         "name" -> Json.str(g), "kind" -> Json.str(kind))) ++
+      (if n > 1 then Seq("n" -> Json.num(n)) else Seq.empty) ++
       Chat.penalties.map((k, v) => k -> Json.num(v))
     Json.obj(fields*).render
 
@@ -48,17 +66,19 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
   /** the sources the engine asks for (`Write`): one model call each, a level's at once */
   def ask(rs: Vector[Write.Request]): Vector[Write.Reply] =
     val out = new Array[Write.Reply](rs.length)
-    val ts = rs.indices.map { i => Thread(new Runnable { def run(): Unit =
-      out(i) = try
-        val r = rs(i)
+    // requests that are the same ask (a level of programs for one step) go as ONE request for n answers
+    val groups = rs.indices.groupBy(i => rs(i)).values.toVector.map(_.sorted)
+    val ts = groups.map { is => Thread(new Runnable { def run(): Unit =
+      try
+        val r = rs(is.head)
         val known = r.variables.map((k, v) => s"$k = $v").mkString("\n")
         // a program computes the value in full: a rounding the problem allows ("2 significant digits are enough") is
         // taken away from what the writer reads, or the 4B prints 16.0 for 15.517
         val user = s"Problem:\n${RemoteExec.unallowed(problem)}\n\nYour step (a hint, possibly wrong, from whoever steers: if it names a formula, check it against the problem, and write the program the problem calls for): ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
           s"\nWrite the program; its `answer` must be ${r.expect}." + r.history
-        val (text, t) = chat.ask(r.system, user, r.budget, format = Option(r.lang).filter(_.nonEmpty))
-        Write.Reply(text, t)
-      catch case e: Exception => Write.Reply(s"# no source: ${e.getMessage}", 0) }) }
+        val answers = chat.askMany(r.system, user, r.budget, is.length, format = Option(r.lang).filter(_.nonEmpty))
+        is.zip(answers).foreach { case (i, (text, t)) => out(i) = Write.Reply(text, t) }
+      catch case e: Exception => is.foreach(i => out(i) = Write.Reply(s"# no source: ${e.getMessage}", 0)) }) }
     ts.foreach(_.start())
     ts.foreach(_.join())
     out.toVector
@@ -183,6 +203,9 @@ object RemotePlanner:
         if merged.nodes.size > Planning.maxNodes then plan else merged   // over the cap: no extension
 
 object Chat:
+  /** `ORCH_SAMPLES=0` turns `n` in one request off (n requests at once, as before) */
+  def samples: Boolean = sys.env.get("ORCH_SAMPLES").forall(_ != "0")
+
   /** THE SAMPLING PENALTIES sent with every request, OpenAI's fields: `ORCH_PRESENCE_PENALTY` (a token's logit less this
    * once it has been made) and `ORCH_FREQUENCY_PENALTY` (less this for each time). Unset: not sent, the gateway's own
    * (its models.json) holds. A greedy 4B repeats itself into a token limit (`out of tokens`): the penalties are for that */
