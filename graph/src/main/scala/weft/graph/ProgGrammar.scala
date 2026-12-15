@@ -169,7 +169,10 @@ object ProgGrammar:
       case _ => ok(simple ::: List(semiLoop))
     }))
     case Tok.NL => ok(NLT)
-    case _ => ok(Nil)
+    // a statement ends at its line (`Prog.parse` would take `a b` for two statements, so prose "parsed": a model that
+    // had finished its program went on writing sentences, and the grammar allowed them to the token limit)
+    case Tok.End => ok(Nil)
+    case _ => None
   }
 
   private lazy val simple: List[F] = List(On {
@@ -541,7 +544,7 @@ object ProgGrammar:
         if c == ' ' then
           if spaces < 4 * (level + 1) then Some(copy(spaces = spaces + 1)) else None
         else if c == '\n' then Some(copy(spaces = 0))  // a blank line: the lexer skips it
-        else if c == '#' then Some(copy(cur = Cur.Comment))
+        else if c == '#' then None   // no comments: free text the grammar cannot bound (a model rambled in one to the limit)
         else if spaces % 4 != 0 then None
         else
           val t = spaces / 4
@@ -620,7 +623,7 @@ object ProgGrammar:
       if feed(st, Tok.Op(".")).isDefined || feed(st, Tok.Num("0")).isDefined then Some(Cur.Dot) else None
     else if c == '"' || c == '\'' then
       if feed(st, Tok.Str("")).isDefined then Some(Cur.Str(c, "", false)) else None
-    else if c == '#' then if feed(st, Tok.NL).isDefined then Some(Cur.Comment) else None
+    else if c == '#' then None
     else
       val ops = allOps.filter(o => feed(st, Tok.Op(o)).isDefined)
       val from = ops.filter(_.startsWith(c.toString))

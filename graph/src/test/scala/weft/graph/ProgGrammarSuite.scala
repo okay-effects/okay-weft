@@ -95,3 +95,16 @@ class ProgGrammarSuite extends munit.FunSuite:
     val (inside, _) = at("if x:\n")
     assert(!inside.done, "a block header with no body is no place to stop")
   }
+
+  test("prose after a finished program is not a program: the grammar refuses it, so only a stop can follow") {
+    val prog = "x = 256\nfor _ in range(14):\n    if x % 2 == 0:\n        x = x // 2\n    else:\n        x = 3 * x + 1\n" +
+      "answer = x\nprint(answer)\n"
+    val m = prog.foldLeft(Option[ProgGrammar.Mode](ProgGrammar.start))((m, c) => m.flatMap(_.next(c)))
+    assert(m.exists(_.done), "the program is complete and a stop is allowed")
+    val prose = "Wait, let me just write the program directly. Actually I already did."
+    val after = prose.foldLeft(m)((m, c) => m.flatMap(_.next(c)))
+    assert(after.isEmpty, "prose after the program must die in the grammar")
+    assert(ProgGrammar.start.next('#').isEmpty, "no comments: free text the grammar cannot bound")
+    assert(Seq("a b", "a, b c", "foo bar\n").forall(t =>
+      t.foldLeft(Option[ProgGrammar.Mode](ProgGrammar.start))((m, c) => m.flatMap(_.next(c))).isEmpty))
+  }
