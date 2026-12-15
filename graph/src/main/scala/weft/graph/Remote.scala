@@ -75,7 +75,7 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
         // a program computes the value in full: a rounding the problem allows ("2 significant digits are enough") is
         // taken away from what the writer reads, or the 4B prints 16.0 for 15.517
         val user = s"Problem:\n${RemoteExec.unallowed(problem)}\n\nYour step (a hint, possibly wrong, from whoever steers: if it names a formula, check it against the problem, and write the program the problem calls for): ${r.step}\n" + (if known.nonEmpty then s"\nVariables defined:\n$known\n" else "") +
-          s"\nWrite the program; its `answer` must be ${r.expect}." + r.history
+          s"\nWrite the program; its `answer` must be ${r.expect}." + RemoteExec.structureHint(problem) + r.history
         val answers = chat.askMany(r.system, user, r.budget, is.length, format = Option(r.lang).filter(_.nonEmpty))
         is.zip(answers).foreach { case (i, (text, t)) => out(i) = Write.Reply(text, t) }
       catch case e: Exception => is.foreach(i => out(i) = Write.Reply(s"# no source: ${e.getMessage}", 0)) }) }
@@ -244,6 +244,15 @@ object Chat:
 
 object RemoteExec:
   /** the problem without the rounding it allows */
+  /** a problem whose answer is a reagent that runs out: the program's shape is told (a writer without room to think wrote
+   * one formula with one reagent's moles: 80.4 for 21.4) */
+  def structureHint(problem: String): String =
+    if problem.matches("(?is).*(limiting|runs? out|until one reagent).*") then
+      "\n\nStructure of the program: first the moles of each reagent (mass / molar mass), then the extent of the reaction = " +
+        "min over the reagents of moles / coefficient, then the product's moles = extent * its coefficient, then its mass. " +
+        "Do not write the answer as one formula."
+    else ""
+
   def unallowed(problem: String): String =
     problem.replaceAll("(?i),?\\s*(\\w+) (significant digits|decimal places) (is|are) enough", "")
 

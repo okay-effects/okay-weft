@@ -519,8 +519,6 @@ object ProgGrammar:
     List("", "0", "e0", "e+0", "e-0").exists(sfx => numValid(s + sfx))
 
   // ---- the lexer: what a line is reading now, with the parser's stack
-  private def named(t: Tok): Boolean = t == Tok.Id("answer") || t == Tok.Id("print")
-
   private enum Cur:
     case None
     case Id(buf: String, exact: Set[String], generic: Boolean)
@@ -531,7 +529,7 @@ object ProgGrammar:
     case Comment
 
   private final case class Read(st: List[F], level: Int, spaces: Int, atStart: Boolean, cur: Cur,
-      seen: Boolean = true) extends Mode:
+      seen: Boolean = true, afterAnswer: Boolean = false) extends Mode:
     def next(c: Char): Option[Mode] =
       if c == '\r' then Some(this)
       else if atStart then lineStart(c)
@@ -605,7 +603,8 @@ object ProgGrammar:
 
     /** the token is over: the parser takes it, and `c` starts the next one */
     private def emit(t: Tok, c: Char): Option[Mode] =
-      feed(st, t).flatMap(s => Read(s, level, spaces, atStart, Cur.None, seen || named(t)).advance(c))
+      feed(st, t).flatMap(s => Read(s, level, spaces, atStart, Cur.None, seen || t == Tok.Id("print") || (afterAnswer && t == Tok.Op("=")),
+        afterAnswer = t == Tok.Id("answer")).advance(c))
 
     private def endLine: Option[Mode] =
       val flushed: Option[List[Tok]] = cur match
@@ -618,7 +617,7 @@ object ProgGrammar:
       flushed.flatMap(ts =>
         ts.foldLeft(Option(st))((s, t) => s.flatMap(feed(_, t)))
           .flatMap(s => feed(s, Tok.NL))
-          .map(s => Read(s, level, 0, atStart = true, Cur.None, seen || ts.exists(named))))
+          .map(s => Read(s, level, 0, atStart = true, Cur.None, seen || ts.contains(Tok.Id("print")))))
 
   /** the first token of a text at the stack: only a kind some accepted token starts with, so no token is begun that
    * cannot be finished (`done` of a mode is never a dead end) */

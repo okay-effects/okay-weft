@@ -120,5 +120,10 @@ class ProgGrammarSuite extends munit.FunSuite:
     assert(run("x = 1\nprint(x)").get.done)
     assert(run("for i in range(3):\n    print(i)\n").get.done)
     assert(!run("answer =").get.done)
+    assert(!run("answer").get.done, "a bare name is no assignment")
+    assert(!run("answer\n").get.done)
+    assert(!run("answer == 3").get.done)
+    assert(run("answer=3").get.done)
+    assert(run("answer += 3").map(_.done).isDefined)
   }
 
