@@ -21,6 +21,10 @@ object ProgGrammar:
 
   def start: Mode = Read(List(progLoop), 0, 0, atStart = true, cur = Cur.None)
 
+  /** the grammar of a PROGRAM WRITER: the same, but the text may end only after the program has named `answer` (or
+   * printed): a model that wrote `import itertools` and stopped gave a program with no value, again and again */
+  def startForWriter: Mode = Read(List(progLoop), 0, 0, atStart = true, cur = Cur.None, seen = false)
+
   // ---- the tokens `Prog`'s lexer makes
   private enum Tok:
     case Id(s: String)
@@ -103,7 +107,7 @@ object ProgGrammar:
       case Tok.NL => Some(IndentBlock(cont) :: rest)
       case _ => feed(simpleLine ::: cont ::: rest, t)
     case SkipLine :: rest => t match
-      case Tok.NL | Tok.Op(";") | Tok.End => Some(rest)
+      case Tok.NL | Tok.Op(";") | Tok.End => feed(rest, t)   // the line's end is the statement's (semiLoop) to take
       case _ => Some(SkipLine :: rest)
 
   // ---- the rules, as `Prog`'s Parser has them
@@ -515,6 +519,8 @@ object ProgGrammar:
     List("", "0", "e0", "e+0", "e-0").exists(sfx => numValid(s + sfx))
 
   // ---- the lexer: what a line is reading now, with the parser's stack
+  private def named(t: Tok): Boolean = t == Tok.Id("answer") || t == Tok.Id("print")
+
   private enum Cur:
     case None
     case Id(buf: String, exact: Set[String], generic: Boolean)
@@ -524,7 +530,8 @@ object ProgGrammar:
     case Dot
     case Comment
 
-  private final case class Read(st: List[F], level: Int, spaces: Int, atStart: Boolean, cur: Cur) extends Mode:
+  private final case class Read(st: List[F], level: Int, spaces: Int, atStart: Boolean, cur: Cur,
+      seen: Boolean = true) extends Mode:
     def next(c: Char): Option[Mode] =
       if c == '\r' then Some(this)
       else if atStart then lineStart(c)
@@ -536,7 +543,7 @@ object ProgGrammar:
       // the last line needs no newline: a model ends right after `answer = x` (a stop is not allowed there, it wrote
       // the newline and a next statement instead, to the token limit)
       if !atStart then endLine.exists(_.done)
-      else (cur == Cur.None || cur == Cur.Comment) && {
+      else seen && (cur == Cur.None || cur == Cur.Comment) && {
         val end = (0 until level).foldLeft(Option(st))((s, _) => s.flatMap(feed(_, Tok.Dedent)))
         end.flatMap(s => feed(s, Tok.End)).contains(Nil)
       }
@@ -559,7 +566,7 @@ object ProgGrammar:
           else None
 
     private def open(c: Char, st2: List[F], lvl: Int): Option[Mode] =
-      lexStart(c, st2).map(k => Read(st2, lvl, 0, atStart = false, k))
+      lexStart(c, st2).map(k => Read(st2, lvl, 0, atStart = false, k, seen))
 
     private def advance(c: Char): Option[Mode] = cur match
       case Cur.Comment => Some(this)
@@ -598,7 +605,7 @@ object ProgGrammar:
 
     /** the token is over: the parser takes it, and `c` starts the next one */
     private def emit(t: Tok, c: Char): Option[Mode] =
-      feed(st, t).flatMap(s => Read(s, level, spaces, atStart, Cur.None).advance(c))
+      feed(st, t).flatMap(s => Read(s, level, spaces, atStart, Cur.None, seen || named(t)).advance(c))
 
     private def endLine: Option[Mode] =
       val flushed: Option[List[Tok]] = cur match
@@ -611,7 +618,7 @@ object ProgGrammar:
       flushed.flatMap(ts =>
         ts.foldLeft(Option(st))((s, t) => s.flatMap(feed(_, t)))
           .flatMap(s => feed(s, Tok.NL))
-          .map(s => Read(s, level, 0, atStart = true, Cur.None)))
+          .map(s => Read(s, level, 0, atStart = true, Cur.None, seen || ts.exists(named))))
 
   /** the first token of a text at the stack: only a kind some accepted token starts with, so no token is begun that
    * cannot be finished (`done` of a mode is never a dead end) */
@@ -635,7 +642,7 @@ object ProgGrammar:
 /** The constraint of a program's decoding: like `PlanConstraint`, but a stop token is allowed at every line boundary
  * where the program is complete, and the program may go on there too (another statement). */
 final class ProgConstraint(text: Int => String, stops: Set[Int]) extends Constraint:
-  private var mode: ProgGrammar.Mode = ProgGrammar.start
+  private var mode: ProgGrammar.Mode = ProgGrammar.startForWriter
   /** `text` is the caller's to make cheap (the backend decodes each token once): no table of strings a constraint */
   private def chars(t: Int): String = try text(t) catch case _: Exception => ""
 

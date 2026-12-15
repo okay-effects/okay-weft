@@ -63,13 +63,13 @@ class ProgGrammarSuite extends munit.FunSuite:
   }
 
   test("the constraint takes a program token by token and a stop at its end") {
-    val program = "x = 6 * 7\n"
+    val program = "answer = 6 * 7\n"
     val cs = program.distinct.sorted.toVector
     val stop = cs.size + 3
     val text: Int => String = i => if i < cs.size then cs(i).toString else "<stop>"
     def id(c: Char): Int = cs.indexOf(c)
     val c = new ProgConstraint(text, Set(stop))
-    assert(c.allows(stop), "an empty program may end")
+    assert(!c.allows(stop), "an empty program is no program: a writer must name `answer`")
     for ch <- program do
       assert(c.allows(id(ch)), s"refused `$ch`")
       c.commit(id(ch))
@@ -109,3 +109,16 @@ class ProgGrammarSuite extends munit.FunSuite:
     assert(Seq("a b", "a, b c", "foo bar\n").forall(t =>
       t.foldLeft(Option[ProgGrammar.Mode](ProgGrammar.start))((m, c) => m.flatMap(_.next(c))).isEmpty))
   }
+
+  test("a writer's program may end only after it names `answer` (or prints): `import itertools` alone is no program") {
+    def run(t: String) = t.foldLeft(Option[ProgGrammar.Mode](ProgGrammar.startForWriter))((m, c) => m.flatMap(_.next(c)))
+    assert(!run("import itertools").get.done)
+    assert(!run("import itertools\n").get.done)
+    assert(!run("x = 3\n").get.done)
+    assert(run("answer = 3").get.done)
+    assert(run("import itertools\nanswer = str(1)\n").get.done)
+    assert(run("x = 1\nprint(x)").get.done)
+    assert(run("for i in range(3):\n    print(i)\n").get.done)
+    assert(!run("answer =").get.done)
+  }
+
