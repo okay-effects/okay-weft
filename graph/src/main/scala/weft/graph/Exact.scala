@@ -205,7 +205,8 @@ object ProgSystem extends Subsystem:
         "a percentage is a fraction of 100; never round the result, even when the problem says a rounding is enough or a tolerance is allowed: keep the full value (a rounding is the reader's business). " +
         "Counting sequences or arrangements under constraints: write a dynamic program over (position, last value, running sum), AND a brute-force count by itertools.product for a SMALL instance of the same shape (shorter, smaller range), assert that they agree, and only then print the DP for the real size; if the real size is under about two million tuples, brute force it directly. " +
         "Use only the standard library (math, itertools, fractions). The known values are variables already defined. " +
-        "Put the final result in a variable named answer. Reply with only the program text: no code fence, no explanation."))
+        "Put the final result in a variable named answer: COMPUTE it with code (loops, arithmetic, dictionaries) from the given numbers - " +
+        "an answer that is a literal you worked out or guessed in your head, like answer = \"7\", is rejected. Reply with only the program text: no code fence, no explanation."))
 
   private def toV(d: Datum): Py.V = d match
     case Datum.Int(v) => Py.I(v)

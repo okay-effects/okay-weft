@@ -57,7 +57,10 @@ object Written:
             val n = p.job.node
             val code = codeOf(rep.text)
             val tokens = p.tokens + rep.tokens
-            Exact.run[R](Request(p.name, code, Bridge.inputs(p.job), Budget())).map {
+            (if isLiteral(code) then pure(Left[Refusal, Answer](Refusal.Syntax(
+              "the answer is a literal you wrote, not a result the program computed: compute it from the given numbers with " +
+                "code (loops, arithmetic)")))
+            else Exact.run[R](Request(p.name, code, Bridge.inputs(p.job), Budget()))).map {
               case Right(a) =>
                 val value = Bridge.value(a.value, n.schema)
                 val log = p.log + s"--- source\n$code\n--- value ${Datum.show(a.value)} (${a.steps} steps, ${a.millis} ms, ${a.device})\n"
@@ -72,6 +75,11 @@ object Written:
                     left = p.left - 1, tokens = tokens, log = log), fin)
                 else (again, fin :+ Result(n.id, Status.Failed, Value.Absent, Nil, tokens, log)) } } }
           .flatMap((again, fin) => round[R](again, done ++ fin)) }
+
+  /** a program that is only `answer = <a literal>`: the model guessed in its head and wrote the guess (a hash table's
+   * last index "7" where the table says 8, a limiting reagent not found: 115.8 for 46.2) - not computed, so not run */
+  def isLiteral(code: String): Boolean =
+    code.trim.matches("(?s)answer\\s*=\\s*(\"[^\"\\n]*\"|'[^'\\n]*'|-?[0-9][0-9_.eE+-]*)\\s*")
 
   /** the source in a model's reply: the first fenced block, else the whole text */
   def codeOf(text: String): String =
