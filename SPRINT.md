@@ -130,9 +130,10 @@ resident Qwen4; they wait for each other.
 Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early stop, twins in both paths: weft Batcher
 5c58cb5, plain path mlx-scala `Session.shareEnd` + okay-mlx b69964d; stable 20261215-065946).
 
-- [ ] **1. Memory first.** Swap 4.8 of 6 GB used while 4 requests decode at 2.5–2.8 tok/s each. Check who else holds
+- [x] **1. Memory first.** (DONE 2026-12-15: no swap activity, 53% free; not the cause. The cause: program writers ran to the 1500-token limit — ProgGrammar accepted prose (`a b` = two statements), allowed comments (unbounded) and masked the stop after a last line without a newline; fixed 3 commits, okay-weft 0.1.0 republished, stable 20261215-072245; 54 tokens/1 s instead of 600/41 s)
+  (was: Swap 4.8 of 6 GB used while 4 requests decode at 2.5–2.8 tok/s each. Check who else holds
   memory; compare 32 vs 64 hot experts and the ladder (is it too eager?) on the live load (okay-live-load-tuning rule).
-  Done when: a measured table (tok/s, swap) and the setting kept or changed.
+  Done when: a measured table (tok/s, swap) and the setting kept or changed.)
 - [ ] **2. Concurrency by seconds per task.** ORCH_PAR=1 vs 2 (4 vs 2 requests at once): measure seconds per task,
   not tok/s. Done when: both numbers on the same 5 tasks.
 - [ ] **3. A mark at the roles' shared system prompt** (okay-mlx / mlx-scala): the roles differ but share ~335 tokens;
@@ -147,3 +148,7 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
   with MLX_SCALA_LIB set (the library path failed there).
 - [ ] **8. Backlog notes**: gateway heap (GC_MAXIMUM_HEAP_SIZE 5g cap, Immix never returns memory); Constraint per-mode
   cache of allowed tokens.
+
+- [ ] **9. Gateway timing**: a request stopped early (n answers, first wins) reports `tokens 0` and a negative `prefill_ms`
+  in /admin/status `recent`; fix the accounting.
+- [ ] **10. Other roles at the token limit**: check planner/thinker replies for runs to max_tokens in the new run's sft.
