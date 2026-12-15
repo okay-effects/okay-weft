@@ -201,6 +201,7 @@ object ProgSystem extends Subsystem:
         "Compute the WHOLE thing the step asks, from the given numbers, in one program. Recipes: parallel resistors 1/R = sum of " +
         "1/Ri, then series add, current I = V / R_total; an average access time with levels is t1 + (1 - h1) * (t2 + (1 - h2) * " +
         "(t3 + ...)) when each level's time is paid on every access that reaches it (stop at memory, which always hits); a " +
+        "reaction with a limiting reagent: moles of each reagent divided by its coefficient in the equation, the smallest is limiting, the product's moles = that extent times the product's coefficient (never the moles of one reagent alone), mass = moles times molar mass; a " +
         "quantity with a unit conversion: convert first, compute, convert back; use fractions.Fraction for an exact fraction; " +
         "a percentage is a fraction of 100; never round the result, even when the problem says a rounding is enough or a tolerance is allowed: keep the full value (a rounding is the reader's business). " +
         "Counting sequences or arrangements under constraints: write a dynamic program over (position, last value, running sum), AND a brute-force count by itertools.product for a SMALL instance of the same shape (shorter, smaller range), assert that they agree, and only then print the DP for the real size; if the real size is under about two million tuples, brute force it directly. " +
