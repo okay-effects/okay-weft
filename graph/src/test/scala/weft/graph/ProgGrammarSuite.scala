@@ -88,9 +88,10 @@ class ProgGrammarSuite extends munit.FunSuite:
       (mode, dones.result())
     val (end, dones) = at("x = 1\ny = x + 2\n")
     assert(end.done)
-    assert(!dones(5), "done in the middle of the first line")  // after `x = 1`, before its newline
+    assert(dones(5), "a finished last line needs no newline")  // after `x = 1`, before its newline
+    assert(!dones(4), "done after `x =`, an unfinished line")
     assert(dones(6), "not done after the first line")
-    assert(!dones(15), "done in the middle of the second line")
+    assert(!dones(13), "done after `y = x +`, an unfinished line")
     assert(end.done, "not done after the second line")
     val (inside, _) = at("if x:\n")
     assert(!inside.done, "a block header with no body is no place to stop")

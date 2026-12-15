@@ -533,7 +533,10 @@ object ProgGrammar:
 
     /** the program may end here: a line boundary, the stack closed by the dedents of every open block and the End */
     override def done: Boolean =
-      atStart && (cur == Cur.None || cur == Cur.Comment) && {
+      // the last line needs no newline: a model ends right after `answer = x` (a stop is not allowed there, it wrote
+      // the newline and a next statement instead, to the token limit)
+      if !atStart then endLine.exists(_.done)
+      else (cur == Cur.None || cur == Cur.Comment) && {
         val end = (0 until level).foldLeft(Option(st))((s, _) => s.flatMap(feed(_, Tok.Dedent)))
         end.flatMap(s => feed(s, Tok.End)).contains(Nil)
       }
