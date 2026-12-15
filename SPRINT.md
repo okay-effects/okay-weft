@@ -124,3 +124,26 @@ resident Qwen4; they wait for each other.
 - [ ] Next: more reader data (a held-out generator per domain) and the adapter in the orchestra's plan; a live run
   where the planner itself writes a route (it needs >4 nodes to be useful: the cap is ORCH_MAX_NODES on the GATEWAY).
 - [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
+
+## Now: the orchestra on 35B — speed and quality (opened 2026-12-15; results in okay-orchestra/RESULTS.md)
+
+Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early stop, twins in both paths: weft Batcher
+5c58cb5, plain path mlx-scala `Session.shareEnd` + okay-mlx b69964d; stable 20261215-065946).
+
+- [ ] **1. Memory first.** Swap 4.8 of 6 GB used while 4 requests decode at 2.5–2.8 tok/s each. Check who else holds
+  memory; compare 32 vs 64 hot experts and the ladder (is it too eager?) on the live load (okay-live-load-tuning rule).
+  Done when: a measured table (tok/s, swap) and the setting kept or changed.
+- [ ] **2. Concurrency by seconds per task.** ORCH_PAR=1 vs 2 (4 vs 2 requests at once): measure seconds per task,
+  not tok/s. Done when: both numbers on the same 5 tasks.
+- [ ] **3. A mark at the roles' shared system prompt** (okay-mlx / mlx-scala): the roles differ but share ~335 tokens;
+  make the cache take them always, not only on a lucky order.
+- [ ] **4. Planning improvements from data**: after 8–10 tasks, split failures by stage (planning / budget / executor /
+  voting), compare with Qwen4 CoT 35/39 and agentic 37–38/39; fix the biggest stage; RESULTS.md + memory.
+- [ ] **5. Early exit statistics**: how often the two level-1 programs disagree (so greedy runs as third); if nearly
+  always, the saving is small.
+- [ ] **6. mlx-scala: no `MessageDigest` on Native** (PrefixStore.fileHash, ContextLog): own SHA-256, so feature/qwen4
+  builds under Scala Native 0.5 and releases need no v0.1.0 detour.
+- [ ] **7. twins test on a worktree**: PrefixCacheSuite twins test passed on feature/qwen4; rerun in mlx-scala-twins
+  with MLX_SCALA_LIB set (the library path failed there).
+- [ ] **8. Backlog notes**: gateway heap (GC_MAXIMUM_HEAP_SIZE 5g cap, Immix never returns memory); Constraint per-mode
+  cache of allowed tokens.
