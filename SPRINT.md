@@ -153,3 +153,6 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 - [ ] **9. Gateway timing**: a request stopped early (n answers, first wins) reports `tokens 0` and a negative `prefill_ms`
   in /admin/status `recent`; fix the accounting.
 - [ ] **10. Other roles at the token limit**: check planner/thinker replies for runs to max_tokens in the new run's sft.
+
+- [ ] **11. Slow but right**: counting-L1/L3, beam-L1/L3, probing-L3 take 1500–2450 s (verify/compute loops) — read their traces, find the loop that does not pay.
+- [ ] **12. Empty choices after idle**: n=8 on a fresh prompt returned empty/`length` choices three times right after the gateway was idle (not reproduced in 15 later calls); suspect the idle memory fit closing generations — try after an idle pause.
