@@ -117,10 +117,11 @@ resident Qwen4; they wait for each other.
   a calc's variables. 043ed69. EngineSuite + PlanGrammarSuite cover them.
 - [x] A route plan smoked on :8091: a hand-written 4-node plan (check choice:x -> prog x -> route -> pick) ran
   Answered 42; the reader said exactly `x`, the route "routed to x".
-- [x] A TRAINED reader (the first one): LoRA on Qwen3-0.6B-4bit (`scripts/train.sh`, 24 examples, 8 epochs, rank 8,
-  18 s) for the capability of a step - calc | prog | model - under the options grammar. Held out (9): 5/9 untrained,
-  7/9 with the adapter (it learned prog for counts/primes and model for a reading; it lost one calc and one prog).
-  Small data, so a small and noisy gain - the mechanism is what it shows. Adapter: ~/.okay-mlx/adapters/reader-tools.
+- [x] A TRAINED reader (the first one): LoRA on Qwen3-0.6B-4bit (`scripts/train.sh`) for the capability of a step -
+  calc | prog | model - under the options grammar. First set (24 train, 9 held out, 8 epochs, rank 8, 18 s): 5/9
+  untrained, 7/9 with the adapter. Second set (48 train, 18 held out on templates never trained, 8 epochs, 37 s):
+  **10/18 -> 16/18** (`reader-tools2`). Small data, a small model: the mechanism is what it shows. Adapters in
+  ~/.okay-mlx/adapters.
 - [ ] Next: more reader data (a held-out generator per domain) and the adapter in the orchestra's plan; a live run
   where the planner itself writes a route (it needs >4 nodes to be useful: the cap is ORCH_MAX_NODES on the GATEWAY).
 - [ ] The three Qwen4 A/Bs (extending planner, plan granularity 4 against 8, calc promotion) - wait for a free :8090.
