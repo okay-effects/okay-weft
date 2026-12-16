@@ -1,0 +1,46 @@
+package weft.graph.loop
+
+class ValidateSuite extends munit.FunSuite:
+  private def q(s: String) = Q.parse(s).get
+  private val ask = Ask("slot", AskKind.Index(0))
+
+  test("a good hashing model passes"):
+    val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1."
+    val m = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)
+    assertEquals(Validate.check(m, prose), Nil)
+
+  test("a number the prose states and the model drops is incomplete; a dropped one listed as unused is fine"):
+    val prose = "A table has 7 slots. Insert keys 10, 17 and 3; the room is 21 degrees."
+    val m = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)
+    assert(Validate.check(m, prose).exists(i => i.kind == IssueKind.Incomplete && i.message.contains("21")))
+    assertEquals(Validate.check(m.copy(unused = List(Unused("21 degrees", "temperature does not matter"))), prose).count(_.message.contains("21")), 0)
+
+  test("a number the model invented is refuted"):
+    val prose = "A table has 7 slots. Insert keys 10 and 17 with linear probing step 1."
+    val m = Hashing(7, List(10, 17, 99), ProbeRule.Linear(1), 7, ask)
+    assert(Validate.check(m, prose).exists(_.message.contains("99")))
+
+  test("a reaction: a molar mass in the wrong dimension and a reagent that is no species"):
+    val m = Reaction(List(Species("H2", q("2.016 g"), 2, Side.Reactant), Species("H2O", q("18 g/mol"), 2, Side.Product)),
+      List(Reagent("O2", q("4 g"))), None, ask)
+    val issues = Validate.typed(m) ++ Validate.consistent(m)
+    assert(issues.exists(i => i.kind == IssueKind.Typed && i.path == "species[0].molarMass"))
+    assert(issues.exists(i => i.kind == IssueKind.Inconsistent && i.path == "reagents[0].species"))
+
+  test("scheduling: a cycle and a loose job name"):
+    val m = Scheduling(List(Job("a", q("1 h")), Job("b", q("1 h"))), List(("a", "b"), ("b", "a"), ("a", "c")), 2, ask)
+    val issues = Validate.consistent(m)
+    assert(issues.exists(_.message.contains("cycle")))
+    assert(issues.exists(_.path == "precedes[2]"))
+
+  test("a circuit with a loose end and no ground node"):
+    val m = Circuit(List(Part("R1", PartKind.Resistor, q("10 ohm"), ("a", "b"))), "g", ask)
+    val issues = Validate.consistent(m)
+    assert(issues.exists(_.message.contains("loose end")))
+    assert(issues.exists(_.path == "ground"))
+    assert(issues.exists(_.message.contains("source")))
+
+  test("a grid cell outside the grid; a table cell that is no number"):
+    assert(Validate.consistent(GridPaths(3, 3, Cell(0, 0), Cell(3, 3), Nil, PathRule.Free, ask)).exists(_.path == "goal"))
+    val t = Table(List(Column("n", true)), List(List("x")), ask)
+    assert(Validate.consistent(t).exists(_.path == "rows[0][0]"))

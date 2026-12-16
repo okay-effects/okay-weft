@@ -1,0 +1,152 @@
+package weft.graph.loop
+
+import okay.calc.Dim
+
+/** THE MODEL IS CHECKED BEFORE ANY HYPOTHESIS (specs/loop.md §4): the model of a task is written by a model and may be
+ * wrong, so the first step can REFUTE it. Three kinds of check:
+ *  - typed: a quantity has the dimension its place needs (a molar mass is mass per amount, a resistor is ohms);
+ *  - complete against the prose: every number the prose states is held by the model or listed as unused with a reason, and
+ *    every number the model holds is in the prose (or is one of the small implied ones);
+ *  - consistent: the graph and the ranges agree (a job in `precedes` exists, no cycle, a cell is on the grid...). */
+enum IssueKind:
+  case Typed, Incomplete, Inconsistent
+
+final case class Issue(kind: IssueKind, path: String, message: String):
+  override def toString: String = s"[$kind] $path: $message"
+
+object Validate:
+  import IssueKind.*
+
+  private val words = Map("one" -> 1, "two" -> 2, "three" -> 3, "four" -> 4, "five" -> 5, "six" -> 6, "seven" -> 7,
+    "eight" -> 8, "nine" -> 9, "ten" -> 10, "twice" -> 2, "half" -> 0)   // half: only to be seen, not counted
+
+  private val number = raw"-?\d+(?:\.\d+)?".r
+
+  /** the numbers a text states, by value (`3`, `3.0` and `three` are one) */
+  def numbers(text: String): Set[BigDecimal] =
+    number.findAllIn(text).map(s => norm(BigDecimal(s))).toSet ++
+      raw"[A-Za-z]+".r.findAllIn(text.toLowerCase).flatMap(w => words.get(w).filter(_ > 0)).map(BigDecimal(_)).toSet
+
+  private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
+  private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
+
+  def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p)
+
+  // ---- typed ------------------------------------------------------------------------------------------------------
+
+  private def dimOf(unit: String): Option[Dim] = Q.parse("1 " + unit).map(_.dim)
+  private lazy val molar = Dim.mass / Dim.amount
+  private lazy val ohm = dimOf("ohm").get
+  private lazy val volt = dimOf("V").get
+
+  private def want(path: String, q: Q, d: Dim, what: String): List[Issue] =
+    if q.dim == d then Nil else List(Issue(Typed, path, s"'${q.text}' should be $what"))
+
+  def typed(p: Problem): List[Issue] =
+    val askIssue = p.ask.kind match
+      case AskKind.Quantity(u, tol) =>
+        (if dimOf(u).isEmpty then List(Issue(Typed, "ask.kind.unit", s"unit '$u' is not known")) else Nil) ++
+          (if tol <= 0 || tol >= 1 then List(Issue(Typed, "ask.kind.relTolerance", "the tolerance is a fraction in (0, 1)")) else Nil)
+      case _ => Nil
+    askIssue ++ (p match
+      case r: Reaction =>
+        r.species.zipWithIndex.flatMap((s, i) => want(s"species[$i].molarMass", s.molarMass, molar, "a mass per amount (g/mol)")) ++
+          r.reagents.zipWithIndex.flatMap((g, i) =>
+            if g.amount.dim == Dim.mass || g.amount.dim == Dim.amount then Nil
+            else List(Issue(Typed, s"reagents[$i].amount", s"'${g.amount.text}' should be a mass or an amount of substance")))
+      case c: Circuit => c.parts.zipWithIndex.flatMap((x, i) => x.kind match
+        case PartKind.Resistor => want(s"parts[$i].value", x.value, ohm, "a resistance (ohm)")
+        case PartKind.Source => want(s"parts[$i].value", x.value, volt, "a voltage (V)"))
+      case s: Scheduling => s.jobs.zipWithIndex.flatMap((j, i) => want(s"jobs[$i].hours", j.hours, Dim.time, "a time"))
+      case l: Loan => List(l.principal -> "principal", l.monthlyPayment -> "monthlyPayment").flatMap((q, n) =>
+        want(n, q, Dim.none, "a plain amount of money"))
+      case _ => Nil)
+
+  // ---- complete against the prose ---------------------------------------------------------------------------------
+
+  def complete(p: Problem, prose: String): List[Issue] =
+    val inProse = numbers(prose).map(norm)
+    val held = p.mentions.filter(_.kind == MentionKind.Number)
+    val heldNums = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s)))).toSet
+    val unusedNums = p.unused.flatMap(u => number.findAllIn(u.text).map(s => norm(BigDecimal(s)))).toSet
+    val lower = prose.toLowerCase
+
+    val missing = (inProse -- heldNums -- unusedNums).toList.sorted.map(n =>
+      Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
+    val invented = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s))).filterNot(n => small(n) || inProse(n)).map(n =>
+      Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
+    val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase)).map(m =>
+      Issue(Incomplete, m.path, s"the name '${m.text}' is not in the prose"))
+    val vague = p.unused.filter(_.why.trim.length < 4).map(u => Issue(Incomplete, "unused", s"'${u.text}' is dropped without a reason"))
+    missing ++ invented ++ names ++ vague
+
+  // ---- consistent -------------------------------------------------------------------------------------------------
+
+  private def cyclic(nodes: Set[String], edges: List[(String, String)]): Boolean =
+    var indeg = nodes.map(_ -> 0).toMap ++ edges.map(_._2).groupBy(identity).view.mapValues(_.size)
+    var ready = indeg.filter(_._2 == 0).keys.toList
+    var seen = 0
+    while ready.nonEmpty do
+      val n = ready.head; ready = ready.tail; seen += 1
+      for (a, b) <- edges if a == n do
+        indeg = indeg.updated(b, indeg(b) - 1)
+        if indeg(b) == 0 then ready = b :: ready
+    seen < nodes.size
+
+  private def ensure(ok: Boolean, path: String, msg: String): List[Issue] = if ok then Nil else List(Issue(Inconsistent, path, msg))
+
+  def consistent(p: Problem): List[Issue] = p match
+    case r: Reaction =>
+      val names = r.species.map(_.name).toSet
+      r.reagents.zipWithIndex.flatMap((g, i) => ensure(names(g.species), s"reagents[$i].species", s"'${g.species}' is not a species of the reaction") ++
+        ensure(g.purity > 0 && g.purity <= 1, s"reagents[$i].purity", "a purity is a fraction in (0, 1]")) ++
+        r.yieldFraction.toList.flatMap(y => ensure(y > 0 && y <= 1, "yieldFraction", "a yield is a fraction in (0, 1]")) ++
+        ensure(r.species.exists(_.side == Side.Reactant) && r.species.exists(_.side == Side.Product), "species", "a reaction has reactants and products") ++
+        r.species.zipWithIndex.flatMap((s, i) => ensure(s.coefficient > 0, s"species[$i].coefficient", "a coefficient is positive"))
+    case c: Circuit =>
+      val degree = c.parts.flatMap(x => List(x.between._1, x.between._2)).groupBy(identity).view.mapValues(_.size)
+      ensure(degree.contains(c.ground), "ground", s"the ground '${c.ground}' is not a node of the circuit") ++
+        degree.collect { case (n, 1) => Issue(Inconsistent, "parts", s"node '$n' has one part: a loose end") } ++
+        c.parts.zipWithIndex.flatMap((x, i) => ensure(x.between._1 != x.between._2, s"parts[$i]", s"${x.name} connects a node to itself")) ++
+        ensure(c.parts.exists(_.kind == PartKind.Source), "parts", "a circuit has a source")
+    case s: Scheduling =>
+      val names = s.jobs.map(_.name).toSet
+      s.precedes.zipWithIndex.flatMap((e, i) => ensure(names(e._1) && names(e._2), s"precedes[$i]", s"${e._1} -> ${e._2}: a job is not in the list")) ++
+        ensure(!cyclic(names, s.precedes), "precedes", "the precedence has a cycle") ++
+        ensure(s.workers >= 1, "workers", "there is at least one worker") ++
+        ensure(names.size == s.jobs.size, "jobs", "two jobs have one name")
+    case g: GridPaths =>
+      def in(c: Cell) = c.row >= 0 && c.row < g.rows && c.col >= 0 && c.col < g.cols
+      ensure(g.rows > 0 && g.cols > 0, "rows", "the grid has cells") ++
+        List("start" -> g.start, "goal" -> g.goal).flatMap((n, c) => ensure(in(c), n, s"$n (${c.row},${c.col}) is outside the grid")) ++
+        g.blocked.zipWithIndex.flatMap((c, i) => ensure(in(c), s"blocked[$i]", s"(${c.row},${c.col}) is outside the grid")) ++
+        ensure(!g.blocked.contains(g.start) && !g.blocked.contains(g.goal), "blocked", "the start or the goal is blocked")
+    case s: Statements =>
+      val ps = s.people.toSet
+      s.says.zipWithIndex.flatMap((x, i) => ensure(ps(x.speaker), s"says[$i].speaker", s"'${x.speaker}' is not one of the people") ++
+        (x.statement match
+          case Statement.IsKnight(q, _) => ensure(ps(q), s"says[$i].person", s"'$q' is not one of the people")
+          case Statement.ExactlyKnights(n) => ensure(n >= 0 && n <= ps.size, s"says[$i].count", s"$n of ${ps.size} people"))) ++
+        ensure(ps.size == s.people.size, "people", "two people have one name")
+    case l: Loan =>
+      ensure(l.months > 0, "months", "the loan lasts at least a month") ++
+        ensure(l.rates.headOption.exists(_.fromMonth == 1), "rates", "the first rate holds from month 1") ++
+        ensure(l.rates.map(_.fromMonth) == l.rates.map(_.fromMonth).sorted, "rates", "the rates are in order of month") ++
+        l.rates.zipWithIndex.flatMap((r, i) => ensure(r.annualRate >= 0 && r.annualRate < 1, s"rates[$i].annualRate", "an annual rate is a fraction (0.05 for 5%)")) ++
+        l.oneOffs.zipWithIndex.flatMap((o, i) => ensure(o.month >= 1 && o.month <= l.months, s"oneOffs[$i].month", "the month is inside the loan"))
+    case h: Hashing =>
+      ensure(h.size > 0 && h.modulus > 0, "size", "size and modulus are positive") ++
+        ensure(h.keys.size <= h.size, "keys", "more keys than slots") ++
+        (h.probe match { case ProbeRule.Linear(s) => ensure(s > 0, "probe.step", "the step is positive") })
+    case c: Counting =>
+      ensure(c.length > 0, "length", "the length is positive") ++ ensure(c.low <= c.high, "low", "low is above high") ++
+        c.constraints.zipWithIndex.flatMap {
+          case (Constraint.Each(a, b), i) => ensure(a <= b, s"constraints[$i]", "min is above max")
+          case _ => Nil }
+    case t: Table =>
+      t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns")) ++
+        t.rows.zipWithIndex.flatMap((r, i) => r.zip(t.columns).zipWithIndex.flatMap { case ((v, c), j) =>
+          ensure(!c.numeric || v.trim.matches(raw"-?\d+(\.\d+)?"), s"rows[$i][$j]", s"'$v' is not a number in numeric column ${c.name}") })
+    case o: Other =>
+      val names = o.facts.map(_.name).toSet
+      o.links.zipWithIndex.flatMap((l, i) => ensure(names(l.from) && names(l.to), s"links[$i]", s"${l.from} -> ${l.to}: a fact is not stated"))
