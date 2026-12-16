@@ -174,5 +174,12 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 - [ ] **L4. The Analyse step**: one node reading the model and all verdicts, answering or amending (new model slice +
   hypotheses); a round and token budget; the trace shows every round. Done when: the loop reaches an answer on a task
   whose first hypothesis is wrong.
+- [ ] **L4b. All refuted -> diagnose, check the causes at once, new cycle or exit**: the analysis of the model and the causes
+  printed; each cause checked at once; a confirmed cause amends the model and starts a new cycle; none -> exit with the
+  analysis and refutations as the result (never a guess). Done when: a task whose model has a wrong shared assumption is
+  repaired in the second cycle, and one with no diagnosable cause exits with the analysis.
+- [ ] **L6. Context on disk per step**: every step saves input/output/trace under the run directory (`Disk`), with the ids it
+  rests on; a step is given a slice assembled from named files; a run resumes from the files and a failed step re-runs alone.
+  Done when: a run killed after step 3 continues from step 4 with the same result, and the trace is readable from the files.
 - [ ] **L5. Compare**: loop vs `agentic` on L1's set and tasks1 (accuracy, tokens, seconds); keep the loop only where it
   pays; an easy single-step task goes straight to `solve`.

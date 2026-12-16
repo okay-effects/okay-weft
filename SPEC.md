@@ -1087,6 +1087,21 @@ model that passes validation and is still wrong (a consistent misreading); then 
 proved, and the Analyse step sends the work back to the model with that evidence. An easy task must not pay for the loop
 (the controller chooses `solve` directly, as today, when the task is a single exact step).
 
+**When the model is valid and every hypothesis is refuted (owner, 2026-12-16).** The loop does not just go round again.
+A small ANALYSIS of the model and of the likely causes is printed (which assumption of the model the refutations share,
+which reading of the prose could differ), and each cause named is CHECKED AT ONCE (a cause is a hypothesis about the model;
+it is given to a subagent like any other). If a cause is confirmed, the model is amended and a new cycle starts with it
+(the amendment and the evidence recorded). If no cause is named, or none is confirmed, the loop EXITS: no answer, with the
+analysis and the refutations as the result — never a guess. One cycle = model (validated) -> hypotheses -> checks ->
+analysis; the exit conditions are an answer, no diagnosed cause, or the budget.
+
+**Every step writes its context to disk and the next step reads only the contexts it needs (owner).** Each step — model,
+validation (with its error analysis), each hypothesis and its check, the analysis, each amendment — saves its input, output
+and trace as a file (§17.5 storage: `Disk`), under the problem's run directory, with the ids it rests on. A step is handed
+a SLICE assembled from the files it names (the model slice for a hypothesis, the verdicts for the analysis, the previous
+cycle's amendment for the new one), not the conversation; so a run can stop and continue from the files, a failed step
+re-runs alone, and the trace of why an answer was given is the files.
+
 Measures: tasks1 is almost saturated (38/39), so it cannot show a gain: first a HARDER set where the loop should matter
 (multi-constraint puzzles, tasks needing a changed model, tasks whose first hypothesis is wrong), then tasks1 as the
 regression bar (must stay at 37+/39, tokens a right task not above today's 1704).
