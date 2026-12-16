@@ -1044,7 +1044,7 @@ tasks is reported as it is: the graph earns its place only where the work needs 
   size: one resident model keeps memory in check (§16 and the big-model lock).
 - When recomputing one node from its trace is cheaper than recomputing from its inputs.
 
-### 17.12 The loop: a model of the problem, hypotheses, checks, analysis (the owner's design, 2026-12-16; NOT built)
+### 17.12 The loop: a model of the problem, hypotheses, checks, analysis (the owner's design, 2026-12-16; NOT built; full spec: `specs/loop.md`)
 
 The owner's rule: a model solving a task first BUILDS A MODEL OF THE TASK — algebraic data types and graphs of them —
 then forms HYPOTHESES, hands each to a SUBAGENT to check, and a SEPARATE STEP analyses the verdicts; if no answer is

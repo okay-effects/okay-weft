@@ -1,0 +1,188 @@
+# The loop: a model of the task, hypotheses, checks, analysis
+
+Status: design (owner, 2026-12-16). Not built. Extends SPEC §17 (the inference graph); §17.12 is the short form of this.
+Vocabulary of §17 is kept: nodes, results, `Exact`, `Write`, the plan grammar, `Disk`.
+
+## 1. The rule
+
+A model that solves a task does not read the prose and write a formula. It works in a CYCLE:
+
+1. **Model.** Build a MODEL OF THE TASK as data: algebraic data types and graphs of them.
+2. **Validate the model** (before anything else). A model that fails is not used: the error is reported, a small analysis of
+   the error follows it, both go back to the writer of the model.
+3. **Hypotheses.** From the valid model, form hypotheses (candidate answers, candidate readings, candidate causes).
+4. **Check.** Each hypothesis goes to a SUBAGENT that gets only the slice of the model it needs. A check is exact where a
+   tool can (a program generated from the model, a rule set, `calc`), by a model otherwise.
+5. **Analyse.** A separate step reads the model and ALL the verdicts together. Its output is one of:
+   an answer; a diagnosis (the model is wrong in a named place) with new hypotheses; nothing (exit).
+6. Repeat from 1 (with the amendment) until an answer is found, or the loop exits.
+
+Every step saves its context to disk; the next step reads only the contexts it needs (section 8).
+
+## 2. Why (the evidence behind it)
+
+2026-12-15, tasks1 (39 tasks, Qwen4-35B everywhere): the controller (`agentic`) went from 36 to 38 right after fixing the
+writers of programs. Every failure on the way was a MISSING MODEL: the writer saw prose and wrote
+`answer = "7"` (a guess), `9 / 2.016 * 18.015` (one reagent's moles, no limiting reagent), or `import itertools` (no
+value). A typed model makes the missing piece a field that must be filled (the extent of the reaction is a `min` over reagents
+of moles / coefficient, it is not a formula the writer may skip). tasks1 is nearly saturated (38/39), so the gain can only
+be shown on a harder set (section 10).
+
+## 3. The model of a task
+
+A model is a VALUE of a sealed type, written by the model under a grammar (the same device as `PlanGrammar` and
+`ProgGrammar`: a token that cannot continue a well-typed value is not allowed). One sealed type per PROBLEM CLASS; the
+class is chosen first (a `Choice`, finite options, never free text):
+
+```scala
+sealed trait Problem
+final case class Reaction(equation: Equation, reagents: List[Reagent], ask: Ask, yieldFraction: Option[Q], purity: Map[Species, Q]) extends Problem
+final case class Circuit(nodes: Set[Node], parts: List[Part], source: Source, ask: Ask)   // a graph: parts are edges
+final case class Scheduling(tasks: List[Task], precedes: Set[(Id, Id)], workers: Int, ask: Ask)
+final case class GridPaths(rows: Int, cols: Int, blocked: Set[Cell], rule: PathRule, ask: Ask)
+final case class Statements(people: List[Id], roles: Set[Role], says: List[(Id, Stmt)], ask: Ask)
+final case class Loan(principal: Q, schedule: List[RateSpan], payments: List[Payment], ask: Ask)
+final case class Table(rows: List[Row], ask: Ask)               // data analysis
+final case class Hashing(size: Int, keys: List[Int], rule: ProbeRule, ask: Ask)
+final case class Counting(length: Int, alphabet: Range, constraints: List[Constraint], ask: Ask)
+final case class Other(facts: List[Fact], relations: Graph[Fact], ask: Ask)   // the escape: a typed graph of stated facts
+```
+
+- `Q` is a quantity with a unit (`okay-calc`'s `Quantity`): a number without its unit is not a `Q`.
+- `Ask` is what the problem asks for: a quantity, a count, a choice, with its unit and tolerance.
+- A model is also a GRAPH: its parts are nodes or edges with named ends (a circuit's parts connect nodes; a schedule's
+  tasks are ordered by `precedes`). A validator walks the graph.
+- `Other` exists so no task is refused for want of a class; a task that needs it is a signal for a new class.
+- New classes are added by data and a grammar, not by code in the loop (the loop knows `Problem`, not its cases; section 9).
+
+## 4. Validating the model (the first step, always)
+
+A validated model is the only input of the hypotheses. Three checks, each exact (no model in them):
+
+1. **Typed** — the text parses as a `Problem` under the grammar (a value of the sealed type, well-typed).
+2. **Complete against the prose** — every number and every name in the problem text is a field of the model or is listed in
+   `unused` (with the words that say why); nothing in the model is absent from the text (no invented value); the `ask` is
+   present. (The numbers of the prose are found by a lexer, not a model.)
+3. **Consistent** — units and dimensions agree (`okay-calc`); a quantity has one place; the graph has no loose end, no
+   unreachable node; ranges are non-empty; counts are integers.
+
+On a failure the step does NOT go on. Output, in this order:
+
+```
+model error: <what failed, where (field or edge), against which words of the problem>
+analysis: <the cause named (a number not found in the model: "19" in "19 g of O2"; unit clash: g vs mol at Reagent.amount),
+           what a repair would change>
+```
+
+The analysis is small (one short pass; an exact explanation where the check can give it, a model otherwise), printed AFTER
+the error message, and both are given to the writer of the model for the next try. A few tries (default 3); then the task is
+declared UNREADABLE with the last error and analysis as the result: loud, never a guess.
+
+## 5. Hypotheses
+
+A hypothesis is a node of kind `Assume` (§17.1) over the model: a claim with an id, the part of the model it is about, and
+what its check must produce.
+
+- Candidate ANSWERS ("the limiting reagent is O2", "the last key lands at index 8") — the hypothesis the loop wants proved.
+- Candidate READINGS where the prose allows more than one valid model (the loop keeps the readings the model allows; a
+  consistent misreading is the case the analysis catches).
+- How many: a few (default up to 4). For a task whose class has an EXACT SOLVER the hypothesis is the solver's one result
+  (the checked answer); the model then only chooses the class and fills the fields (the cheap path: no cycle).
+
+## 6. Checks by subagents
+
+A check is a node that sees a SLICE: the model fields the hypothesis names (§17.1: an executor sees its goal, its
+dependencies' results, its schema; nothing else, never another executor's trace). Subagents run at once (a level).
+
+- `Tool` check where a tool can: a program GENERATED FROM the model (the generator of programs is code, not a model, for the
+  classes that have one), a `Rules`/Datalog run, `calc`. Result: `Proved` / `Refuted(with the witness)` / `Failed`.
+- `Model` check otherwise: a subagent asked to verify the claim against the slice, answering by a schema
+  (`holds: Bool`, `because: Text`, `witness: Option[Value]`). Weaker, labelled as such in the result.
+- Every verdict carries its evidence (the witness, the value the program printed) so the analysis reads facts.
+
+## 7. Analyse, diagnose, exit
+
+One step, a node of its own: input the model and ALL verdicts. Output (a sealed `Verdict`):
+
+```scala
+sealed trait Analysis
+final case class Answer(value: Value, because: List[Id]) extends Analysis        // proved by a check, not by agreement
+final case class Diagnose(causes: List[Cause]) extends Analysis                  // valid model, every hypothesis refuted
+final case class Exit(reason: String, refutations: List[Id]) extends Analysis    // nothing to try
+```
+
+- `Answer` only from a `Proved` hypothesis whose check was exact, or from the agreement rule of today's `compute` (several
+  programs written independently agree) when no exact checker exists — recorded which.
+- **All refuted, model valid:** a small analysis of the model and of the likely causes is PRINTED (which assumption the
+  refutations share, which reading of the prose could differ). Each named cause is CHECKED AT ONCE as a hypothesis about the model
+  (to a subagent). A confirmed cause amends the model (the amendment and its evidence recorded) and a NEW CYCLE starts
+  from step 2. If no cause is named, or none is confirmed: EXIT. The result is the analysis and the refutations; never a guess.
+- Budgets: rounds (default 3), tokens, seconds. When one is spent the loop exits with what it has, said so.
+
+## 8. Context on disk
+
+Every step writes its context as files and the next step is given a slice built from named files, not the conversation.
+
+```
+runs/<run-id>/
+  problem.txt                      the task as given
+  cycle-1/
+    model.json                     the model (typed value), + validate.json (the checks, the error and analysis if any)
+    hypotheses/h1.json ...         id, about (model path), claim, expects
+    checks/h1.json ...             verdict, evidence, tokens, the slice it was given (a list of paths)
+    analysis.json                  Analysis (section 7) + the ids it read
+  cycle-2/ ...                     (after an amendment: model.json carries `amends: cycle-1/analysis.json#cause2`)
+  result.json                      the final: answer or exit, the ids it rests on, tokens, seconds
+```
+
+- Each file names the files it was built from (`reads: [...]`); a step's input is exactly those files.
+- A run can stop and continue from the files; a failed step re-runs alone (its inputs are on disk); the explanation of an
+  answer is the chain of `reads`.
+- Built on `Disk` (§17.5) and the trace references already in `Result.trace`.
+
+## 9. Effects and handlers (the architecture rule)
+
+The data model is the effects, the implementations are the handlers; a run is one line (see the rule: data model = effects):
+
+```scala
+trait Loop[R]:   // the operations a step asks for
+  Write[Model]      : Problem text -> Problem        (the model's writer, under the grammar)
+  Validate          : Problem -> Either[ModelError, Valid]   (exact; with Analyse-the-error on failure)
+  Hypothesise       : Valid -> List[Hypothesis]
+  Check             : (Hypothesis, Slice) -> Verdict         (Tool or Model; subagents at once)
+  Analyse           : (Valid, List[Verdict]) -> Analysis
+  Save / Load       : step contexts on disk
+```
+
+Handlers: the real ones (Qwen4-35B through the gateway, `Exact`, `Disk`), a REPLAY (a recorded run's files give the replies,
+no model), and a TEST handler (scripted replies) so each rule above is a test without a model.
+
+## 10. Measures
+
+tasks1 is the REGRESSION BAR (must stay at 37+/39; tokens a right task not above 1704). It cannot show a gain (38/39).
+
+The harder set `tasks-hard.jsonl` (okay-orchestra `Hard.scala`, 36 tasks, exact keys): bridge circuits (not series-parallel),
+two-worker schedules with precedence, grid paths with blocked cells and turn limits, knights and knaves with counting
+statements, a loan with a changing rate and an extra payment, a reaction with excess, purity and yield. Baseline: today's
+`agentic` (run `hard36`). Also tracked per run: model errors caught at validation (and repaired in how many tries), cycles
+per task, tasks exited, accuracy of exact versus model checks, tokens, seconds, and the share of tasks that took the cheap
+path (no cycle).
+
+## 11. Build order (SPRINT L1–L6)
+
+1. L1 the harder set + the baseline (done: set built; baseline measured).
+2. L2 the model as data for the classes of the failures (reaction, hashing, counting), a grammar, round trip.
+3. L2b validation (typed, complete against the prose, consistent) with the error + analysis, tested without a model.
+4. L3 hypotheses and subagent checks (slice only; generators of programs from models for the first classes).
+5. L4 / L4b the Analyse step, diagnosis, checking the named causes, new cycle or exit.
+6. L6 context on disk per step; resume.
+7. L5 compare against `agentic` on both sets; keep the loop where it pays; the cheap path for single-step tasks.
+
+## 12. Open questions
+
+- How far a class-per-problem scales: how a task of no known class is modelled (`Other`) and how its validation stays exact.
+- Whether the model's writer and the analyst are the same model (memory: one resident model) or the analysis uses a second
+  pass with a different prompt (cheap; planned: same model, different role).
+- A consistent misreading that passes validation and produces a wrong answer every hypothesis agrees on: the agreement of
+  hypotheses is not a proof; only an exact check or a refutation by the prose is.
+- Where tasks have no exact checker at all (open questions): what `Proved` means (a vote of independent subagents, recorded as such).
