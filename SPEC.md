@@ -1071,12 +1071,21 @@ What we have and what is missing (the controller of §17, `agentic`, measured 38
 - `Analyse` is a node of its own: input = the model + all verdicts (Proved/Refuted/Open), output = the answer, or an
   amendment of the model plus new hypotheses. The loop stops on an answer, or a budget (rounds, tokens) — never silently.
 
+**The model is checked FIRST (owner, 2026-12-16), before any hypothesis.** Writing the model is a step of its own with a
+validation that can refuse it: (1) it typechecks (the grammar and the sealed types), (2) it is complete against the prose
+(every number and name in the problem is a field of the model or is declared unused, nothing is invented), (3) it is
+consistent (units and dimensions agree, a quantity is in one place, the graph has no loose end). When a check fails the
+step does not go on: the error is reported, and a SMALL ANALYSIS of the error — which field or edge, against which words of
+the problem, what a repair would change — is printed AFTER the error message, and both go back to the model's writer for
+the next try (a few tries, then the task is declared unreadable, loudly). Hypotheses start only on a validated model, so
+a wrong model is caught where it is cheap, not after n checks have all failed.
+
 Why it is worth trying (and the risk): the three failures of 2026-12-15 (a literal guessed, one reagent's moles, a program
 that never computed) were all a missing model: the writer saw prose and wrote a formula. With the model as a typed value,
-"the limiting reagent" is a field that must be filled by a comparison, not a formula that skips it. The risk: a model of
-the task is itself written by a model — it can be wrong; the check must be able to refute the MODEL as well as a hypothesis
-(a hypothesis refuted by every route points at the model), and an easy task must not pay for the loop (plan: the controller
-chooses `solve` directly as today when the task is a single exact step).
+"the limiting reagent" is a field that must be filled by a comparison, not a formula that skips it. The risk left: a
+model that passes validation and is still wrong (a consistent misreading); then every hypothesis is refuted or none is
+proved, and the Analyse step sends the work back to the model with that evidence. An easy task must not pay for the loop
+(the controller chooses `solve` directly, as today, when the task is a single exact step).
 
 Measures: tasks1 is almost saturated (38/39), so it cannot show a gain: first a HARDER set where the loop should matter
 (multi-constraint puzzles, tasks needing a changed model, tasks whose first hypothesis is wrong), then tasks1 as the

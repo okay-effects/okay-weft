@@ -165,6 +165,10 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 - [ ] **L2. The model as data**: sealed types per problem class (start with the three that failed: reaction, hash table,
   counting with constraints) + a grammar so the model writes them typed; `Result.value` carries it. Done when: a test
   where a model of the task that does not typecheck is refused at the token, and the three classes round-trip.
+- [ ] **L2b. Validate the model before any hypothesis** (owner's rule): typecheck + completeness against the prose + consistency
+  of units; on a failure the error, then a small analysis of it (field/edge, words of the problem, the repair) printed after
+  it, both fed back to the writer, a few tries, then "unreadable" loudly. Done when: tests with a model missing a given number,
+  a unit clash and a loose edge — each refused with its analysis; a repaired one accepted.
 - [ ] **L3. Hypotheses and subagent checks**: `Assume` nodes over the model, each check given its slice; exact where a tool
   can. Done when: on the hash-table and reaction tasks the hypotheses are checked by programs generated FROM the model.
 - [ ] **L4. The Analyse step**: one node reading the model and all verdicts, answering or amending (new model slice +
