@@ -1044,6 +1044,44 @@ tasks is reported as it is: the graph earns its place only where the work needs 
   size: one resident model keeps memory in check (§16 and the big-model lock).
 - When recomputing one node from its trace is cheaper than recomputing from its inputs.
 
+### 17.12 The loop: a model of the problem, hypotheses, checks, analysis (the owner's design, 2026-12-16; NOT built)
+
+The owner's rule: a model solving a task first BUILDS A MODEL OF THE TASK — algebraic data types and graphs of them —
+then forms HYPOTHESES, hands each to a SUBAGENT to check, and a SEPARATE STEP analyses the verdicts; if no answer is
+found, the cycle repeats (with the model amended by what the checks showed) until one is.
+
+```
+Problem  ->  Model(types, graph)  ->  Hypotheses(h1..hn)  ->  Check(h_i) by subagents (exact tools first)
+                 ^                                                      |
+                 +------ amend the model, new hypotheses  <--  Analyse(verdicts) -- answer found? -> Answer
+```
+
+What we have and what is missing (the controller of §17, `agentic`, measured 38/39 on tasks1):
+- `Assume`/`Derive`/`Check`/`Merge`/`Answer` kinds exist (§17.1), and `Exact` (programs, calc, rules, Datalog) are the exact
+  checkers; the controller already loops "compute > think > verify" until it answers. What it lacks is the FIRST step
+  and the LAST: there is no explicit MODEL of the problem (the controller reads the prose each step and keeps notes as
+  text), and no ANALYSE step that reads all verdicts together (the controller's next step reads notes one at a time).
+- The model as DATA: a typed value the engine can check (a sealed type per problem class: a circuit = a graph of
+  components with values; a hash table = size + keys + the probe rule; a reaction = species, coefficients, masses). Written
+  by the model under a grammar (like the plan grammar), so a model of the task that does not typecheck is refused at the
+  token — the same device that made programs parse (ProgGrammar) and answers computed (isLiteral).
+- Hypotheses are nodes of kind `Assume` over the model ("the limiting reagent is O2", "the last key lands at index 8"),
+  each given to a subagent with ONLY the model slice it needs (§17.1 "what an executor sees"); a check is exact where a tool
+  can (a program over the model, a rule set), by a model otherwise.
+- `Analyse` is a node of its own: input = the model + all verdicts (Proved/Refuted/Open), output = the answer, or an
+  amendment of the model plus new hypotheses. The loop stops on an answer, or a budget (rounds, tokens) — never silently.
+
+Why it is worth trying (and the risk): the three failures of 2026-12-15 (a literal guessed, one reagent's moles, a program
+that never computed) were all a missing model: the writer saw prose and wrote a formula. With the model as a typed value,
+"the limiting reagent" is a field that must be filled by a comparison, not a formula that skips it. The risk: a model of
+the task is itself written by a model — it can be wrong; the check must be able to refute the MODEL as well as a hypothesis
+(a hypothesis refuted by every route points at the model), and an easy task must not pay for the loop (plan: the controller
+chooses `solve` directly as today when the task is a single exact step).
+
+Measures: tasks1 is almost saturated (38/39), so it cannot show a gain: first a HARDER set where the loop should matter
+(multi-constraint puzzles, tasks needing a changed model, tasks whose first hypothesis is wrong), then tasks1 as the
+regression bar (must stay at 37+/39, tokens a right task not above today's 1704).
+
 ### 17.11 The doors: command line and MCP
 
 The operations live once, in `Ops` (functions from values to JSON); the two doors are thin.

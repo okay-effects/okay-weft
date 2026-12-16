@@ -156,3 +156,19 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 
 - [ ] **11. Slow but right**: counting-L1/L3, beam-L1/L3, probing-L3 take 1500–2450 s (verify/compute loops) — read their traces, find the loop that does not pay.
 - [ ] **12. Empty choices after idle**: n=8 on a fresh prompt returned empty/`length` choices three times right after the gateway was idle (not reproduced in 15 later calls); suspect the idle memory fit closing generations — try after an idle pause.
+
+## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
+
+- [ ] **L1. A harder set** (okay-orchestra): ~30 tasks where the first hypothesis is often wrong / the model of the task
+  must be amended (multi-constraint puzzles, scheduling with conflicts, circuits with two readings, unit-heavy chains);
+  exact keys; tasks1 stays the regression bar. Done when: the current `agentic` is measured on it (the baseline).
+- [ ] **L2. The model as data**: sealed types per problem class (start with the three that failed: reaction, hash table,
+  counting with constraints) + a grammar so the model writes them typed; `Result.value` carries it. Done when: a test
+  where a model of the task that does not typecheck is refused at the token, and the three classes round-trip.
+- [ ] **L3. Hypotheses and subagent checks**: `Assume` nodes over the model, each check given its slice; exact where a tool
+  can. Done when: on the hash-table and reaction tasks the hypotheses are checked by programs generated FROM the model.
+- [ ] **L4. The Analyse step**: one node reading the model and all verdicts, answering or amending (new model slice +
+  hypotheses); a round and token budget; the trace shows every round. Done when: the loop reaches an answer on a task
+  whose first hypothesis is wrong.
+- [ ] **L5. Compare**: loop vs `agentic` on L1's set and tasks1 (accuracy, tokens, seconds); keep the loop only where it
+  pays; an easy single-step task goes straight to `solve`.
