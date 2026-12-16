@@ -1,0 +1,67 @@
+package weft.graph.loop
+
+/** BUILDING THE MODEL, REFUTABLY (specs/loop.md §4): the writer writes a model of the task as JSON under the schema's
+ * grammar; `decode` and `Validate` try to refute it BEFORE any hypothesis. A refusal is told back as the error message
+ * and, right after it, a small analysis of the error (what kind it is, the likely cause, what to change); the writer
+ * writes again, three tries at most, then the model is `Unreadable` and the loop exits with the last errors.
+ *
+ * The writer is a function (the loop's `Write` effect at the edge): the instructions, the prose and what the earlier
+ * tries said go in, a text comes out. */
+object Modeller:
+  /** one try, kept whole so a later step (and the disk) can read what happened */
+  final case class Try(text: String, problem: Option[Problem], errors: List[String], analysis: String):
+    def ok: Boolean = problem.nonEmpty && errors.isEmpty
+
+  enum Outcome:
+    case Built(problem: Problem, tries: List[Try])
+    case Unreadable(tries: List[Try])
+    def tries: List[Try]
+
+  type Writer = (String, String, String) => String   // (system, prose, history) => text
+
+  val maxTries = 3
+
+  val system: String =
+    "Write a MODEL of the task below as one JSON object, nothing else. First pick the problem class (\"class\"), then " +
+      "put into the model EVERY number and name the task states, each with its unit as the task writes it. A value the " +
+      "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks. " +
+      "Classes: " + Problem.classes.mkString(", ") + ". Use \"other\" only when no class fits."
+
+  def build(prose: String, write: Writer): Outcome =
+    @annotation.tailrec
+    def go(history: String, tries: List[Try]): Outcome =
+      val text = write(system, prose, history)
+      val t = attempt(text, prose)
+      val all = tries :+ t
+      if t.ok then Outcome.Built(t.problem.get, all)
+      else if all.size >= maxTries then Outcome.Unreadable(all)
+      else go(history + "\nYour model:\n" + text + "\nwas refuted:\n" + t.errors.mkString("\n") + "\n" + t.analysis +
+        "\nWrite a corrected model.", all)
+    go("", Nil)
+
+  /** decode, then validate; the errors, and the analysis printed after them */
+  def attempt(text: String, prose: String): Try =
+    ModelJson.decode(text) match
+      case Left(why) => Try(text, None, List(s"[Unreadable] $why"), analyse(Nil, Some(why)))
+      case Right(p) =>
+        val issues = Validate.check(p, prose)
+        Try(text, Some(p), issues.map(_.toString), analyse(issues, None))
+
+  /** THE SMALL ANALYSIS of an error: its kind, the likely cause, what to change - worked out from the issues, so it is
+   * exact and costs no tokens */
+  def analyse(issues: List[Issue], unreadable: Option[String]): String =
+    if unreadable.nonEmpty then
+      "Analysis: the text is not a model of the schema; write one JSON object whose fields are exactly the class's fields."
+    else if issues.isEmpty then "Analysis: nothing to fix."
+    else
+      val by = issues.groupBy(_.kind)
+      val parts = List(
+        by.get(IssueKind.Typed).map(is => s"${is.size} quantity(ies) have the wrong dimension: likely a unit left out or a wrong field; " +
+          "write the unit the task gives."),
+        by.get(IssueKind.Incomplete).map { is =>
+          val missing = is.count(_.path == "prose"); val invented = is.size - missing
+          (if missing > 0 then s"$missing stated value(s) are not in the model: put each in a field, or in \"unused\" with the reason it is not needed. " else "") +
+            (if invented > 0 then s"$invented value(s) or name(s) in the model are not in the task: copy them from the task, do not compute them here." else "") },
+        by.get(IssueKind.Inconsistent).map(is => s"${is.size} part(s) contradict each other (${is.map(_.path).distinct.take(3).mkString(", ")}): " +
+          "check the names the parts refer to and the ranges."))
+      "Analysis: " + parts.flatten.map(_.trim).mkString(" ")
