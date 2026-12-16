@@ -1,0 +1,50 @@
+package weft.graph.loop
+
+class ModelSuite extends munit.FunSuite:
+  private def q(t: String) = Q.parse(t).getOrElse(fail(s"no quantity: $t"))
+
+  test("a quantity keeps its text and its dimension; an unknown unit is no quantity") {
+    assertEquals(q("9 g").text, "9 g")
+    assert(q("2.016 g/mol").dim != q("9 g").dim)
+    assertEquals(q("12 V").dim, q("12 V").dim)
+    assert(Q.parse("5 furlongs").isEmpty)
+    assert(Q.count(3).isCount)
+  }
+
+  test("a reaction lists every number and name the prose gave, so completeness can be checked") {
+    val m = Reaction(
+      List(Species("H2", q("2.016 g/mol"), 2, Side.Reactant), Species("O2", q("31.998 g/mol"), 1, Side.Reactant), Species("H2O", q("18.015 g/mol"), 2, Side.Product)),
+      List(Reagent("H2", q("9 g")), Reagent("O2", q("19 g"))), None, Ask("mass of H2O", AskKind.Quantity("g", 0.02)))
+    assertEquals(m.classId, "reaction")
+    val texts = m.mentions.map(_.text)
+    for t <- List("9 g", "19 g", "2.016 g/mol", "31.998 g/mol", "18.015 g/mol", "H2O") do assert(texts.contains(t), t)
+    assert(m.graph.isEmpty)
+  }
+
+  test("a circuit is a graph: its parts are edges with named ends") {
+    val m = Circuit(List(
+      Part("V", PartKind.Source, q("12 V"), ("A", "D")), Part("R1", PartKind.Resistor, q("60 ohm"), ("A", "B")), Part("R3", PartKind.Resistor, q("40 ohm"), ("B", "D"))),
+      "D", Ask("current", AskKind.Quantity("A", 0.02)))
+    val g = m.graph.get
+    assertEquals(g.nodes, Set("A", "B", "D"))
+    assertEquals(g.edges.size, 3)
+    assert(m.mentions.exists(_.text == "60 ohm"))
+  }
+
+  test("a schedule is a graph of jobs by precedence; statements are a graph of who speaks about whom") {
+    val s = Scheduling(List(Job("A", q("2 h")), Job("B", q("3 h"))), List(("A", "B")), 2, Ask("hours", AskKind.Count))
+    assertEquals(s.graph.get.edges, List(("A", "B", "before")))
+    val k = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", knight = false)), Says("B", Statement.ExactlyKnights(1))), Ask("knaves", AskKind.Count))
+    assertEquals(k.graph.get.edges, List(("A", "B", "says-about")))
+    assert(k.mentions.exists(m => m.path == "says[1].count"))
+  }
+
+  test("every class is named once and has a classId; the escape exists") {
+    val ms: List[Problem] = List(
+      Reaction(Nil, Nil, None, Ask("x", AskKind.Count)), Circuit(Nil, "D", Ask("x", AskKind.Count)), Scheduling(Nil, Nil, 2, Ask("x", AskKind.Count)),
+      GridPaths(3, 3, Cell(0, 0), Cell(2, 2), Nil, PathRule.Free, Ask("x", AskKind.Count)), Statements(Nil, Nil, Ask("x", AskKind.Count)),
+      Loan(q("1000 1"), Nil, q("10 1"), Nil, 12, Ask("x", AskKind.Count)), Hashing(11, List(3), ProbeRule.Linear(1), 11, Ask("x", AskKind.Index(0))),
+      Counting(8, 1, 7, List(Constraint.SumIs(21), Constraint.NoEqualNeighbours), Ask("x", AskKind.Count)), Table(Nil, Nil, Ask("x", AskKind.Count)),
+      Other(Nil, Nil, Ask("x", AskKind.Count)))
+    assertEquals(ms.map(_.classId), Problem.classes)
+  }

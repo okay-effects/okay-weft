@@ -162,7 +162,7 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 - [ ] **L1. A harder set** (okay-orchestra): ~30 tasks where the first hypothesis is often wrong / the model of the task
   must be amended (multi-constraint puzzles, scheduling with conflicts, circuits with two readings, unit-heavy chains);
   exact keys; tasks1 stays the regression bar. Done when: the current `agentic` is measured on it (the baseline).
-- [ ] **L2. The model as data**: sealed types per problem class (start with the three that failed: reaction, hash table,
+- [~] **L2. The model as data** (types DONE 2026-12-16: graph/.../loop/Model.scala — Problem + 10 classes, Q with okay-calc dimension, Ask, Mention, Graph, `mentions`/`graph`; ModelSuite 5 tests; the grammar for the model's writer and the JSON round trip are NEXT): sealed types per problem class (start with the three that failed: reaction, hash table,
   counting with constraints) + a grammar so the model writes them typed; `Result.value` carries it. Done when: a test
   where a model of the task that does not typecheck is refused at the token, and the three classes round-trip.
 - [ ] **L2b. Validate the model before any hypothesis** (owner's rule): typecheck + completeness against the prose + consistency
