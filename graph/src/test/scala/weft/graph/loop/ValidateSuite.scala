@@ -44,3 +44,8 @@ class ValidateSuite extends munit.FunSuite:
     assert(Validate.consistent(GridPaths(3, 3, Cell(0, 0), Cell(3, 3), Nil, PathRule.Free, ask)).exists(_.path == "goal"))
     val t = Table(List(Column("n", true)), List(List("x")), ask)
     assert(Validate.consistent(t).exists(_.path == "rows[0][0]"))
+
+  test("a percent held as a fraction, a month after the one said, and money words are not errors"):
+    val prose = "A loan of 20000 dollars at 6% a year; after month 6 the rate is 8%. Pay 500 a month for 30 months. What is the balance?"
+    val m = Loan(q("20000"), List(RateSpan(1, 0.06), RateSpan(7, 0.08)), q("500"), Nil, 30, Ask("balance", AskKind.Quantity("dollars", 0.01)))
+    assertEquals(Validate.check(m, prose).map(_.toString), Nil)

@@ -34,7 +34,11 @@ object Validate:
 
   // ---- typed ------------------------------------------------------------------------------------------------------
 
-  private def dimOf(unit: String): Option[Dim] = Q.parse("1 " + unit).map(_.dim)
+  /** money has no dimension for okay-calc: the words a task uses for it are a plain amount */
+  private val money = Set("dollar", "dollars", "usd", "$", "euro", "euros", "eur", "pln", "zloty", "zlotys", "zł", "gbp", "pound", "pounds",
+    "coin", "coins", "rub", "uah", "currency", "units")
+  private def dimOf(unit: String): Option[Dim] =
+    if money(unit.trim.toLowerCase) then Some(Dim.none) else Q.parse("1 " + unit).map(_.dim)
   private lazy val molar = Dim.mass / Dim.amount
   private lazy val ohm = dimOf("ohm").get
   private lazy val volt = dimOf("V").get
@@ -71,9 +75,15 @@ object Validate:
     val unusedNums = p.unused.flatMap(u => number.findAllIn(u.text).map(s => norm(BigDecimal(s)))).toSet
     val lower = prose.toLowerCase
 
-    val missing = (inProse -- heldNums -- unusedNums).toList.sorted.map(n =>
+    val heldMonths = held.filter(_.path.toLowerCase.contains("month")).flatMap(m => number.findAllIn(m.text).map(x => norm(BigDecimal(x)))).toSet
+    def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
+    val missing = inProse.filterNot(covered).toList.sorted.map(n =>
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
-    val invented = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s))).filterNot(n => small(n) || inProse(n)).map(n =>
+    // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
+    def said(m: Mention, n: BigDecimal): Boolean =
+      small(n) || inProse(n) || inProse(norm(n * 100)) ||
+        (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
+    val invented = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s))).filterNot(said(m, _)).map(n =>
       Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
     val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase)).map(m =>
       Issue(Incomplete, m.path, s"the name '${m.text}' is not in the prose"))
