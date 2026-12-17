@@ -91,3 +91,17 @@ final class SchemaMode(val g: G) extends GrammarMode:
 
 object SchemaMode:
   def start(s: Sch): SchemaMode = SchemaMode(G.of(s))
+
+object SchDoc:
+  /** a schema as a JSON-shaped template a writer can follow when no grammar enforces it */
+  def describe(s: Sch): String = s match
+    case Sch.Str => "\"text\""
+    case Sch.Int => "0"
+    case Sch.Num => "0.0"
+    case Sch.Bool => "true|false"
+    case Sch.Enum(os) => os.map(o => "\"" + o + "\"").mkString("|")
+    case Sch.Many(i) => "[" + describe(i) + ", ...]"
+    case Sch.Opt(i) => describe(i) + "|null"
+    case o: Sch.Obj => "{" + o.fields.map((k, v) => "\"" + k + "\":" + describe(v)).mkString(",") + "}"
+    case Sch.Union(key, vs) => vs.map((n, o) =>
+      "{\"" + key + "\":\"" + n + "\"" + o.fields.map((k, v) => ",\"" + k + "\":" + describe(v)).mkString + "}").mkString("\n")
