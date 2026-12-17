@@ -169,7 +169,7 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
   of units; on a failure the error, then a small analysis of it (field/edge, words of the problem, the repair) printed after
   it, both fed back to the writer, a few tries, then "unreadable" loudly. Done when: tests with a model missing a given number,
   a unit clash and a loose edge — each refused with its analysis; a repaired one accepted.
-- [~] **L3. (exact solvers DONE 2026-12-17: loop/Solve.scala — hashing, counting, statements, grid, scheduling, loan, reaction; SolveSuite 8 tests; Hypothesis/Check/Verdict types NEXT) Hypotheses and subagent checks**: `Assume` nodes over the model, each check given its slice; exact where a tool
+- [~] **L3. (exact solvers DONE 2026-12-17: loop/Solve.scala — hashing, counting, statements, grid, scheduling, loan, reaction; SolveSuite 8 tests; Loop.scala: Hypothesis, Verdict, Analysis, Store (memory/disk), Host, Loop.run — the whole cycle with contexts on disk, amend + new cycle, exit; LoopSuite 4 tests; L4/L6 mostly covered by it; the real Host (gateway "model" mode, Qwen) NEXT) Hypotheses and subagent checks**: `Assume` nodes over the model, each check given its slice; exact where a tool
   can. Done when: on the hash-table and reaction tasks the hypotheses are checked by programs generated FROM the model.
 - [ ] **L4. The Analyse step**: one node reading the model and all verdicts, answering or amending (new model slice +
   hypotheses); a round and token budget; the trace shows every round. Done when: the loop reaches an answer on a task
