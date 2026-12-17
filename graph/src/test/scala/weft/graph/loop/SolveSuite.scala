@@ -14,7 +14,7 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(num(Counting(3, 1, 3, List(Constraint.Increasing(true)), ask)), Right("1"))
 
   test("statements: one assignment fits; a model that does not decide is refused"):
-    val ok = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))), ask)
+    val ok = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))), Ask("who are the knights", AskKind.Choice(List("A", "B"))))
     assertEquals(num(ok), Right("B"))
     val twice = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", true)), Says("B", Statement.IsKnight("A", true))), ask)
     assert(Solve(twice).left.exists(_.contains("2 assignments")))
@@ -54,6 +54,16 @@ class SolveSuite extends munit.FunSuite:
       Ask("What power is dissipated in R5", AskKind.Quantity("W", 0.02)))
     assertEqualsDouble(Solve(l3).toOption.map(_.answer).collect { case Sol.Num(x) => x.toDouble }.get, 0.016447352766210618, 1e-9)
     assert(Solve(bridge("how pretty is it")).isLeft)
+
+  test("the question picks what is answered: knaves counted, a reagent left over, a named key"):
+    val st = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))),
+      Ask("How many of them are knaves?", AskKind.Count))
+    assertEquals(num(st), Right("1"))
+    val r = Reaction(List(Species("X", q("12 g/mol"), 1, Side.Reactant), Species("Y", q("70 g/mol"), 2, Side.Reactant), Species("Z", q("150 g/mol"), 1, Side.Product)),
+      List(Reagent("X", q("10 g")), Reagent("Y", q("20 g"))), None, Ask("How many grams of the other reagent are left over?", AskKind.Quantity("g", 0.02)))
+    assertEqualsDouble(num(r).toOption.get.toDouble, 10 - 20.0 / 70 / 2 * 12, 1e-3)
+    val h = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, Ask("In which slot does key 17 land?", AskKind.Index(0)))
+    assertEquals(num(h), Right("4"))
 
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)

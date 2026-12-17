@@ -44,7 +44,10 @@ object Solve:
       if table(slot).nonEmpty then return left(s"the table is full at key $k")
       table(slot) = Some(k); last = slot
       facts :+= s"key $k -> slot $slot after $probes probe(s)"
-    Right(Solution(Sol.Index(last), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
+    val asked = raw"\d+".r.findAllIn(h.ask.what).map(_.toInt).find(h.keys.contains)
+    val slotOf = h.keys.zip(facts).toMap
+    val chosen = asked.flatMap(k => raw"slot (\d+)".r.findFirstMatchIn(slotOf(k)).map(_.group(1).toInt)).getOrElse(last)
+    Right(Solution(Sol.Index(chosen), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
       "; the answer is the slot of the last key inserted"))
 
   // ---- counting -----------------------------------------------------------------------------------------------------
@@ -81,8 +84,16 @@ object Solve:
         knight(x.speaker) == truth }
     }.toList
     sols match
-      case List(m) => Right(Solution(Sol.Names(s.people.filter(p => (m >> idx(p) & 1) == 1)),
-        List("exactly one assignment of knights and knaves fits every statement")))
+      case List(m) =>
+        val knights = s.people.filter(p => (m >> idx(p) & 1) == 1); val knaves = s.people.filterNot(knights.contains)
+        val low = s.ask.what.toLowerCase
+        val asksKnaves = low.contains("knave") && !low.contains("knight") || low.indexOf("knave") >= 0 && low.indexOf("knave") < low.indexOf("knight")
+        val chosen = if asksKnaves then knaves else knights
+        val answer = s.ask.kind match
+          case AskKind.Count => Sol.Num(BigDecimal(chosen.size))
+          case _ => Sol.Names(chosen)
+        Right(Solution(answer, List(s"exactly one assignment fits every statement: knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}",
+          s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if s.ask.kind == AskKind.Count then ", counted" else ""}")))
       case Nil => left("no assignment fits the statements: the model contradicts itself")
       case more => left(s"${more.size} assignments fit the statements: the model does not decide")
 
@@ -157,12 +168,28 @@ object Solve:
     val extents = moles.map((n, m, c) => (n, m / c))
     val (limiting, extent) = extents.minBy(_._2)
     val prod = r.species.filter(_.side == Side.Product).headOption.getOrElse(return left("no product"))
-    val mol = extent * prod.coefficient * BigDecimal(r.yieldFraction.getOrElse(1.0))
     val inMol = r.ask.kind match { case AskKind.Quantity("mol", _) => true; case _ => false }
-    val out = if inMol then mol else mol * prod.molarMass.quantity.value.toBigDecimal * 1000   // kg/mol -> g
-    Right(Solution(Sol.Num(out.setScale(6, BigDecimal.RoundingMode.HALF_UP)),
-      extents.map((n, e) => s"$n would allow extent $e mol") ++ List(s"limiting: $limiting; product ${prod.name} " +
-        s"in ${if inMol then "mol" else "g"} (first product, yield ${r.yieldFraction.getOrElse(1.0)})")))
+    def show(mol: BigDecimal, sp: Species) =
+      val out = if inMol then mol else mol * sp.molarMass.quantity.value.toBigDecimal * 1000   // kg/mol -> g
+      Sol.Num(out.setScale(6, BigDecimal.RoundingMode.HALF_UP))
+    val low = r.ask.what.toLowerCase
+    val facts = extents.map((n, e) => s"$n would allow extent $e mol")
+    val asked = r.species.find(sp => raw"\b${java.util.regex.Pattern.quote(sp.name)}\b".r.findFirstIn(r.ask.what).nonEmpty)
+    if low.contains("limiting") then Right(Solution(Sol.Names(List(limiting)), facts))
+    else if low.contains("left") || low.contains("excess") || low.contains("remain") then
+      // what is left of the reagents that did not run out (the one the question names, else the first of them)
+      val rest = moles.filter(_._1 != limiting).map((n, m, c) => (n, m - extent * c))
+      val pick = asked.flatMap(a => rest.find(_._1 == a.name)).orElse(rest.headOption)
+      pick match
+        case Some((n, m)) => Right(Solution(show(m, bySpecies(n)), facts :+ s"limiting: $limiting; left over of $n"))
+        case None => left("nothing is left over: one reagent only")
+    else
+      val target = asked.getOrElse(prod)
+      val mol = target.side match
+        case Side.Product => extent * target.coefficient * BigDecimal(r.yieldFraction.getOrElse(1.0))
+        case Side.Reactant => extent * target.coefficient   // consumed
+      Right(Solution(show(mol, target), facts :+ s"limiting: $limiting; ${target.name} " +
+        s"(${if target.side == Side.Product then "formed" else "consumed"}, yield ${r.yieldFraction.getOrElse(1.0)})"))
 
   // ---- circuit (modified nodal analysis) ------------------------------------------------------------------------------
 
