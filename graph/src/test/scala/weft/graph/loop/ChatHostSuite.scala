@@ -1,0 +1,42 @@
+package weft.graph.loop
+
+class ChatHostSuite extends munit.FunSuite:
+  private val table = Table(List(Column("n", true)), List(List("1"), List("2")), Ask("sum", AskKind.Count))
+  private val prose = "A table has a column n with rows 1 and 2. What is the sum?"
+
+  private def scripted(replies: List[String]) =
+    val it = replies.iterator
+    new ChatHost((_, _, _) => (it.next(), 10))
+
+  test("no solver: the model proposes, a second ask verifies a claim against the slice, the answer is a proved hypothesis"):
+    val host = scripted(List(
+      ModelJson.encode(table).render,
+      """{"answers":[{"value":4,"reason":"guess"},{"value":3,"reason":"1+2"}]}""",
+      """{"holds":false,"because":"1+2 is not 4","witness":"1+2=3"}""",
+      """{"holds":true,"because":"1+2=3"}"""))
+    val r = Loop.run("c1", prose, host, Store.memory)
+    r match
+      case Result.Answered(v, because, 1) =>
+        assertEquals(v.toString, "3"); assert(because.exists(_.startsWith("model-check")), because.toString)
+      case o => fail(o.toString)
+    assertEquals(host.tokens.get, 40)
+
+  test("all refuted: the analysis names a cause, the amended model starts a cycle that is answered"):
+    val fixed = table.copy(ask = Ask("sum of n", AskKind.Count))
+    val host = scripted(List(
+      ModelJson.encode(table).render,
+      """{"answers":[{"value":9,"reason":"x"}]}""",
+      """{"holds":false,"witness":"no"}""",
+      """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
+      ModelJson.encode(fixed).render,
+      """{"answers":[{"value":3,"reason":"1+2"}]}""",
+      """{"holds":true,"because":"1+2"}"""))
+    val store = Store.memory
+    val r = Loop.run("c2", prose, host, store)
+    assert(r.isInstanceOf[Result.Answered] && r.asInstanceOf[Result.Answered].cycles == 2, r.toString)
+    assert(store.files("r".replace("r", "c2") + "/cycle-2/model.json").contains("amends: c2/cycle-1/analysis.json#the ask does not say sum of n"))
+
+  test("a cause the model finds not real gives no amendment, and the loop exits with the analysis"):
+    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"value":9,"reason":"x"}]}""", """{"holds":false,"witness":"no"}""",
+      """{"summary":"nothing found","causes":["maybe the unit"]}""", """{"fault":false}"""))
+    assertEquals(Loop.run("c3", prose, host, Store.memory), Result.Exited("nothing found (no cause confirmed)", 1))

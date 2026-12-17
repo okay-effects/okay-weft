@@ -4,19 +4,66 @@ import okay.effects.json.Json
 import weft.graph.{Chat, Run}
 import java.nio.file.{Files, Path}
 
-/** THE REAL HOST: the model's writer is a chat on the gateway; what has an exact solver needs nothing else. A class
- * without a solver exits with that said (coverage is measured, not hidden). */
-final class ChatHost(chat: Chat, budget: Int = 1800) extends Host:
+/** THE REAL HOST: every step that needs a model asks it through `ask` (system, user, max tokens) => (reply, tokens).
+ * What has an exact solver needs nothing else. For a class without one the model proposes candidate answers, a second
+ * ask verifies each against the slice of the model alone (a MODEL check, labelled so in its evidence), and when all are
+ * refuted a third names the causes and a fourth amends the model for one cause. */
+final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 1800) extends Host:
   val tokens = java.util.concurrent.atomic.AtomicInteger(0)
+  private def say(system: String, user: String, max: Int = 600): String =
+    val (r, n) = ask(system, user, max); tokens.addAndGet(n); r
+  private def json(text: String): Option[Json] =
+    val f = text.indexOf('{'); val t = text.lastIndexOf('}')
+    if f < 0 || t < f then None else scala.util.Try(Json.fromText(text.substring(f, t + 1))).toOption
+
   def writeModel: Modeller.Writer = (system, prose, history) =>
-    val template = SchDoc.describe(ModelJson.schema)
-    val (reply, n) = chat.ask(system + "\nThe JSON is one of these shapes:\n" + template,
+    say(system + "\nThe JSON is one of these shapes:\n" + SchDoc.describe(ModelJson.schema),
       prose + (if history.nonEmpty then "\n" + history else ""), budget)
-    tokens.addAndGet(n); reply
-  def hypothesise(p: Problem): List[Hypothesis] = Nil
-  def check(h: Hypothesis, slice: Map[String, String]): Verdict = Verdict.Failed(h.id, "no model check yet")
-  def diagnose(p: Problem, verdicts: List[Verdict]): Analysis = Analysis.Exit("every hypothesis was refuted")
-  def amend(p: Problem, cause: String): Option[Problem] = None
+
+  private def sol(j: Json): Option[Sol] = j match
+    case Json.Num(n) => Some(Sol.Num(n))
+    case Json.Str(t) => scala.util.Try(BigDecimal(t.trim)).toOption.map(Sol.Num(_)).orElse(Some(Sol.Names(t.split(",").toList.map(_.trim))))
+    case Json.Arr(xs) => Some(Sol.Names(xs.toList.collect { case Json.Str(t) => t }))
+    case _ => None
+
+  def hypothesise(p: Problem): List[Hypothesis] =
+    val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
+      "computed from the model only. Reply with one JSON object: {\"answers\":[{\"value\":<number or text>,\"reason\":\"...\"}]}.",
+      ModelJson.encode(p).render)
+    json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
+      a.field("value").flatMap(sol).map(v => Hypothesis(s"h${i + 1}", List("*"), s"the answer is $v: ${a.field("reason").fold("")(_.string)}", Some(v))) }
+
+  def check(h: Hypothesis, slice: Map[String, String]): Verdict =
+    val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. Reply with one JSON object: " +
+      "{\"holds\":true|false,\"because\":\"...\",\"witness\":\"...\"}.",
+      "Claim: " + h.claim + "\nModel fields:\n" + slice.map((k, v) => s"$k: $v").mkString("\n"))
+    json(reply) match
+      case Some(j) if j.field("holds").exists(_ == Json.Bool(true)) =>
+        h.expects.fold(Verdict.Failed(h.id, "a claim with no value"))(v =>
+          Verdict.Proved(h.id, v, List("model-check (weaker than an exact check): " + j.field("because").fold("")(_.string))))
+      case Some(j) => Verdict.Refuted(h.id, j.field("witness").orElse(j.field("because")).fold("")(_.string))
+      case None => Verdict.Failed(h.id, "the check did not answer in JSON")
+
+  def diagnose(p: Problem, verdicts: List[Verdict]): Analysis =
+    val reply = say("Every candidate answer for a task's MODEL was refuted. Say in two sentences what the refutations share, then " +
+      "name up to 2 causes (a wrong or missing field of the model, or a reading of the prose that could differ). Reply with one JSON " +
+      "object: {\"summary\":\"...\",\"causes\":[\"...\"]}.",
+      "Model: " + ModelJson.encode(p).render + "\nRefutations:\n" + verdicts.map {
+        case Verdict.Refuted(i, w) => s"$i: $w"; case v => v.toString }.mkString("\n"))
+    json(reply) match
+      case Some(j) => Analysis.Diagnose(j.field("summary").fold("every hypothesis was refuted")(_.string),
+        j.field("causes").map(_.list.toList.collect { case Json.Str(t) => t }).getOrElse(Nil))
+      case None => Analysis.Exit("every hypothesis was refuted; the analysis did not answer in JSON")
+
+  def amend(p: Problem, cause: String): Option[Problem] =
+    val reply = say("A MODEL of a task is suspected of this fault: " + cause + "\nIf the fault is real, reply with the corrected " +
+      "model, one JSON object of the same shape. If it is not, reply {\"fault\":false}.\n" + SchDoc.describe(ModelJson.schema),
+      ModelJson.encode(p).render, budget)
+    if json(reply).exists(_.field("fault").exists(_ == Json.Bool(false))) then None
+    else ModelJson.decode(reply).toOption.filter(_.toString != p.toString)
+
+object ChatHost:
+  def apply(chat: weft.graph.Chat): ChatHost = new ChatHost((s, u, n) => chat.ask(s, u, n))
 
 /** the loop over a tasks file, the output in the format `Analyze` reads (the same as `agentic`) */
 @main def looprun(endpoint: String, model: String, tasksFile: String, out: String, limit: String = "1000"): Unit =
