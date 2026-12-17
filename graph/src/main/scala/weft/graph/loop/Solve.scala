@@ -1,0 +1,164 @@
+package weft.graph.loop
+
+/** THE EXACT SOLVER of a model's class (specs/loop.md §5): for a class that has one, the hypothesis is the solver's one
+ * result, and the model only chose the class and filled the fields. A solver is code, not a model: its answer is
+ * PROVED by running, and its facts are the evidence the analysis reads. A class with no solver (`table`, `other`) says so.
+ *
+ * Conventions the solver fixes are written in its facts, so a wrong reading of the prose is visible. */
+enum Sol:
+  case Num(value: BigDecimal)
+  case Names(names: List[String])
+  case Index(at: Int)
+  override def toString: String = this match
+    case Num(v) => v.bigDecimal.stripTrailingZeros.toPlainString
+    case Names(n) => n.mkString(", ")
+    case Index(i) => i.toString
+
+final case class Solution(answer: Sol, facts: List[String])
+
+object Solve:
+  private def left(why: String): Either[String, Solution] = Left(why)
+
+  def apply(p: Problem): Either[String, Solution] = p match
+    case h: Hashing => hashing(h)
+    case c: Counting => counting(c)
+    case s: Statements => statements(s)
+    case g: GridPaths => grid(g)
+    case s: Scheduling => scheduling(s)
+    case l: Loan => loan(l)
+    case r: Reaction => reaction(r)
+    case other => left(s"no exact solver for the class '${other.classId}'")
+
+  // ---- hashing ------------------------------------------------------------------------------------------------------
+
+  private def hashing(h: Hashing): Either[String, Solution] =
+    val step = h.probe match { case ProbeRule.Linear(s) => s }
+    val table = Array.fill[Option[Int]](h.size)(None)
+    var facts = List.empty[String]
+    var last = -1
+    for k <- h.keys do
+      var slot = Math.floorMod(k, h.modulus) % h.size
+      var probes = 0
+      while table(slot).nonEmpty && probes < h.size do { slot = (slot + step) % h.size; probes += 1 }
+      if table(slot).nonEmpty then return left(s"the table is full at key $k")
+      table(slot) = Some(k); last = slot
+      facts :+= s"key $k -> slot $slot after $probes probe(s)"
+    Right(Solution(Sol.Index(last), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
+      "; the answer is the slot of the last key inserted"))
+
+  // ---- counting -----------------------------------------------------------------------------------------------------
+
+  private def counting(c: Counting): Either[String, Solution] =
+    val width = (c.high - c.low + 1).toDouble
+    if width <= 0 then return left("the range is empty")
+    if Math.pow(width, c.length) > 2e8 then return left("too many sequences to enumerate")
+    val sum = c.constraints.collectFirst { case Constraint.SumIs(t) => t }
+    val noEq = c.constraints.contains(Constraint.NoEqualNeighbours)
+    val inc = c.constraints.collectFirst { case Constraint.Increasing(s) => s }
+    val ranges = c.constraints.collect { case Constraint.Each(a, b) => (a, b) }
+    def ok(v: Int) = v >= c.low && v <= c.high && ranges.forall((a, b) => v >= a && v <= b)
+    def go(i: Int, prev: Int, total: Int): Long =
+      if i == c.length then (if sum.forall(_ == total) then 1L else 0L)
+      else (c.low to c.high).iterator.filter(ok).filter(v =>
+        (i == 0 || !noEq || v != prev) && (i == 0 || inc.forall(strict => if strict then v > prev else v >= prev)) &&
+          sum.forall(t => total + v <= t || c.low < 0)).map(v => go(i + 1, v, total + v)).sum
+    Right(Solution(Sol.Num(BigDecimal(go(0, 0, 0))), List(s"sequences of length ${c.length} over ${c.low}..${c.high}, enumerated")))
+
+  // ---- statements (knights and knaves) -------------------------------------------------------------------------------
+
+  private def statements(s: Statements): Either[String, Solution] =
+    val n = s.people.size
+    if n > 20 then return left("too many people")
+    val idx = s.people.zipWithIndex.toMap
+    val sols = (0 until (1 << n)).filter { mask =>
+      def knight(p: String) = (mask >> idx(p) & 1) == 1
+      val count = Integer.bitCount(mask)
+      s.says.forall { x =>
+        val truth = x.statement match
+          case Statement.IsKnight(p, k) => knight(p) == k
+          case Statement.ExactlyKnights(c) => count == c
+        knight(x.speaker) == truth }
+    }.toList
+    sols match
+      case List(m) => Right(Solution(Sol.Names(s.people.filter(p => (m >> idx(p) & 1) == 1)),
+        List("exactly one assignment of knights and knaves fits every statement")))
+      case Nil => left("no assignment fits the statements: the model contradicts itself")
+      case more => left(s"${more.size} assignments fit the statements: the model does not decide")
+
+  // ---- grid paths ---------------------------------------------------------------------------------------------------
+
+  private def grid(g: GridPaths): Either[String, Solution] =
+    val blocked = g.blocked.toSet
+    val maxTurns = g.rule match { case PathRule.MaxTurns(t) => t; case PathRule.Free => Int.MaxValue }
+    // moves: right or down; a turn is a change of direction
+    def go(r: Int, c: Int, dir: Int, turns: Int): Long =
+      if r >= g.rows || c >= g.cols || blocked(Cell(r, c)) || turns > maxTurns then 0L
+      else if r == g.goal.row && c == g.goal.col then 1L
+      else go(r, c + 1, 0, turns + (if dir == 1 then 1 else 0)) + go(r + 1, c, 1, turns + (if dir == 0 then 1 else 0))
+    Right(Solution(Sol.Num(BigDecimal(go(g.start.row, g.start.col, -1, 0))),
+      List("paths move right or down; a turn is a change of direction; the first move is not a turn")))
+
+  // ---- scheduling ---------------------------------------------------------------------------------------------------
+
+  private def scheduling(s: Scheduling): Either[String, Solution] =
+    val n = s.jobs.size
+    if n > 9 then return left("too many jobs for the exact search")
+    val idx = s.jobs.map(_.name).zipWithIndex.toMap
+    val dur = s.jobs.map(j => j.hours.quantity.value.toBigDecimal / 3600).toArray   // seconds -> hours
+    val preds = Array.fill(n)(List.empty[Int])
+    s.precedes.foreach((a, b) => preds(idx(b)) ::= idx(a))
+    var best: BigDecimal = null
+    // list scheduling in every priority order reaches an optimal schedule
+    def run(order: List[Int]): BigDecimal =
+      val finish = Array.fill[BigDecimal](n)(null)
+      val free = Array.fill[BigDecimal](s.workers)(BigDecimal(0))
+      var pending = order
+      while pending.nonEmpty do
+        val j = pending.find(j => preds(j).forall(finish(_) != null)).get
+        pending = pending.filterNot(_ == j)
+        val ready = preds(j).map(finish(_)).foldLeft(BigDecimal(0))(_ max _)
+        val w = free.indices.minBy(i => free(i))
+        val start = free(w) max ready
+        finish(j) = start + dur(j); free(w) = finish(j)
+      finish.max
+    (0 until n).toList.permutations.foreach { o =>
+      val m = run(o); if best == null || m < best then best = m }
+    Right(Solution(Sol.Num(best), List(s"makespan in hours on ${s.workers} identical worker(s), best over every priority order")))
+
+  // ---- loan ---------------------------------------------------------------------------------------------------------
+
+  private def loan(l: Loan): Either[String, Solution] =
+    var bal = l.principal.quantity.value.toBigDecimal
+    val pay = l.monthlyPayment.quantity.value.toBigDecimal
+    var facts = List(s"interest each month = balance * annualRate / 12, then the payment; a one-off is taken before the payment unless it is after the regular one")
+    for m <- 1 to l.months do
+      val rate = BigDecimal(l.rates.filter(_.fromMonth <= m).lastOption.map(_.annualRate).getOrElse(0.0))
+      bal = bal + bal * rate / 12
+      l.oneOffs.filter(o => o.month == m && !o.afterRegular).foreach(o => bal -= o.amount.quantity.value.toBigDecimal)
+      bal -= pay
+      l.oneOffs.filter(o => o.month == m && o.afterRegular).foreach(o => bal -= o.amount.quantity.value.toBigDecimal)
+    Right(Solution(Sol.Num(bal.setScale(2, BigDecimal.RoundingMode.HALF_UP)), facts))
+
+  // ---- reaction (limiting reagent) ----------------------------------------------------------------------------------
+
+  private def reaction(r: Reaction): Either[String, Solution] =
+    val bySpecies = r.species.map(s => s.name -> s).toMap
+    val moles = r.reagents.map { g =>
+      val sp = bySpecies.get(g.species)
+      sp match
+        case None => return left(s"'${g.species}' is not a species")
+        case Some(s) =>
+          val v = g.amount.quantity.value.toBigDecimal * BigDecimal(g.purity)
+          val mol = if g.amount.dim == okay.calc.Dim.amount then v else v / s.molarMass.quantity.value.toBigDecimal
+          (g.species, mol, s.coefficient)
+    }
+    if moles.isEmpty then return left("no reagent")
+    val extents = moles.map((n, m, c) => (n, m / c))
+    val (limiting, extent) = extents.minBy(_._2)
+    val prod = r.species.filter(_.side == Side.Product).headOption.getOrElse(return left("no product"))
+    val mol = extent * prod.coefficient * BigDecimal(r.yieldFraction.getOrElse(1.0))
+    val inMol = r.ask.kind match { case AskKind.Quantity("mol", _) => true; case _ => false }
+    val out = if inMol then mol else mol * prod.molarMass.quantity.value.toBigDecimal * 1000   // kg/mol -> g
+    Right(Solution(Sol.Num(out.setScale(6, BigDecimal.RoundingMode.HALF_UP)),
+      extents.map((n, e) => s"$n would allow extent $e mol") ++ List(s"limiting: $limiting; product ${prod.name} " +
+        s"in ${if inMol then "mol" else "g"} (first product, yield ${r.yieldFraction.getOrElse(1.0)})")))

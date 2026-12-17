@@ -1,0 +1,45 @@
+package weft.graph.loop
+
+class SolveSuite extends munit.FunSuite:
+  private def q(s: String) = Q.parse(s).get
+  private val ask = Ask("x", AskKind.Count)
+  private def num(p: Problem) = Solve(p).map(_.answer.toString)
+
+  test("hashing: collisions probe linearly; the answer is the last key's slot"):
+    assertEquals(num(Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)), Right("5"))   // 10->3, 17->3 busy->4, 3->3,4 busy->5
+
+  test("counting: sequences with a sum, no equal neighbours"):
+    // length 3 over 1..3, sum 6, no equal neighbours: 1,2,3 permutations = 6 (2,2,2 and others with equals excluded; 1,3,2 ...)
+    assertEquals(num(Counting(3, 1, 3, List(Constraint.SumIs(6), Constraint.NoEqualNeighbours), ask)), Right("6"))
+    assertEquals(num(Counting(3, 1, 3, List(Constraint.Increasing(true)), ask)), Right("1"))
+
+  test("statements: one assignment fits; a model that does not decide is refused"):
+    val ok = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))), ask)
+    assertEquals(num(ok), Right("B"))
+    val twice = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", true)), Says("B", Statement.IsKnight("A", true))), ask)
+    assert(Solve(twice).left.exists(_.contains("2 assignments")))
+    val none = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.IsKnight("A", true))), ask)
+    assert(Solve(none).left.exists(_.contains("contradicts")))
+
+  test("grid: free paths and with a turn limit"):
+    assertEquals(num(GridPaths(3, 3, Cell(0, 0), Cell(2, 2), Nil, PathRule.Free, ask)), Right("6"))
+    assertEquals(num(GridPaths(3, 3, Cell(0, 0), Cell(2, 2), Nil, PathRule.MaxTurns(1), ask)), Right("2"))
+    assertEquals(num(GridPaths(3, 3, Cell(0, 0), Cell(2, 2), List(Cell(1, 1)), PathRule.Free, ask)), Right("2"))
+
+  test("scheduling: makespan of two parallel jobs on two workers, then a join"):
+    val s = Scheduling(List(Job("a", q("3 h")), Job("b", q("2 h")), Job("c", q("1 h"))), List(("a", "c"), ("b", "c")), 2, ask)
+    assertEquals(num(s), Right("4"))
+
+  test("loan: no interest, a payment each month"):
+    assertEquals(num(Loan(q("1200"), List(RateSpan(1, 0.0)), q("100"), Nil, 6, ask)), Right("600"))
+
+  test("reaction: 2 H2 + O2 -> 2 H2O, 4 g H2 and 8 g O2: H2 is limiting"):
+    val r = Reaction(List(Species("H2", q("2 g/mol"), 2, Side.Reactant), Species("O2", q("32 g/mol"), 1, Side.Reactant),
+      Species("H2O", q("18 g/mol"), 2, Side.Product)), List(Reagent("H2", q("4 g")), Reagent("O2", q("8 g"))), None,
+      Ask("mass of water", AskKind.Quantity("g", 0.01)))
+    // H2: 2 mol / 2 = 1; O2: 0.25 / 1 = 0.25 -> O2 limits; water = 0.25 * 2 * 18 = 9 g
+    assertEquals(num(r), Right("9"))
+    assert(Solve(r).toOption.get.facts.exists(_.contains("limiting: O2")))
+
+  test("a class with no solver says so"):
+    assert(Solve(Table(Nil, Nil, ask)).isLeft)
