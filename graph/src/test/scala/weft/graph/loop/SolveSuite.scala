@@ -41,5 +41,19 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(num(r), Right("9"))
     assert(Solve(r).toOption.get.facts.exists(_.contains("limiting: O2")))
 
+  test("circuit: the bridge, by the question's words"):
+    def bridge(what: String) = Circuit(List(Part("V", PartKind.Source, q("6 V"), ("A", "D")), Part("R1", PartKind.Resistor, q("60 ohm"), ("A", "B")),
+      Part("R2", PartKind.Resistor, q("60 ohm"), ("A", "C")), Part("R3", PartKind.Resistor, q("40 ohm"), ("B", "D")),
+      Part("R4", PartKind.Resistor, q("20 ohm"), ("C", "D")), Part("R5", PartKind.Resistor, q("60 ohm"), ("B", "C"))), "D",
+      Ask(what, AskKind.Quantity("A", 0.02)))
+    def v(what: String) = Solve(bridge(what)).toOption.map(_.answer).collect { case Sol.Num(x) => x.toDouble }.get
+    assertEqualsDouble(v("the total current drawn from the source"), 0.13636363636363635, 1e-9)   // the generator's answer
+    val l3 = Circuit(List(Part("V", PartKind.Source, q("24 V"), ("A", "D")), Part("R1", PartKind.Resistor, q("50 ohm"), ("A", "B")),
+      Part("R2", PartKind.Resistor, q("60 ohm"), ("A", "C")), Part("R3", PartKind.Resistor, q("100 ohm"), ("B", "D")),
+      Part("R4", PartKind.Resistor, q("80 ohm"), ("C", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D",
+      Ask("What power is dissipated in R5", AskKind.Quantity("W", 0.02)))
+    assertEqualsDouble(Solve(l3).toOption.map(_.answer).collect { case Sol.Num(x) => x.toDouble }.get, 0.016447352766210618, 1e-9)
+    assert(Solve(bridge("how pretty is it")).isLeft)
+
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)

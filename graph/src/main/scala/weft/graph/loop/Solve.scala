@@ -27,6 +27,7 @@ object Solve:
     case s: Scheduling => scheduling(s)
     case l: Loan => loan(l)
     case r: Reaction => reaction(r)
+    case c: Circuit => circuit(c)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
   // ---- hashing ------------------------------------------------------------------------------------------------------
@@ -162,3 +163,59 @@ object Solve:
     Right(Solution(Sol.Num(out.setScale(6, BigDecimal.RoundingMode.HALF_UP)),
       extents.map((n, e) => s"$n would allow extent $e mol") ++ List(s"limiting: $limiting; product ${prod.name} " +
         s"in ${if inMol then "mol" else "g"} (first product, yield ${r.yieldFraction.getOrElse(1.0)})")))
+
+  // ---- circuit (modified nodal analysis) ------------------------------------------------------------------------------
+
+  /** every node voltage, resistor current and power, the source current; the question's own words pick the quantity
+   * ("total current", "power in R5", "voltage at B", "current through R2", "equivalent resistance") */
+  private def circuit(c: Circuit): Either[String, Solution] =
+    val srcs = c.parts.filter(_.kind == PartKind.Source)
+    val res = c.parts.filter(_.kind == PartKind.Resistor)
+    if srcs.isEmpty then return Left("the circuit has no source")
+    val nodes = c.parts.flatMap(p => List(p.between._1, p.between._2)).distinct.filterNot(_ == c.ground)
+    val ni = nodes.zipWithIndex.toMap
+    val n = nodes.size + srcs.size
+    val a = Array.fill(n, n)(0.0); val b = Array.fill(n)(0.0)
+    def v(p: Part) = p.value.quantity.value.toBigDecimal.toDouble
+    res.foreach { r =>
+      val g = 1.0 / v(r)
+      List((r.between._1, r.between._2), (r.between._2, r.between._1)).foreach { (x, y) =>
+        ni.get(x).foreach { i => a(i)(i) += g; ni.get(y).foreach(j => a(i)(j) -= g) } } }
+    srcs.zipWithIndex.foreach { (s, k) =>
+      val row = nodes.size + k
+      ni.get(s.between._1).foreach { i => a(i)(row) += 1; a(row)(i) += 1 }    // current enters the source at its + end
+      ni.get(s.between._2).foreach { j => a(j)(row) -= 1; a(row)(j) -= 1 }
+      b(row) = v(s) }
+    // Gauss elimination with partial pivoting
+    for col <- 0 until n do
+      val piv = (col until n).maxBy(r => Math.abs(a(r)(col)))
+      if Math.abs(a(piv)(col)) < 1e-12 then return Left("the circuit equations are singular: a floating part or a loop of sources")
+      val t = a(col); a(col) = a(piv); a(piv) = t
+      val tb = b(col); b(col) = b(piv); b(piv) = tb
+      for r <- col + 1 until n do
+        val f = a(r)(col) / a(col)(col)
+        for k <- col until n do a(r)(k) -= f * a(col)(k)
+        b(r) -= f * b(col)
+    val x = new Array[Double](n)
+    for r <- (n - 1) to 0 by -1 do x(r) = (b(r) - (r + 1 until n).map(k => a(r)(k) * x(k)).sum) / a(r)(r)
+    def volt(name: String): Double = ni.get(name).fold(0.0)(x(_))
+    val drawn = -srcs.zipWithIndex.map((_, k) => x(nodes.size + k)).sum
+    val facts = nodes.map(nm => s"V($nm) = ${volt(nm)} V") ++
+      res.map(r => f"${r.name}: ${(volt(r.between._1) - volt(r.between._2)) / v(r)}%.6g A, ${Math.pow(volt(r.between._1) - volt(r.between._2), 2) / v(r)}%.6g W") ++
+      List(s"current drawn from the source(s) = $drawn A")
+    val what = c.ask.what
+    val low = what.toLowerCase
+    val part = res.find(r => raw"\b${java.util.regex.Pattern.quote(r.name)}\b".r.findFirstIn(what).nonEmpty)
+    val node = nodes.find(nm => raw"(?i)(node|at|of)\s+${java.util.regex.Pattern.quote(nm)}\b".r.findFirstIn(what).nonEmpty)
+    val answer: Option[Double] =
+      if low.contains("equivalent") || (low.contains("resistance") && part.isEmpty) then Some(srcs.map(v).sum / drawn)
+      else if low.contains("power") then part.map(r => Math.pow(volt(r.between._1) - volt(r.between._2), 2) / v(r))
+        .orElse(Option.when(low.contains("total") || low.contains("source"))(srcs.map(v).sum * drawn))
+      else if low.contains("current") then part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2)) / v(r))
+        .orElse(Option.when(low.contains("total") || low.contains("source") || low.contains("drawn"))(drawn))
+      else if low.contains("voltage") || low.contains("potential") then node.map(volt)
+        .orElse(part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2))))
+      else None
+    answer match
+      case Some(d) => Right(Solution(Sol.Num(BigDecimal(d).round(new java.math.MathContext(9))), facts))
+      case None => Left("cannot tell which quantity '" + what + "' asks; computed: " + facts.mkString("; "))
