@@ -49,3 +49,9 @@ class ValidateSuite extends munit.FunSuite:
     val prose = "A loan of 20000 dollars at 6% a year; after month 6 the rate is 8%. Pay 500 a month for 30 months. What is the balance?"
     val m = Loan(q("20000"), List(RateSpan(1, 0.06), RateSpan(7, 0.08)), q("500"), Nil, 30, Ask("balance", AskKind.Quantity("dollars", 0.01)))
     assertEquals(Validate.check(m, prose).map(_.toString), Nil)
+
+  test("digits inside names, and a stated 0 or 1, are not values the model must hold"):
+    val prose = "One at a time. Resistor R5 is 30 ohm between B and C, node D is 0 V."
+    assertEquals(Validate.numbers(prose).map(_.toInt), Set(1, 30, 0))
+    val m = Circuit(List(Part("V", PartKind.Source, q("5 V"), ("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D", Ask("v", AskKind.Count))
+    assert(!Validate.complete(m, prose).exists(_.message.contains("states")))

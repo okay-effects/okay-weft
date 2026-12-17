@@ -20,7 +20,8 @@ object Validate:
   private val words = Map("one" -> 1, "two" -> 2, "three" -> 3, "four" -> 4, "five" -> 5, "six" -> 6, "seven" -> 7,
     "eight" -> 8, "nine" -> 9, "ten" -> 10, "twice" -> 2, "half" -> 0)   // half: only to be seen, not counted
 
-  private val number = raw"-?\d+(?:\.\d+)?".r
+  // a digit inside a name (R5, H2O, x1) is part of the name, not a number
+  private val number = raw"(?<![A-Za-z])-?\d+(?:\.\d+)?".r
 
   /** the numbers a text states, by value (`3`, `3.0` and `three` are one) */
   def numbers(text: String): Set[BigDecimal] =
@@ -77,7 +78,7 @@ object Validate:
 
     val heldMonths = held.filter(_.path.toLowerCase.contains("month")).flatMap(m => number.findAllIn(m.text).map(x => norm(BigDecimal(x)))).toSet
     def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
-    val missing = inProse.filterNot(covered).toList.sorted.map(n =>
+    val missing = inProse.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
