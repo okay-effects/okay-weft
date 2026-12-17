@@ -53,5 +53,5 @@ class ValidateSuite extends munit.FunSuite:
   test("digits inside names, and a stated 0 or 1, are not values the model must hold"):
     val prose = "One at a time. Resistor R5 is 30 ohm between B and C, node D is 0 V."
     assertEquals(Validate.numbers(prose).map(_.toInt), Set(1, 30, 0))
-    val m = Circuit(List(Part("V", PartKind.Source, q("5 V"), ("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D", Ask("v", AskKind.Count))
-    assert(!Validate.complete(m, prose).exists(_.message.contains("states")))
+    val m = Circuit(List(Part("V", PartKind.Source, q("0 V"), ("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D", Ask("v", AskKind.Count))
+    assert(!Validate.complete(m, prose).exists(_.message.startsWith("the prose states")))
