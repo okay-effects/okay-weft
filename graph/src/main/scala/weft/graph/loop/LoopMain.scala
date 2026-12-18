@@ -34,8 +34,8 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   def hypothesise(p: Problem): List[Hypothesis] =
     val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
-      "computed from the model only. Reply with one JSON object: {\"answers\":[{\"value\":<number or text>," +
-      "\"reason\":\"...\",\"uses\":[\"<the places of the model the answer is computed from, as parts[1].value>\"]}]}.",
+      "computed from the model only. Reply with one JSON object: {\"answers\":[{\"reason\":\"<the working, first>\"," +
+      "\"value\":<number or text>,\"uses\":[\"<the places of the model the answer is computed from, as parts[1].value>\"]}]}.",
       ModelJson.encode(p).render, shape = List(ChatHost.answers(p)))
     val v = Problem.typed.toVal(p)
     // the places an answer uses, when it names them and they are places of the model; else the whole model
@@ -49,7 +49,7 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
     val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. Reply with one JSON object: " +
-      "{\"holds\":true|false,\"because\":\"...\",\"witness\":\"...\"}.",
+      "{\"because\":\"<the working, first>\",\"holds\":true|false,\"witness\":\"...\"}.",
       "Claim: " + h.claim + "\nModel fields:\n" + slice.map((k, v) => s"$k: $v").mkString("\n"),
       shape = List(ChatHost.verdict))
     json(reply) match
@@ -98,9 +98,9 @@ object ChatHost:
    * model's places), a check's verdict, the analysis of refutations, an amendment that finds no fault */
   def answers(p: Problem): Ty =
     val places = Tree.nodes(Problem.typed.toVal(p)).map(_._1).filterNot(_.isRoot).map(_.show).distinct
-    Record(List("answers" -> Many(Record(List("value" -> Text, "reason" -> Text,
+    Record(List("answers" -> Many(Record(List("reason" -> Text, "value" -> Text,
       "uses" -> Many(if places.isEmpty then Text else Enum(places)))))))
-  val verdict: Ty = Record(List("holds" -> Bool, "because" -> Text, "witness" -> Text))
+  val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))
   val analysis: Ty = Record(List("summary" -> Text, "causes" -> Many(Text)))
   val noFault: Ty = Record(List("fault" -> Bool))
 

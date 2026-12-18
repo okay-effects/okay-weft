@@ -89,8 +89,10 @@ object G:
   private val digits = seq(digit, Rep(digit))
   private val int = seq(alt(Lit("-"), Eps), digits)
   private val num = seq(int, alt(seq(Lit("."), digits), Eps))
-  // a string: no quote, backslash or control character
-  private val str = seqs(List(Lit("\""), Rep(Cls(c => c != '"' && c != '\\' && c >= ' ')), Lit("\"")))
+  // a string: no bare quote, backslash or control character; an escape (\" \\ \n ...) writes one
+  private val plain = Cls(c => c != '"' && c != '\\' && c >= ' ')
+  private val escape = seq(Lit("\\"), Cls(c => "\"\\/bfnrt".contains(c)))
+  private val str = seqs(List(Lit("\""), Rep(alt(plain, escape)), Lit("\"")))
   private def q(g: G): G = seqs(List(Lit("\""), g, Lit("\"")))
   /** the grammar of an atomic type's physical text: only a text the type can read is written (the value is still read,
    * and refused with a reason, by `Ty.read`) */

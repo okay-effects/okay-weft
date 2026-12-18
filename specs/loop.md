@@ -203,6 +203,10 @@ Every ask of the loop (`ChatHost`) says the types its reply may be of:
 - the HYPOTHESES: `{"answers":[{"value","reason","uses"}]}`, `uses` one of the model's places (an enum of its paths);
 - the CHECK: `{"holds","because","witness"}`; the ANALYSIS: `{"summary","causes"}`.
 
+A grammar fixes the order of the fields, so the WORKING comes first (`reason` before `value`, `because` before
+`holds`): with the answer first, the model had to answer before it reasoned, and it wrote junk into the answer and the
+working after it (loop39g: trace-L2 answered ":reason"). A text may carry escapes (`\"`), so the working can quote.
+
 A gateway that knows no `schema` ignores it and the strict reading stays the check (`LOOP_GRAMMAR=0`: asked with none).
 
 ### 3.7 Onto okay-simple's shapes (the plan; step 1 done)
