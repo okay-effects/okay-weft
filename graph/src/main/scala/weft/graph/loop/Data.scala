@@ -1,5 +1,7 @@
 package weft.graph.loop
 
+import okay.effects.shape.Form
+
 import okay.calc.{Dim, Rational}
 import java.time.LocalDate
 
@@ -43,6 +45,28 @@ object Ty:
   /** the atomic types a writer may name for a value of free type (a fact's value), by name */
   val named: Map[String, Ty] = Map("Bool" -> Bool, "Int" -> Int, "Frac" -> Frac, "Pct" -> Pct, "Dec" -> Dec, "Text" -> Text,
     "Ip" -> Ip, "Cidr" -> Cidr, "Date" -> Date, "Qty" -> Qty(None))
+
+  /** THE PHYSICAL FORM of an atomic type's text, as data (okay-simple's `Form`): the one place the shapes of the texts are
+   * written. The grammar, a JSON Schema and a face read it; `read` below is the logical value, and may still refuse */
+  def form(ty: Ty): Option[Form] =
+    import Form.*
+    val num = lit("-").? ~ digits ~ (lit(".") ~ digits).?
+    val octet = digit ~ digit.? ~ digit.?
+    val ip = octet ~ lit(".") ~ octet ~ lit(".") ~ octet ~ lit(".") ~ octet
+    val d2 = digit ~ digit.?
+    val d4 = digit.times(4, 4)
+    // a unit: letters, digits and / ^ * · ° % µ Ω -; it starts with a letter or ° % µ Ω
+    val unitStart = Chars(List(('a', 'z'), ('A', 'Z'), ('°', '°'), ('%', '%'), ('µ', 'µ'), ('μ', 'μ'), ('Ω', 'Ω'), ('Ω', 'Ω')))
+    val unitChar = Chars(List(('a', 'z'), ('A', 'Z'), ('0', '9'), ('/', '/'), ('^', '^'), ('*', '*'), ('·', '·'), ('°', '°'),
+      ('%', '%'), ('µ', 'µ'), ('μ', 'μ'), ('Ω', 'Ω'), ('Ω', 'Ω'), ('-', '-')))
+    ty match
+      case Frac => Some(num ~ (lit("/") ~ digits).?)
+      case Pct => Some(num ~ lit("%"))
+      case Ip => Some(ip)
+      case Cidr => Some(ip ~ lit("/") ~ d2)
+      case Date => Some((d4 ~ lit("-") ~ d2 ~ lit("-") ~ d2) | (d2 ~ lit(".") ~ d2 ~ lit(".") ~ d4))
+      case Qty(_) => Some(num ~ ((lit(" ").? ~ unitStart ~ unitChar.*).?))
+      case _ => None
 
   /** THE PHYSICAL FORM TO THE LOGICAL VALUE of an atomic type */
   def read(ty: Ty, text: String): Either[String, Val] =

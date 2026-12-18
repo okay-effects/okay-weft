@@ -53,36 +53,38 @@ object G:
   def seqs(gs: List[G]): G = gs.foldRight(Eps: G)(seq)
   def alts(gs: List[G]): G = gs.foldLeft(Fail: G)(alt)
 
+  /** THE FOLD OF A FORM (okay-simple's `Form`, a text's shape as data) into a grammar */
+  def ofForm(f: okay.effects.shape.Form): G =
+    import okay.effects.shape.Form as F
+    f match
+      case F.Lit(t) => Lit(t)
+      case F.Chars(rs) => Cls(c => rs.exists((a, b) => c >= a && c <= b))
+      case F.Seq(ps) => seqs(ps.map(ofForm))
+      case F.Alt(os) => alts(os.map(ofForm))
+      case F.Rep(of, min, max) =>
+        val g = ofForm(of)
+        val tail = max match
+          case None => Rep(g)
+          case Some(m) => (0 until (m - min)).foldRight(Eps: G)((_, rest) => alt(Eps, seq(g, rest)))
+        seqs(List.fill(min)(g)) match
+          case Eps => tail
+          case head => seq(head, tail)
+
   private val digit = Cls(c => c >= '0' && c <= '9')
   private val digits = seq(digit, Rep(digit))
   private val int = seq(alt(Lit("-"), Eps), digits)
   private val num = seq(int, alt(seq(Lit("."), digits), Eps))
   // a string: no quote, backslash or control character
   private val str = seqs(List(Lit("\""), Rep(Cls(c => c != '"' && c != '\\' && c >= ' ')), Lit("\"")))
-  // a quantity: a number, then its unit (letters, digits, / ^ * · ° % µ Ω -), a space between or not; a plain number
-  // is a quantity of no unit (an amount of money)
-  private val unitChar = Cls(c => c.isLetterOrDigit || "/^*·°%µΩ-".contains(c))
-  private lazy val qty =
-    q(seq(num, alt(Eps, seq(alt(Lit(" "), Eps), seq(Cls(c => c.isLetter || "°%µΩ".contains(c)), Rep(unitChar))))))
-
   private def q(g: G): G = seqs(List(Lit("\""), g, Lit("\"")))
-  private val octet = seq(digit, seq(alt(digit, Eps), alt(digit, Eps)))
-  private val ip = seqs(List(octet, Lit("."), octet, Lit("."), octet, Lit("."), octet))
-  private val d4 = seqs(List(digit, digit, digit, digit))
-  private val d2 = seq(digit, alt(digit, Eps))
   /** the grammar of an atomic type's physical text: only a text the type can read is written (the value is still read,
    * and refused with a reason, by `Ty.read`) */
   def of(ty: Ty): G = ty match
     case Ty.Bool => alt(Lit("true"), Lit("false"))
     case Ty.Int => int
     case Ty.Dec => num
-    case Ty.Frac => q(seq(num, alt(seq(Lit("/"), digits), Eps)))
-    case Ty.Pct => q(seq(num, Lit("%")))
-    case Ty.Ip => q(ip)
-    case Ty.Cidr => q(seqs(List(ip, Lit("/"), d2)))
-    case Ty.Date => q(alt(seqs(List(d4, Lit("-"), d2, Lit("-"), d2)), seqs(List(d2, Lit("."), d2, Lit("."), d4))))
+    case t if Ty.form(t).isDefined => q(ofForm(Ty.form(t).get))
     case Ty.Text => str
-    case Ty.Qty(_) => qty   // a number and its unit (read afterwards by okay-calc)
     case Ty.Enum(os) => alts(os.map(o => Lit("\"" + o + "\"")))
     case Ty.Many(i) =>
       val g = of(i)
