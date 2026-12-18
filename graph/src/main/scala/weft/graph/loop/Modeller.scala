@@ -25,6 +25,8 @@ object Modeller:
     "Write a MODEL of the task below as one JSON object, nothing else. First pick the problem class (\"class\"), then " +
       "put into the model EVERY number and name the task states, each with its unit as the task writes it. A value the " +
       "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks. " +
+      "Write each value in the form of its type: a fraction as 9/16 (or a decimal), a percent with %, an address with " +
+      "dots (10.0.0.1), a date as yyyy-mm-dd, a quantity with its unit (12 V); an amount of money is a plain number. " +
       "Classes: " + Problem.classes.mkString(", ") + ". Use \"other\" only when no class fits."
 
   def build(prose: String, write: Writer): Outcome =

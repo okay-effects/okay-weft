@@ -65,5 +65,15 @@ class SolveSuite extends munit.FunSuite:
     val h = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, Ask("In which slot does key 17 land?", AskKind.Index(0)))
     assertEquals(num(h), Right("4"))
 
+  test("the answer comes in the type the question asks for"):
+    val l = Loan(q("1200"), List(RateSpan(1, 0.0)), q("100"), Nil, 6, Ask("the balance", AskKind.Typed(Ty.Frac)))
+    assertEquals(Solve(l).map(_.answer.show), Right("600"))
+    val c = Counting(3, 1, 3, List(Constraint.Increasing(true)), Ask("how many", AskKind.Typed(Ty.Pct)))
+    assertEquals(Solve(c).map(_.answer), Right(Val.VPct(okay.calc.Rational(1))))   // 1 as a percent value is 100%
+    assertEquals(Solve(c).map(_.answer.show), Right("100%"))
+    val s = Subnet(Ip4.parse("192.168.4.77").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    assertEquals(Solve(s).map(_.answer.show), Right("192.168.7.255"))
+    assert(Solve(Subnet(1L, 24, Ask("hosts", AskKind.Typed(Ty.Date)))).isLeft)
+
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)

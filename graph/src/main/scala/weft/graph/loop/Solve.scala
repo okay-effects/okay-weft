@@ -10,7 +10,22 @@ final case class Solution(answer: Val, facts: List[String])
 object Solve:
   private def left(why: String): Either[String, Solution] = Left(why)
 
-  def apply(p: Problem): Either[String, Solution] = p match
+  /** the solver's answer in the type the question asks for (a number as a fraction, a percent, a decimal, an integer) */
+  def coerce(ty: Ty, v: Val): Either[String, Val] = (ty, v.number) match
+    case (Ty.Frac, Some(r)) => Right(Val.VFrac(r))
+    case (Ty.Pct, Some(r)) => Right(Val.VPct(r))
+    case (Ty.Dec, Some(r)) => Right(Val.VDec(r))
+    case (Ty.Int, Some(r)) if r.d == 1 => Right(Val.VInt(r.n))
+    case (Ty.Int, Some(r)) => Left(s"the answer ${v.show} is not a whole number")
+    case (Ty.Text, _) => Right(Val.VText(v.show))
+    case (t, _) if Val.tyOf(v) == t => Right(v)
+    case (t, _) => Left(s"the answer ${v.show} is not ${t.name}")
+
+  def apply(p: Problem): Either[String, Solution] = solve(p).flatMap(sol => p.ask.kind match
+    case AskKind.Typed(ty) => coerce(ty, sol.answer).map(a => sol.copy(answer = a))
+    case _ => Right(sol))
+
+  private def solve(p: Problem): Either[String, Solution] = p match
     case h: Hashing => hashing(h)
     case c: Counting => counting(c)
     case s: Statements => statements(s)

@@ -55,6 +55,21 @@ final case class Other(facts: List[Fact], relations: Graph[Fact], ask: Ask)   //
 - `Other` exists so no task is refused for want of a class; a task that needs it is a signal for a new class.
 - New classes are added by data and a grammar, not by code in the loop (the loop knows `Problem`, not its cases; section 9).
 
+### 3.1 Data types, atomic and composite
+
+The model, the solvers and the answers share one set of types (`loop/Data.scala`), as in a programming language:
+
+- **atomic**: `Bool`, `Int`, `Frac` (a/b or a decimal, exact), `Pct` (stored as the fraction: 2% = 1/50), `Dec`, `Text`, `Ip` (IPv4,
+  a 32-bit number), `Cidr`, `Date`, `Qty` (a number with a unit and a dimension, okay-calc);
+- **composite**: `Many` (list), `Optional`, `Record`, `Variant`; the problem classes are composites of atomic types.
+
+A type has a PHYSICAL form (the text a writer puts in the JSON: `"9/16"`, `"2%"`, `"10.253.49.106"`, `"2026-12-18"`, `"12 V"`) and a
+LOGICAL value (`Val`). `Ty.read` turns the first into the second or says why it cannot; `Val.show` goes back. A solver computes
+with logical values only and never parses text; its answer is a `Val`, in the type the question asks for (`AskKind.Typed`,
+`Solve.coerce`). The writer's grammar is made per type (an address cannot contain a letter: `Sch.Atom(ty)`); a fact names its
+type (a union keyed by `type`), so its value is read by that type. The validator reads the prose by type too (`Validate.scan`):
+an address or a date is one value, not four numbers, and `9/16` is one number.
+
 ## 4. Validating the model (the first step, always)
 
 A validated model is the only input of the hypotheses. Three checks, each exact (no model in them):
