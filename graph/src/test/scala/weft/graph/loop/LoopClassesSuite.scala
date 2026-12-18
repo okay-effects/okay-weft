@@ -47,3 +47,86 @@ class LoopClassesSuite extends munit.FunSuite:
     assertEquals(mod(23, 360, 7), Right("1"))
     assertEquals(mod(16, 2000, 11), Right("1"))
     assertEquals(mod(3, 5, 7), Right("5"))
+
+  // ---- beam, projectile, memory hierarchy, genetics, and the circuit's labels (tasks1: the agentic path's slowest) --
+
+  private def close(got: Either[String, String], want: Double, tol: Double = 0.005): Unit =
+    got match
+      case Right(v) => assert(Math.abs(v.toDouble - want) <= tol * Math.abs(want), s"$v, wanted $want")
+      case Left(why) => fail(why)
+
+  private def askQ(what: String, unit: String) =
+    s""""ask":{"what":"$what","kind":{"t":"Quantity","unit":"$unit","relTolerance":0.02}},""" +
+      """"unused":[{"text":"2%","why":"the tolerance of the answer"}]"""
+
+  test("circuit: the writer's own labels (V1, top, mid) are not refused; the current is given in mA"):
+    val prose = "A 5 V source drives resistor R1 = 100 ohm in series with a parallel group of 470, 680, 470 ohm. " +
+      "What " +
+      "current flows from the source, in mA? Answer with the number, 2 significant digits are enough."
+    val json = """{"class":"circuit","parts":[{"name":"V1","kind":"Source","value":"5 V","a":"top","b":"ground"},""" +
+      """{"name":"R1","kind":"Resistor","value":"100 ohm","a":"top","b":"mid"},""" +
+      """{"name":"R2","kind":"Resistor","value":"470 ohm","a":"mid","b":"ground"},""" +
+      """{"name":"R3","kind":"Resistor","value":"680 ohm","a":"mid","b":"ground"},""" +
+      """{"name":"R4","kind":"Resistor","value":"470 ohm","a":"mid","b":"ground"}],"ground":"ground",""" +
+      askQ("What current flows from the source, in mA?", "mA").replace("2%", "2") + "}"
+    close(run(prose, json), 18.20533227218464)
+
+  test("beam: the mid-span deflection of the three benchmark beams, in mm"):
+    def beam(l: String, p: String, w: String, h: String, e: String) =
+      val prose = s"A simply supported beam of length $l m carries a point load of $p N at mid-span. Rectangular " +
+        s"section " +
+        s"$w mm wide, $h mm high (bending about the horizontal axis), E = $e GPa. Maximum deflection in mm? Answer " +
+          s"with the " +
+        "number (2% tolerance)."
+      run(prose, s"""{"class":"beam","length":"$l m","load":"$p N","width":"$w mm",""" +
+        s""""height":"$h mm","modulus":"$e GPa",""" +
+        askQ("maximum deflection", "mm") + "}")
+    close(beam("3", "1000", "20", "40", "70"), 75.33482142857143)
+    close(beam("1", "2000", "20", "60", "200"), 0.5787037037037037)
+    close(beam("1.5000", "1000", "30", "120", "70"), 0.23251488095238093)
+
+  test("projectile: the highest point and the range of the three benchmark throws"):
+    def throwIt(v: Int, deg: Int, h: Int, asks: String, what: String) =
+      val prose = s"A ball is thrown at $v m/s at $deg degrees above the horizontal from a height of $h m. Ignore " +
+        s"air " +
+        s"resistance, g = 9.81 m/s^2. What is the $asks, in m? Answer with the number (2% tolerance)."
+      run(prose, s"""{"class":"projectile","speed":"$v m/s","angleDegrees":$deg,"height":"$h m",""" +
+        """"gravity":"9.81 m/s^2",""" +
+        askQ(what, "m") + "}")
+    close(throwIt(25, 30, 0, "maximum height above the ground", "maximum height above the ground"), 7.963812436289497)
+    close(throwIt(20, 60, 10, "maximum height above the ground", "maximum height above the ground"), 25.290519877675838)
+    close(throwIt(30, 60, 20, "horizontal distance travelled until it hits the ground", "horizontal distance"),
+      89.68172821052282)
+
+  test("memory hierarchy: the average access time of the three benchmark hierarchies, in ns"):
+    val prose3 = "A memory hierarchy: L1 (hit 0.9500, 1 ns), L2 (hit 0.6000, 12 ns), L3 (hit 0.9000, 30 ns), memory " +
+      "(80 " +
+      "ns). A miss goes on to the next level; each level's time is paid whenever it is accessed. Average memory " +
+        "access time " +
+      "in ns? Answer with the number (1% tolerance)."
+    val json3 = """{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},""" +
+      """{"name":"L2","hitRate":0.6,"time":"12 ns"},{"name":"L3","hitRate":0.9,"time":"30 ns"}],"memory":"80 ns",""" +
+      askQ("average memory access time", "ns").replace("2%", "1%") + "}"
+    close(run(prose3, json3), 2.36)
+    val prose1 = "A memory hierarchy: an L1 cache (hit rate 0.9000, 2 ns) then main memory (80 ns). A miss goes on " +
+      "to the " +
+      "next level; each level's time is paid whenever it is accessed. Average memory access time in ns? Answer with " +
+        "the " +
+      "number (1% tolerance)."
+    close(run(prose1, """{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.9,"time":"2 ns"}],""" +
+      """"memory":"80 ns",""" + askQ("average memory access time", "ns").replace("2%", "1%") + "}"), 10.0)
+
+  test("genetics: exactly k of n AaBb x AaBb offspring dominant for both traits"):
+    def cross(n: Int, k: Int) =
+      val prose = s"Two AaBb parents (independent genes, A and B each completely dominant) have $n offspring. What " +
+        s"is the " +
+        s"probability that EXACTLY $k of them show the dominant phenotype for BOTH traits? Answer as a decimal (1% " +
+          s"tolerance)."
+      run(prose, s"""{"class":"genetics","parent1":"AaBb","parent2":"AaBb",""" +
+        """"phenotype":[{"gene":"A","dominant":true},""" +
+        s"""{"gene":"B","dominant":true}],"offspring":$n,"count":$k,"atLeast":false,""" +
+        """"ask":{"what":"probability","kind":{"t":"Count"}},""" +
+        """"unused":[{"text":"1%","why":"the tolerance of the answer"}]}""")
+    close(cross(3, 1), 0.322998046875)
+    close(cross(4, 2), 0.363372802734375)
+    close(cross(5, 5), 0.056313514709472656)

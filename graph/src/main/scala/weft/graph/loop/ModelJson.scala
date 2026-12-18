@@ -44,6 +44,13 @@ object ModelJson:
       "facts" -> Many(Sch.obj("person" -> Str, "item" -> Str, "holds" -> Bool))),
     "subnet" -> cls("address" -> Atom(Ty.Ip), "prefix" -> Int),
     "modpow" -> cls("base" -> Int, "exponent" -> Int, "modulus" -> Int),
+    "beam" -> cls("length" -> Str, "load" -> Str, "width" -> Str, "height" -> Str, "modulus" -> Str),
+    "projectile" -> cls("speed" -> Str, "angleDegrees" -> Num, "height" -> Str, "gravity" -> Str),
+    "memory-hierarchy" -> cls("levels" -> Many(Sch.obj("name" -> Str, "hitRate" -> Num, "time" -> Str)),
+      "memory" -> Str),
+    "genetics" -> cls("parent1" -> Str, "parent2" -> Str,
+      "phenotype" -> Many(Sch.obj("gene" -> Str, "dominant" -> Bool)), "offspring" -> Int, "count" -> Int,
+      "atLeast" -> Bool),
     "table" -> cls("columns" -> Many(Sch.obj("name" -> Str, "type" -> tyName)), "rows" -> Many(Many(Str))),
     "other" -> cls("facts" -> Many(Union("type", Ty.named.toList.sortBy(_._1).map((n, ty) =>
         n -> Sch.obj("name" -> Str, "value" -> Opt(Atom(ty)), "words" -> Str)))),
@@ -108,6 +115,15 @@ object ModelJson:
       case s: Subnet => Vector("address" -> str(Ip4.show(s.address)), "prefix" -> num(s.prefix))
       case m: ModPow => Vector("base" -> Json.Num(BigDecimal(m.base)), "exponent" -> Json.Num(BigDecimal(m.exponent)),
         "modulus" -> Json.Num(BigDecimal(m.modulus)))
+      case b: Beam => Vector("length" -> q(b.length), "load" -> q(b.load), "width" -> q(b.width),
+        "height" -> q(b.height), "modulus" -> q(b.modulus))
+      case p: Projectile => Vector("speed" -> q(p.speed), "angleDegrees" -> num(p.angleDegrees),
+        "height" -> q(p.height), "gravity" -> q(p.gravity))
+      case m: MemoryHierarchy => Vector("levels" -> many(m.levels)(l =>
+        obj("name" -> str(l.name), "hitRate" -> num(l.hitRate), "time" -> q(l.time))), "memory" -> q(m.memory))
+      case g: Genetics => Vector("parent1" -> str(g.parent1), "parent2" -> str(g.parent2),
+        "phenotype" -> many(g.phenotype)(t => obj("gene" -> str(t.gene), "dominant" -> bool(t.dominant))),
+        "offspring" -> num(g.offspring), "count" -> num(g.count), "atLeast" -> bool(g.atLeast))
       case t: Table => Vector("columns" -> many(t.columns)(c => obj("name" -> str(c.name), "type" -> str(c.ty.name))),
         "rows" -> many(t.rows)(r => many(r)(v => str(v.show))))
       case o: Other => Vector("facts" -> many(o.facts)(f => obj("type" -> str(f.value.fold(Ty.Text)(Val.tyOf).name), "name" -> str(f.name),
@@ -197,6 +213,16 @@ object ModelJson:
         list(j("facts"))((f, _) => Holds(f("person").string, f("item").string, f("holds").boolean)), a, us)
       case "subnet" => Subnet(atom("address", Ty.Ip, j("address").string) match { case Val.VIp(x) => x; case _ => 0L }, j("prefix").int, a, us)
       case "modpow" => ModPow(big(j("base")), big(j("exponent")), big(j("modulus")), a, us)
+      case "beam" => Beam(quantity("length", j("length")), quantity("load", j("load")),
+        quantity("width", j("width")), quantity("height", j("height")), quantity("modulus", j("modulus")), a, us)
+      case "projectile" => Projectile(quantity("speed", j("speed")), j("angleDegrees").double,
+        quantity("height", j("height")), quantity("gravity", j("gravity")), a, us)
+      case "memory-hierarchy" => MemoryHierarchy(list(j("levels"))((l, i) =>
+        Level(l("name").string, l("hitRate").double, quantity(s"levels[$i].time", l("time")))),
+        quantity("memory", j("memory")), a, us)
+      case "genetics" => Genetics(j("parent1").string, j("parent2").string,
+        list(j("phenotype"))((t, _) => Trait(t("gene").string, t("dominant").boolean)), j("offspring").int,
+        j("count").int, j("atLeast").boolean, a, us)
       case "table" =>
         val cols = list(j("columns"))((c, i) => Column(c("name").string, namedTy(s"columns[$i].type", c("type").string)))
         Table(cols, list(j("rows"))((r, i) => r.list.toList.zipWithIndex.map((v, k) =>

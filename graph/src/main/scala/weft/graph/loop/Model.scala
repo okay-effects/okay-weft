@@ -90,8 +90,9 @@ final case class Part(name: String, kind: PartKind, value: Q, between: (String, 
 final case class Circuit(parts: List[Part], ground: String, ask: Ask, unused: List[Unused] = Nil) extends Problem:
   def classId = "circuit"
   def mentions: List[Mention] = parts.zipWithIndex.flatMap((p, i) =>
-    List(Mention.Name(s"parts[$i].name", p.name), Mention.Number(s"parts[$i].value", p.value.text),
-      Mention.Name(s"parts[$i].between._1", p.between._1), Mention.Name(s"parts[$i].between._2", p.between._2)))
+    // the values only: a part's name and its nodes are labels the writer gives ("V1", "top", "mid"), mostly not in
+    // the prose; asking for them refused right circuits (resistors-L1..L3 of tasks1, loop39)
+    List(Mention.Number(s"parts[$i].value", p.value.text)))
   override def graph: Option[Graph] =
     Some(Graph(parts.flatMap(p => List(p.between._1, p.between._2)).toSet + ground, parts.map(p => (p.between._1, p.between._2, p.name))))
 
@@ -239,8 +240,47 @@ final case class ModPow(base: BigInt, exponent: BigInt, modulus: BigInt, ask: As
     List(Mention.Number("base", base.toString), Mention.Number("exponent", exponent.toString),
     Mention.Number("modulus", modulus.toString))
 
+// ---- a simply supported beam, a point load at mid-span, a rectangular section ------------------------------------
+
+final case class Beam(length: Q, load: Q, width: Q, height: Q, modulus: Q, ask: Ask, unused: List[Unused] = Nil)
+    extends Problem:
+  def classId = "beam"
+  def mentions: List[Mention] = List("length" -> length, "load" -> load, "width" -> width, "height" -> height,
+    "modulus" -> modulus).map((n, q) => Mention.Number(n, q.text))
+
+// ---- a projectile: speed, angle above the horizontal, launch height, gravity; no air ------------------------------
+
+final case class Projectile(speed: Q, angleDegrees: Double, height: Q, gravity: Q, ask: Ask,
+    unused: List[Unused] = Nil) extends Problem:
+  def classId = "projectile"
+  def mentions: List[Mention] = List(Mention.Number("speed", speed.text),
+    Mention.Number("angleDegrees", angleDegrees.toString), Mention.Number("height", height.text),
+    Mention.Number("gravity", gravity.text))
+
+// ---- a memory hierarchy: cache levels (hit rate, time), then memory -----------------------------------------------
+
+final case class Level(name: String, hitRate: Double, time: Q)
+
+final case class MemoryHierarchy(levels: List[Level], memory: Q, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  def classId = "memory-hierarchy"
+  def mentions: List[Mention] = levels.zipWithIndex.flatMap((l, i) =>
+    List(Mention.Number(s"levels[$i].hitRate", l.hitRate.toString), Mention.Number(s"levels[$i].time", l.time.text))) :+
+    Mention.Number("memory", memory.text)
+
+// ---- Mendelian genetics: two parents, independent genes, n offspring, k with a phenotype -------------------------
+
+/** the phenotype asked of one gene (its letter): dominant or recessive */
+final case class Trait(gene: String, dominant: Boolean)
+
+final case class Genetics(parent1: String, parent2: String, phenotype: List[Trait], offspring: Int, count: Int,
+    atLeast: Boolean, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  def classId = "genetics"
+  def mentions: List[Mention] = List(Mention.Name("parent1", parent1), Mention.Name("parent2", parent2),
+    Mention.Number("offspring", offspring.toString), Mention.Number("count", count.toString),
+    Mention.Number("parents", "2"))   // a cross has two parents: "Two AaBb parents" says it, "a cross of" does not
+
 object Problem:
   /** the class names the grammar's first choice offers */
   val classes: List[String] =
     List("reaction", "circuit", "scheduling", "grid-paths", "statements", "loan", "hashing", "counting", "assignment",
-      "subnet", "modpow", "table", "other")
+      "subnet", "modpow", "beam", "projectile", "memory-hierarchy", "genetics", "table", "other")

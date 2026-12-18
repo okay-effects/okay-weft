@@ -66,6 +66,8 @@ object Validate:
   private lazy val molar = Dim.mass / Dim.amount
   private lazy val ohm = dimOf("ohm").get
   private lazy val volt = dimOf("V").get
+  private lazy val force = dimOf("N").get
+  private lazy val pressure = dimOf("Pa").get
 
   private def want(path: String, q: Q, d: Dim, what: String): List[Issue] =
     if q.dim == d then Nil else List(Issue(Typed, path, s"'${q.text}' should be $what"))
@@ -88,6 +90,16 @@ object Validate:
       case s: Scheduling => s.jobs.zipWithIndex.flatMap((j, i) => want(s"jobs[$i].hours", j.hours, Dim.time, "a time"))
       case l: Loan => List(l.principal -> "principal", l.monthlyPayment -> "monthlyPayment").flatMap((q, n) =>
         want(n, q, Dim.none, "a plain amount of money"))
+      case b: Beam =>
+        List("length" -> b.length, "width" -> b.width, "height" -> b.height)
+          .flatMap((n, q) => want(n, q, Dim.length, "a length")) ++
+          want("load", b.load, force, "a force (N)") ++ want("modulus", b.modulus, pressure, "a modulus (Pa, GPa)")
+      case p: Projectile => want("speed", p.speed, Dim.length / Dim.time, "a speed (m/s)") ++
+        want("height", p.height, Dim.length, "a height (m)") ++
+        want("gravity", p.gravity, Dim.length / (Dim.time * Dim.time), "an acceleration (m/s^2)")
+      case m: MemoryHierarchy =>
+        (m.levels.zipWithIndex.map((l, i) => s"levels[$i].time" -> l.time) :+ ("memory" -> m.memory))
+          .flatMap((n, q) => want(n, q, Dim.time, "a time (ns)"))
       case _ => Nil)
 
   // ---- complete against the prose ---------------------------------------------------------------------------------
@@ -108,7 +120,7 @@ object Validate:
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
-      small(n) || inProse(n) || inProse(norm(n * 100)) ||
+      small(n) || inProse(n) || inProse(norm(n * 100)) || m.path == "parents" ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
     val invented = heldScans.flatMap((m, sc) => sc.nums.filterNot(said(m, _)).map(n =>
       Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
@@ -197,6 +209,18 @@ object Validate:
     case m: ModPow =>
       ensure(m.modulus > 0, "modulus", "the modulus is positive") ++
         ensure(m.exponent >= 0, "exponent", "the exponent is not negative")
+    case _: Beam => Nil
+    case p: Projectile =>
+      ensure(p.angleDegrees >= 0 && p.angleDegrees <= 90, "angleDegrees", "an angle above the horizontal is 0..90")
+    case m: MemoryHierarchy =>
+      ensure(m.levels.nonEmpty, "levels", "at least one cache level") ++ m.levels.zipWithIndex.flatMap((l, i) =>
+        ensure(l.hitRate >= 0 && l.hitRate <= 1, s"levels[$i].hitRate", "a hit rate is a fraction (0.95 for 95%)"))
+    case g: Genetics =>
+      ensure(g.count >= 0 && g.count <= g.offspring, "count", s"${g.count} of ${g.offspring} offspring") ++
+        ensure(g.phenotype.nonEmpty, "phenotype", "the phenotype names at least one gene") ++
+        g.phenotype.zipWithIndex.flatMap((t, i) =>
+          ensure(t.gene.length == 1 && g.parent1.toLowerCase.contains(t.gene.toLowerCase), s"phenotype[$i].gene",
+            s"'${t.gene}' is not a gene letter of the parents"))
     case t: Table =>
       t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns"))
     case o: Other =>

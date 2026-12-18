@@ -46,7 +46,11 @@ class ModelSuite extends munit.FunSuite:
       Loan(q("1000 1"), Nil, q("10 1"), Nil, 12, Ask("x", AskKind.Count)), Hashing(11, List(3), ProbeRule.Linear(1), 11, Ask("x", AskKind.Index(0))),
       Counting(8, 1, 7, List(Constraint.SumIs(21), Constraint.NoEqualNeighbours), Ask("x", AskKind.Count)),
       Assignment(Nil, Nil, Nil, Ask("x", AskKind.Count)), Subnet(Ip4.parse("10.0.0.1").get, 24, Ask("x", AskKind.Count)),
-      ModPow(2, 10, 7, Ask("x", AskKind.Count)), Table(Nil, Nil, Ask("x", AskKind.Count)),
+      ModPow(2, 10, 7, Ask("x", AskKind.Count)),
+      Beam(q("1 m"), q("1 N"), q("1 mm"), q("1 mm"), q("1 GPa"), Ask("x", AskKind.Count)),
+      Projectile(q("1 m/s"), 30, q("0 m"), q("9.81 m/s^2"), Ask("x", AskKind.Count)),
+      MemoryHierarchy(Nil, q("80 ns"), Ask("x", AskKind.Count)),
+      Genetics("Aa", "Aa", Nil, 1, 1, false, Ask("x", AskKind.Count)), Table(Nil, Nil, Ask("x", AskKind.Count)),
       Other(Nil, Nil, Ask("x", AskKind.Count)))
     assertEquals(ms.map(_.classId), Problem.classes)
   }

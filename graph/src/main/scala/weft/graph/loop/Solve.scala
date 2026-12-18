@@ -37,6 +37,10 @@ object Solve:
     case a: Assignment => assignment(a)
     case s: Subnet => subnet(s)
     case m: ModPow => modpow(m)
+    case b: Beam => beam(b)
+    case p: Projectile => projectile(p)
+    case m: MemoryHierarchy => memory(m)
+    case g: Genetics => genetics(g)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
   // ---- hashing ------------------------------------------------------------------------------------------------------
@@ -253,7 +257,7 @@ object Solve:
         .orElse(part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2))))
       else None
     answer match
-      case Some(d) => Right(Solution(Val.dec(BigDecimal(d).round(new java.math.MathContext(9))), facts))
+      case Some(d) => Right(Solution(num(BigDecimal(d), c.ask), facts))
       case None => Left("cannot tell which quantity '" + what + "' asks; computed: " + facts.mkString("; "))
 
   // ---- assignment (one to one, facts "X is / is not the Y") ---------------------------------------------------------
@@ -308,3 +312,91 @@ object Solve:
     else if m.exponent < 0 then left("a negative exponent")
     else Right(Solution(Val.VInt(m.base.modPow(m.exponent, m.modulus)),
       List(s"${m.base}^${m.exponent} mod ${m.modulus} by square-and-multiply")))
+
+  // ---- the unit the question asks -----------------------------------------------------------------------------------
+
+  /** a value in SI given in the unit the question asks (a quantity with a unit okay-calc knows): 0.0065 A asked in mA
+   * is 6.5 — the hard set's circuits asked in A, V, W, so this did not show there; resistors-L1..L3 ask in mA */
+  private def inAsk(si: BigDecimal, ask: Ask): BigDecimal = ask.kind match
+    case AskKind.Quantity(u, _) =>
+      Q.parse("1 " + u).map(_.quantity.value.toBigDecimal).filter(_ != 0).fold(si)(si / _)
+    case _ => si
+  private def si(q: Q): BigDecimal = q.quantity.value.toBigDecimal
+  private def num(v: BigDecimal, ask: Ask): Val = Val.dec(inAsk(v, ask).round(new java.math.MathContext(9)))
+
+  // ---- a beam -------------------------------------------------------------------------------------------------------
+
+  /** simply supported, a point load P at mid-span, a rectangular section b x h: I = b h^3 / 12, the deflection at
+   * mid-span P L^3 / (48 E I), the moment P L / 4, the bending stress M (h / 2) / I */
+  private def beam(b: Beam): Either[String, Solution] =
+    val (l, p, w, h, e) = (si(b.length), si(b.load), si(b.width), si(b.height), si(b.modulus))
+    if Seq(l, w, h, e).exists(_ <= 0) then return left("a length, a side or the modulus is not positive")
+    val i = w * h.pow(3) / 12
+    val deflection = p * l.pow(3) / (48 * e * i); val moment = p * l / 4; val stress = moment * (h / 2) / i
+    val facts = List(s"I = b h^3 / 12 = $i m^4", s"deflection at mid-span = P L^3 / (48 E I) = $deflection m",
+      s"moment = P L / 4 = $moment N m", s"stress = M (h/2) / I = $stress Pa")
+    val low = b.ask.what.toLowerCase
+    val v =
+      if low.contains("deflect") || low.contains("sag") then Some(deflection)
+      else if low.contains("stress") then Some(stress)
+      else if low.contains("moment") then Some(moment)
+      else None
+    v.map(x => Right(Solution(num(x, b.ask), facts))).getOrElse(left(s"cannot tell what '${b.ask.what}' asks"))
+
+  // ---- a projectile -------------------------------------------------------------------------------------------------
+
+  private def projectile(p: Projectile): Either[String, Solution] =
+    val (v, h0, g) = (si(p.speed).toDouble, si(p.height).toDouble, si(p.gravity).toDouble)
+    if g <= 0 || v < 0 || h0 < 0 then return left("speed, height or gravity out of range")
+    val th = Math.toRadians(p.angleDegrees)
+    val (vx, vy) = (v * Math.cos(th), v * Math.sin(th))
+    val top = h0 + vy * vy / (2 * g)
+    val flight = (vy + Math.sqrt(vy * vy + 2 * g * h0)) / g
+    val range = vx * flight
+    val facts = List(f"vx = $vx%.6g m/s, vy = $vy%.6g m/s",
+      f"highest point $top%.6g m above the ground (launch at $h0 m)", f"lands after $flight%.6g s, $range%.6g m away")
+    val low = p.ask.what.toLowerCase
+    val x =
+      if low.contains("height") || low.contains("highest") then
+        Some(if low.contains("above the launch") || low.contains("above launch") then top - h0 else top)
+      else if low.contains("distance") || low.contains("range") || low.contains("how far") then Some(range)
+      else if low.contains("time") || low.contains("how long") then Some(flight)
+      else None
+    x.map(d => Right(Solution(num(BigDecimal(d), p.ask), facts)))
+      .getOrElse(left(s"cannot tell what '${p.ask.what}' asks"))
+
+  // ---- a memory hierarchy -------------------------------------------------------------------------------------------
+
+  /** each level's time paid whenever it is accessed, a miss goes on: AMAT = t1 + m1 (t2 + m2 (... + memory)) */
+  private def memory(m: MemoryHierarchy): Either[String, Solution] =
+    if m.levels.isEmpty then return left("no cache level")
+    if m.levels.exists(l => l.hitRate < 0 || l.hitRate > 1) then return left("a hit rate is not a fraction")
+    val amat = m.levels.foldRight(si(m.memory))((l, below) => si(l.time) + BigDecimal(1 - l.hitRate) * below)
+    Right(Solution(num(amat, m.ask), List(s"AMAT = t1 + miss1 (t2 + miss2 (... + memory)) = $amat s")))
+
+  // ---- genetics -----------------------------------------------------------------------------------------------------
+
+  /** per gene the chance of the phenotype from the two parents' alleles (independent genes, complete dominance), their
+   * product for one child, then a binomial over the offspring: exactly `count`, or at least */
+  private def genetics(g: Genetics): Either[String, Solution] =
+    def alleles(geno: String, gene: String): Option[List[Char]] =
+      val xs = geno.filter(c => c.toLower == gene.head.toLower).toList
+      Option.when(xs.size == 2)(xs)
+    val per = g.phenotype.map { t =>
+      if t.gene.length != 1 then return left(s"'${t.gene}' is not a gene's letter")
+      (alleles(g.parent1, t.gene), alleles(g.parent2, t.gene)) match
+        case (Some(a), Some(b)) =>
+          val pairs = for x <- a; y <- b yield (x, y)
+          val dom = pairs.count((x, y) => x.isUpper || y.isUpper)
+          (t, BigDecimal(if t.dominant then dom else pairs.size - dom) / pairs.size)
+        case _ => return left(s"a parent does not have two alleles of ${t.gene}")
+    }
+    if per.isEmpty then return left("no phenotype asked")
+    val p = per.map(_._2).product
+    if g.count < 0 || g.count > g.offspring then return left(s"${g.count} of ${g.offspring} offspring")
+    def choose(n: Int, k: Int): BigDecimal = (1 to k).foldLeft(BigDecimal(1))((acc, i) => acc * (n - k + i) / i)
+    def exactly(k: Int) = choose(g.offspring, k) * p.pow(k) * (1 - p).pow(g.offspring - k)
+    val prob = if g.atLeast then (g.count to g.offspring).map(exactly).sum else exactly(g.count)
+    Right(Solution(Val.dec(prob.round(new java.math.MathContext(12))),
+      per.map((t, q) => s"${t.gene}: ${if t.dominant then "dominant" else "recessive"} with chance $q") ++
+        List(s"one child: $p", s"${if g.atLeast then "at least" else "exactly"} ${g.count} of ${g.offspring}")))
