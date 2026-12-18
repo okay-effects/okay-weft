@@ -102,11 +102,12 @@ object Solve:
         val low = s.ask.what.toLowerCase
         val asksKnaves = low.contains("knave") && !low.contains("knight") || low.indexOf("knave") >= 0 && low.indexOf("knave") < low.indexOf("knight")
         val chosen = if asksKnaves then knaves else knights
+        val counted = s.ask.kind == AskKind.Count || s.ask.kind == AskKind.Typed(Ty.Int)
         val answer = s.ask.kind match
-          case AskKind.Count => Val.int(chosen.size)
+          case AskKind.Count | AskKind.Typed(Ty.Int) => Val.int(chosen.size)
           case _ => Val.names(chosen)
         Right(Solution(answer, List(s"exactly one assignment fits every statement: knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}",
-          s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if s.ask.kind == AskKind.Count then ", counted" else ""}")))
+          s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if counted then ", counted" else ""}")))
       case Nil => left("no assignment fits the statements: the model contradicts itself")
       case more => left(s"${more.size} assignments fit the statements: the model does not decide")
 

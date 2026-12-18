@@ -77,3 +77,13 @@ class SolveSuite extends munit.FunSuite:
 
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)
+
+class SolveTypedCountSuite extends munit.FunSuite:
+  test("knights: a count asked as a typed Int is a number, not names (knights-L1-s11-1 of the hard set)"):
+    val k = Statements(List("A", "B", "C", "D"), List(
+      Says("A", Statement.ExactlyKnights(0)), Says("A", Statement.IsKnight("B", knight = false)),
+      Says("B", Statement.ExactlyKnights(3)), Says("B", Statement.IsKnight("C", knight = true)),
+      Says("C", Statement.IsKnight("A", knight = false)), Says("C", Statement.IsKnight("A", knight = false)),
+      Says("D", Statement.IsKnight("B", knight = true)), Says("D", Statement.IsKnight("C", knight = true))),
+      Ask("How many of them are knaves?", AskKind.Typed(Ty.Int)))
+    assertEquals(Solve(k).map(_.answer.show), Right("1"))
