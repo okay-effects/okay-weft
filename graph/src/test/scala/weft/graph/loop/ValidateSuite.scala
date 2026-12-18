@@ -28,13 +28,13 @@ class ValidateSuite extends munit.FunSuite:
     assert(issues.exists(i => i.kind == IssueKind.Inconsistent && i.path == "reagents[0].species"))
 
   test("scheduling: a cycle and a loose job name"):
-    val m = Scheduling(List(Job("a", q("1 h")), Job("b", q("1 h"))), List(("a", "b"), ("b", "a"), ("a", "c")), 2, ask)
+    val m = Scheduling(List(Job("a", q("1 h")), Job("b", q("1 h"))), List(Prec("a", "b"), Prec("b", "a"), Prec("a", "c")), 2, ask)
     val issues = Validate.consistent(m)
     assert(issues.exists(_.message.contains("cycle")))
     assert(issues.exists(_.path == "precedes[2]"))
 
   test("a circuit with a loose end and no ground node"):
-    val m = Circuit(List(Part("R1", PartKind.Resistor, q("10 ohm"), ("a", "b"))), "g", ask)
+    val m = Circuit(List(Part("R1", PartKind.Resistor, q("10 ohm"), Ends("a", "b"))), "g", ask)
     val issues = Validate.consistent(m)
     assert(issues.exists(_.message.contains("loose end")))
     assert(issues.exists(_.path == "ground"))
@@ -53,7 +53,7 @@ class ValidateSuite extends munit.FunSuite:
   test("digits inside names, and a stated 0 or 1, are not values the model must hold"):
     val prose = "One at a time. Resistor R5 is 30 ohm between B and C, node D is 0 V."
     assertEquals(Validate.numbers(prose).map(_.toInt), Set(1, 30, 0))
-    val m = Circuit(List(Part("V", PartKind.Source, q("0 V"), ("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D", Ask("v", AskKind.Count))
+    val m = Circuit(List(Part("V", PartKind.Source, q("0 V"), Ends("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), Ends("B", "C"))), "D", Ask("v", AskKind.Count))
     assert(!Validate.complete(m, prose).exists(_.message.startsWith("the prose states")))
 
   test("addresses, fractions and dates are read as their types, not as stray numbers"):
@@ -62,7 +62,7 @@ class ValidateSuite extends munit.FunSuite:
     assert(sc.nums.contains(BigDecimal("0.5625")) && sc.nums.contains(BigDecimal(22)))
     assert(!sc.nums.contains(BigDecimal(253)) && !sc.nums.contains(BigDecimal(2026)))
     val prose = "A host has the address 10.253.49.106 with prefix 22. What is its broadcast address?"
-    val ok = Subnet(Ip4.parse("10.253.49.106").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    val ok = Subnet(Addr(Ip4.parse("10.253.49.106").get), 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
     assertEquals(Validate.check(ok, prose), Nil)
-    val wrong = ok.copy(address = Ip4.parse("10.253.49.107").get)
+    val wrong = ok.copy(address = Addr(Ip4.parse("10.253.49.107").get))
     assert(Validate.check(wrong, prose).exists(_.message.contains("10.253.49.106")) && Validate.check(wrong, prose).exists(_.message.contains("107")))

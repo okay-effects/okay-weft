@@ -7,7 +7,7 @@ import scala.scalanative.build.*
 ThisBuild / scalaVersion := "3.3.8"
 ThisBuild / organization := "io.github.okay-effects"
 ThisBuild / version := "0.1.0"
-ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wunused:imports,privates,locals",
+ThisBuild / scalacOptions ++= Seq("-Xmax-inlines:1024", "-deprecation", "-feature", "-unchecked", "-Wunused:imports,privates,locals",
   "-language:implicitConversions")
 ThisBuild / resolvers += "okay-scala" at "https://okay-effects.github.io/okay-scala/maven"
 ThisBuild / licenses := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0.txt"))

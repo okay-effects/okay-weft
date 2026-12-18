@@ -131,7 +131,7 @@ object Solve:
     val idx = s.jobs.map(_.name).zipWithIndex.toMap
     val dur = s.jobs.map(j => j.hours.quantity.value.toBigDecimal / 3600).toArray   // seconds -> hours
     val preds = Array.fill(n)(List.empty[Int])
-    s.precedes.foreach((a, b) => preds(idx(b)) ::= idx(a))
+    s.precedes.foreach(e => preds(idx(e.`then`)) ::= idx(e.first))
     var best: BigDecimal = null
     // list scheduling in every priority order reaches an optimal schedule
     def run(order: List[Int]): BigDecimal =
@@ -212,19 +212,19 @@ object Solve:
     val srcs = c.parts.filter(_.kind == PartKind.Source)
     val res = c.parts.filter(_.kind == PartKind.Resistor)
     if srcs.isEmpty then return Left("the circuit has no source")
-    val nodes = c.parts.flatMap(p => List(p.between._1, p.between._2)).distinct.filterNot(_ == c.ground)
+    val nodes = c.parts.flatMap(p => List(p.between.a, p.between.b)).distinct.filterNot(_ == c.ground)
     val ni = nodes.zipWithIndex.toMap
     val n = nodes.size + srcs.size
     val a = Array.fill(n, n)(0.0); val b = Array.fill(n)(0.0)
     def v(p: Part) = p.value.quantity.value.toBigDecimal.toDouble
     res.foreach { r =>
       val g = 1.0 / v(r)
-      List((r.between._1, r.between._2), (r.between._2, r.between._1)).foreach { (x, y) =>
+      List((r.between.a, r.between.b), (r.between.b, r.between.a)).foreach { (x, y) =>
         ni.get(x).foreach { i => a(i)(i) += g; ni.get(y).foreach(j => a(i)(j) -= g) } } }
     srcs.zipWithIndex.foreach { (s, k) =>
       val row = nodes.size + k
-      ni.get(s.between._1).foreach { i => a(i)(row) += 1; a(row)(i) += 1 }    // current enters the source at its + end
-      ni.get(s.between._2).foreach { j => a(j)(row) -= 1; a(row)(j) -= 1 }
+      ni.get(s.between.a).foreach { i => a(i)(row) += 1; a(row)(i) += 1 }    // current enters the source at its + end
+      ni.get(s.between.b).foreach { j => a(j)(row) -= 1; a(row)(j) -= 1 }
       b(row) = v(s) }
     // Gauss elimination with partial pivoting
     for col <- 0 until n do
@@ -241,7 +241,7 @@ object Solve:
     def volt(name: String): Double = ni.get(name).fold(0.0)(x(_))
     val drawn = -srcs.zipWithIndex.map((_, k) => x(nodes.size + k)).sum
     val facts = nodes.map(nm => s"V($nm) = ${volt(nm)} V") ++
-      res.map(r => f"${r.name}: ${(volt(r.between._1) - volt(r.between._2)) / v(r)}%.6g A, ${Math.pow(volt(r.between._1) - volt(r.between._2), 2) / v(r)}%.6g W") ++
+      res.map(r => f"${r.name}: ${(volt(r.between.a) - volt(r.between.b)) / v(r)}%.6g A, ${Math.pow(volt(r.between.a) - volt(r.between.b), 2) / v(r)}%.6g W") ++
       List(s"current drawn from the source(s) = $drawn A")
     val what = c.ask.what
     val low = what.toLowerCase
@@ -249,12 +249,12 @@ object Solve:
     val node = nodes.find(nm => raw"(?i)(node|at|of)\s+${java.util.regex.Pattern.quote(nm)}\b".r.findFirstIn(what).nonEmpty)
     val answer: Option[Double] =
       if low.contains("equivalent") || (low.contains("resistance") && part.isEmpty) then Some(srcs.map(v).sum / drawn)
-      else if low.contains("power") then part.map(r => Math.pow(volt(r.between._1) - volt(r.between._2), 2) / v(r))
+      else if low.contains("power") then part.map(r => Math.pow(volt(r.between.a) - volt(r.between.b), 2) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source"))(srcs.map(v).sum * drawn))
-      else if low.contains("current") then part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2)) / v(r))
+      else if low.contains("current") then part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b)) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source") || low.contains("drawn"))(drawn))
       else if low.contains("voltage") || low.contains("potential") then node.map(volt)
-        .orElse(part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2))))
+        .orElse(part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b))))
       else None
     answer match
       case Some(d) => Right(Solution(num(BigDecimal(d), c.ask), facts))
@@ -290,7 +290,7 @@ object Solve:
   private def subnet(s: Subnet): Either[String, Solution] =
     if s.prefix < 0 || s.prefix > 32 then return left(s"/${s.prefix} is not a prefix length")
     val mask = Ip4.mask(s.prefix)
-    val network = s.address & mask; val broadcast = network | (~mask & 0xFFFFFFFFL)
+    val network = s.address.bits & mask; val broadcast = network | (~mask & 0xFFFFFFFFL)
     val hosts = if s.prefix >= 31 then (1L << (32 - s.prefix)) else (1L << (32 - s.prefix)) - 2
     val facts = List(s"mask ${Ip4.show(mask)}, network ${Ip4.show(network)}, broadcast ${Ip4.show(broadcast)}, " +
       s"$hosts usable host(s)")

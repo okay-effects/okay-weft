@@ -9,8 +9,8 @@ class ModelJsonSuite extends munit.FunSuite:
     Reaction(List(Species("H2", q("2.016 g/mol"), 2, Side.Reactant), Species("H2O", q("18.015 g/mol"), 2, Side.Product)),
       List(Reagent("H2", q("4 g"), 0.9)), Some(0.8), Ask("mass of H2O", AskKind.Quantity("g", 0.01)),
       List(Unused("temperature 25 C", "irrelevant"))),
-    Circuit(List(Part("R1", PartKind.Resistor, q("10 ohm"), ("a", "b")), Part("V", PartKind.Source, q("12 V"), ("a", "g"))), "g", ask),
-    Scheduling(List(Job("x", q("3 h")), Job("y", q("2 h"))), List(("x", "y")), 2, ask),
+    Circuit(List(Part("R1", PartKind.Resistor, q("10 ohm"), Ends("a", "b")), Part("V", PartKind.Source, q("12 V"), Ends("a", "g"))), "g", ask),
+    Scheduling(List(Job("x", q("3 h")), Job("y", q("2 h"))), List(Prec("x", "y")), 2, ask),
     GridPaths(3, 3, Cell(0, 0), Cell(2, 2), List(Cell(1, 1)), PathRule.MaxTurns(2), ask),
     Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))),
       Ask("who", AskKind.Choice(List("A", "B")))),
@@ -54,7 +54,7 @@ class ModelJsonSuite extends munit.FunSuite:
     assert(text.contains("\"9/16\"") && text.contains("\"2%\"") && text.contains("\"10.253.49.106\"") && text.contains("2026-12-18"))
     val end = text.foldLeft(Option[weft.graph.GrammarMode](ModelJson.start))((m, c) => m.flatMap(_.next(c)))
     assert(end.exists(_.done), text)
-    val s = Subnet(Ip4.parse("192.168.4.77").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    val s = Subnet(Addr(Ip4.parse("192.168.4.77").get), 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
     assertEquals(ModelJson.decode(ModelJson.encode(s).render).map(_.toString), Right(s.toString))
     val t = Table(List(Column("n", Ty.Int), Column("ratio", Ty.Frac)), List(List(Val.int(1), Val.VFrac(Rational(1, 3)))), ask)
     assertEquals(ModelJson.decode(ModelJson.encode(t).render).map(_.toString), Right(t.toString))
@@ -63,7 +63,7 @@ class ModelJsonSuite extends munit.FunSuite:
     val p = Other(List(Fact("host", Some(Val.VIp(1L)), "the host")), Nil, ask)
     val bad = ModelJson.encode(p).render.replace("0.0.0.1", "10.256.1.1")
     assert(ModelJson.decode(bad).left.exists(m => m.contains("facts[0].value") && m.contains("IPv4")), ModelJson.decode(bad).toString + " / " + ModelJson.encode(p).render)
-    val worse = ModelJson.encode(p).render.replace("\"type\":\"Ip\"", "\"type\":\"Frac\"")
+    val worse = ModelJson.encode(p).render.replace("\"t\":\"Ip\"", "\"t\":\"Frac\"")
     assert(ModelJson.decode(worse).isLeft)
     // the grammar will not write an address with letters in it
     val walks = ModelJson.encode(p).render.replace("0.0.0.1", "10.x.1.1").foldLeft(Option[weft.graph.GrammarMode](ModelJson.start))((m, c) => m.flatMap(_.next(c)))

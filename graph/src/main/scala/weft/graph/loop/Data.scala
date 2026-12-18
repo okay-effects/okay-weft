@@ -14,20 +14,23 @@ enum Ty:
   case Bool, Int, Frac, Pct, Dec, Text, Ip, Cidr, Date
   /** a quantity; `dim` fixes its dimension when the place needs one (None: any, e.g. a money amount is dimensionless) */
   case Qty(dim: Option[Dim])
+  /** one of a fixed set of names (a sum of nullary cases) */
+  case Enum(options: scala.List[String])
   case Many(item: Ty)
   case Optional(item: Ty)
   case Record(fields: scala.List[(String, Ty)])
-  case Variant(cases: scala.List[(String, Ty.Record)])
+  /** a sum with data: the object names its case under `key`, then holds the case's fields */
+  case Variant(key: String, cases: scala.List[(String, Ty.Record)])
 
   def atomic: Boolean = this match
-    case Many(_) | Optional(_) | Record(_) | Variant(_) => false
+    case Many(_) | Optional(_) | Record(_) | Variant(_, _) => false
     case _ => true
   def name: String = this match
     case Qty(Some(_)) => "Qty"
     case Many(i) => s"Many[${i.name}]"
     case Optional(i) => s"Optional[${i.name}]"
     case Record(_) => "Record"
-    case Variant(_) => "Variant"
+    case Variant(_, _) => "Variant"
     case other => other.toString
 
 object Ty:
@@ -102,6 +105,7 @@ enum Val:
   case VCidr(address: Long, prefix: Int)
   case VDate(d: LocalDate)
   case VQty(q: Q)
+  case VEnum(tag: String)
   case VList(items: scala.List[Val])
   case VOpt(item: Option[Val])
   case VRec(fields: scala.List[(String, Val)])
@@ -119,6 +123,7 @@ enum Val:
     case VCidr(a, p) => Ip4.show(a) + "/" + p
     case VDate(d) => d.toString
     case VQty(q) => q.text
+    case VEnum(t) => t
     case VList(xs) => xs.map(_.show).mkString(", ")
     case VOpt(x) => x.fold("none")(_.show)
     case VRec(fs) => fs.map((k, v) => s"$k=${v.show}").mkString("{", ", ", "}")
@@ -146,11 +151,12 @@ object Val:
     case VBool(_) => Ty.Bool; case VInt(_) => Ty.Int; case VFrac(_) => Ty.Frac; case VPct(_) => Ty.Pct; case VDec(_) => Ty.Dec
     case VText(_) => Ty.Text; case VIp(_) => Ty.Ip; case VCidr(_, _) => Ty.Cidr; case VDate(_) => Ty.Date
     case VQty(q) => Ty.Qty(Some(q.dim))
+    case VEnum(t) => Ty.Enum(List(t))
     case VList(x :: _) => Ty.Many(tyOf(x))
     case VList(Nil) => Ty.Many(Ty.Text)
     case VOpt(x) => Ty.Optional(x.fold(Ty.Text)(tyOf))
     case VRec(fs) => Ty.Record(fs.map((k, x) => k -> tyOf(x)))
-    case VCase(t, fs) => Ty.Variant(List(t -> Ty.Record(fs.map((k, x) => k -> tyOf(x)))))
+    case VCase(t, fs) => Ty.Variant("t", List(t -> Ty.Record(fs.map((k, x) => k -> tyOf(x)))))
 
   /** do two values say the same thing, to the relative tolerance of a numeric answer */
   def agree(a: Val, b: Val, relTol: Double = 0.0): Boolean = (a.number, b.number) match

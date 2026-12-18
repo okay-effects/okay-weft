@@ -41,7 +41,7 @@ class LoopClassesSuite extends munit.FunSuite:
 
   test("modpow: the three benchmark powers"):
     def mod(b: Int, e: Int, m: Int) = run(s"What is $b^$e mod $m ? Answer with the number only.",
-      s"""{"class":"modpow","base":$b,"exponent":$e,"modulus":$m,"ask":{"what":"the remainder",""" +
+      s"""{"class":"mod-pow","base":$b,"exponent":$e,"modulus":$m,"ask":{"what":"the remainder",""" +
         """"kind":{"t":"Count"}},"unused":[]}""")
     assertEquals(mod(28, 36, 13), Right("1"))
     assertEquals(mod(23, 360, 7), Right("1"))
@@ -63,11 +63,11 @@ class LoopClassesSuite extends munit.FunSuite:
     val prose = "A 5 V source drives resistor R1 = 100 ohm in series with a parallel group of 470, 680, 470 ohm. " +
       "What " +
       "current flows from the source, in mA? Answer with the number, 2 significant digits are enough."
-    val json = """{"class":"circuit","parts":[{"name":"V1","kind":"Source","value":"5 V","a":"top","b":"ground"},""" +
-      """{"name":"R1","kind":"Resistor","value":"100 ohm","a":"top","b":"mid"},""" +
-      """{"name":"R2","kind":"Resistor","value":"470 ohm","a":"mid","b":"ground"},""" +
-      """{"name":"R3","kind":"Resistor","value":"680 ohm","a":"mid","b":"ground"},""" +
-      """{"name":"R4","kind":"Resistor","value":"470 ohm","a":"mid","b":"ground"}],"ground":"ground",""" +
+    val json = """{"class":"circuit","parts":[{"name":"V1","kind":"Source","value":"5 V","between":{"a":"top","b":"ground"}},""" +
+      """{"name":"R1","kind":"Resistor","value":"100 ohm","between":{"a":"top","b":"mid"}},""" +
+      """{"name":"R2","kind":"Resistor","value":"470 ohm","between":{"a":"mid","b":"ground"}},""" +
+      """{"name":"R3","kind":"Resistor","value":"680 ohm","between":{"a":"mid","b":"ground"}},""" +
+      """{"name":"R4","kind":"Resistor","value":"470 ohm","between":{"a":"mid","b":"ground"}}],"ground":"ground",""" +
       askQ("What current flows from the source, in mA?", "mA").replace("2%", "2") + "}"
     close(run(prose, json), 18.20533227218464)
 

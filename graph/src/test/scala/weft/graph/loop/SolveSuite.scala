@@ -27,7 +27,7 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(num(GridPaths(3, 3, Cell(0, 0), Cell(2, 2), List(Cell(1, 1)), PathRule.Free, ask)), Right("2"))
 
   test("scheduling: makespan of two parallel jobs on two workers, then a join"):
-    val s = Scheduling(List(Job("a", q("3 h")), Job("b", q("2 h")), Job("c", q("1 h"))), List(("a", "c"), ("b", "c")), 2, ask)
+    val s = Scheduling(List(Job("a", q("3 h")), Job("b", q("2 h")), Job("c", q("1 h"))), List(Prec("a", "c"), Prec("b", "c")), 2, ask)
     assertEquals(num(s), Right("4"))
 
   test("loan: no interest, a payment each month"):
@@ -42,15 +42,15 @@ class SolveSuite extends munit.FunSuite:
     assert(Solve(r).toOption.get.facts.exists(_.contains("limiting: O2")))
 
   test("circuit: the bridge, by the question's words"):
-    def bridge(what: String) = Circuit(List(Part("V", PartKind.Source, q("6 V"), ("A", "D")), Part("R1", PartKind.Resistor, q("60 ohm"), ("A", "B")),
-      Part("R2", PartKind.Resistor, q("60 ohm"), ("A", "C")), Part("R3", PartKind.Resistor, q("40 ohm"), ("B", "D")),
-      Part("R4", PartKind.Resistor, q("20 ohm"), ("C", "D")), Part("R5", PartKind.Resistor, q("60 ohm"), ("B", "C"))), "D",
+    def bridge(what: String) = Circuit(List(Part("V", PartKind.Source, q("6 V"), Ends("A", "D")), Part("R1", PartKind.Resistor, q("60 ohm"), Ends("A", "B")),
+      Part("R2", PartKind.Resistor, q("60 ohm"), Ends("A", "C")), Part("R3", PartKind.Resistor, q("40 ohm"), Ends("B", "D")),
+      Part("R4", PartKind.Resistor, q("20 ohm"), Ends("C", "D")), Part("R5", PartKind.Resistor, q("60 ohm"), Ends("B", "C"))), "D",
       Ask(what, AskKind.Quantity("A", 0.02)))
     def v(what: String) = Solve(bridge(what)).toOption.map(_.answer).flatMap(_.toDouble).get
     assertEqualsDouble(v("the total current drawn from the source"), 0.13636363636363635, 1e-9)   // the generator's answer
-    val l3 = Circuit(List(Part("V", PartKind.Source, q("24 V"), ("A", "D")), Part("R1", PartKind.Resistor, q("50 ohm"), ("A", "B")),
-      Part("R2", PartKind.Resistor, q("60 ohm"), ("A", "C")), Part("R3", PartKind.Resistor, q("100 ohm"), ("B", "D")),
-      Part("R4", PartKind.Resistor, q("80 ohm"), ("C", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D",
+    val l3 = Circuit(List(Part("V", PartKind.Source, q("24 V"), Ends("A", "D")), Part("R1", PartKind.Resistor, q("50 ohm"), Ends("A", "B")),
+      Part("R2", PartKind.Resistor, q("60 ohm"), Ends("A", "C")), Part("R3", PartKind.Resistor, q("100 ohm"), Ends("B", "D")),
+      Part("R4", PartKind.Resistor, q("80 ohm"), Ends("C", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), Ends("B", "C"))), "D",
       Ask("What power is dissipated in R5", AskKind.Quantity("W", 0.02)))
     assertEqualsDouble(Solve(l3).toOption.map(_.answer).flatMap(_.toDouble).get, 0.016447352766210618, 1e-9)
     assert(Solve(bridge("how pretty is it")).isLeft)
@@ -71,9 +71,9 @@ class SolveSuite extends munit.FunSuite:
     val c = Counting(3, 1, 3, List(Constraint.Increasing(true)), Ask("how many", AskKind.Typed(Ty.Pct)))
     assertEquals(Solve(c).map(_.answer), Right(Val.VPct(okay.calc.Rational(1))))   // 1 as a percent value is 100%
     assertEquals(Solve(c).map(_.answer.show), Right("100%"))
-    val s = Subnet(Ip4.parse("192.168.4.77").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    val s = Subnet(Addr(Ip4.parse("192.168.4.77").get), 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
     assertEquals(Solve(s).map(_.answer.show), Right("192.168.7.255"))
-    assert(Solve(Subnet(1L, 24, Ask("hosts", AskKind.Typed(Ty.Date)))).isLeft)
+    assert(Solve(Subnet(Addr(1L), 24, Ask("hosts", AskKind.Typed(Ty.Date)))).isLeft)
 
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)

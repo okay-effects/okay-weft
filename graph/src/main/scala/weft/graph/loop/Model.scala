@@ -49,10 +49,11 @@ final case class Graph(nodes: Set[String], edges: List[(String, String, String)]
 
 sealed trait Problem:
   def ask: Ask
-  /** the problem class's name (the grammar's first choice) */
-  def classId: String
-  /** every number and name the model holds that the prose stated: completeness is checked against these */
-  def mentions: List[Mention]
+  /** the problem class's name (the grammar's first choice): `GridPaths` is `grid-paths` */
+  def classId: String = Typed.kebab(getClass.getSimpleName)
+  /** every number and name the model holds that the prose stated (completeness is checked against these): a fold over the
+   * model's value tree, the same for every class */
+  def mentions: List[Mention] = Mentions.of(Problem.typed.toVal(this))
   /** the structure, when the class has one */
   def graph: Option[Graph] = None
   /** the things the prose gave that the model says it does not use, with why (a distractor): the validator accepts these */
@@ -71,43 +72,35 @@ enum Side:
 final case class Reagent(species: String, amount: Q, purity: Double = 1.0)
 
 final case class Reaction(species: List[Species], reagents: List[Reagent], yieldFraction: Option[Double], ask: Ask,
-    unused: List[Unused] = Nil) extends Problem:
-  def classId = "reaction"
-  def mentions: List[Mention] =
-    species.zipWithIndex.flatMap((s, i) => List(Mention.Name(s"species[$i].name", s.name), Mention.Number(s"species[$i].molarMass", s.molarMass.text),
-      Mention.Number(s"species[$i].coefficient", s.coefficient.toString))) ++
-      reagents.zipWithIndex.flatMap((r, i) => List(Mention.Number(s"reagents[$i].amount", r.amount.text)) ++
-        Option.when(r.purity != 1.0)(Mention.Number(s"reagents[$i].purity", r.purity.toString))) ++
-      yieldFraction.map(y => Mention.Number("yieldFraction", y.toString)).toList
+    unused: List[Unused] = Nil) extends Problem
 
 // ---- a circuit: parts between nodes (a graph; not always series-parallel) -------------------------------------------
 
 enum PartKind:
   case Resistor, Source
 
-final case class Part(name: String, kind: PartKind, value: Q, between: (String, String))
+/** the two nodes a part connects */
+final case class Ends(a: String, b: String)
+
+final case class Part(name: String, kind: PartKind, value: Q, between: Ends)
 
 final case class Circuit(parts: List[Part], ground: String, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "circuit"
-  def mentions: List[Mention] = parts.zipWithIndex.flatMap((p, i) =>
+  override def mentions: List[Mention] = parts.zipWithIndex.flatMap((p, i) =>
     // the values only: a part's name and its nodes are labels the writer gives ("V1", "top", "mid"), mostly not in
     // the prose; asking for them refused right circuits (resistors-L1..L3 of tasks1, loop39)
     List(Mention.Number(s"parts[$i].value", p.value.text)))
   override def graph: Option[Graph] =
-    Some(Graph(parts.flatMap(p => List(p.between._1, p.between._2)).toSet + ground, parts.map(p => (p.between._1, p.between._2, p.name))))
+    Some(Graph(parts.flatMap(p => List(p.between.a, p.between.b)).toSet + ground, parts.map(p => (p.between.a, p.between.b, p.name))))
 
 // ---- scheduling: tasks with durations and precedence on identical workers -------------------------------------------
 
 final case class Job(name: String, hours: Q)
+/** `first` must finish before `then` starts */
+final case class Prec(first: String, `then`: String)
 
-final case class Scheduling(jobs: List[Job], precedes: List[(String, String)], workers: Int, ask: Ask, unused: List[Unused] = Nil)
+final case class Scheduling(jobs: List[Job], precedes: List[Prec], workers: Int, ask: Ask, unused: List[Unused] = Nil)
     extends Problem:
-  def classId = "scheduling"
-  def mentions: List[Mention] = jobs.zipWithIndex.flatMap((j, i) =>
-    List(Mention.Name(s"jobs[$i].name", j.name), Mention.Number(s"jobs[$i].hours", j.hours.text))) ++
-    precedes.zipWithIndex.flatMap((e, i) => List(Mention.Name(s"precedes[$i]._1", e._1), Mention.Name(s"precedes[$i]._2", e._2))) :+
-    Mention.Number("workers", workers.toString)
-  override def graph: Option[Graph] = Some(Graph(jobs.map(_.name).toSet, precedes.map((a, b) => (a, b, "before"))))
+  override def graph: Option[Graph] = Some(Graph(jobs.map(_.name).toSet, precedes.map(e => (e.first, e.`then`, "before"))))
 
 // ---- a grid of cells: paths with blocked cells and a rule -----------------------------------------------------------
 
@@ -118,13 +111,7 @@ enum PathRule:
 final case class Cell(row: Int, col: Int)
 
 final case class GridPaths(rows: Int, cols: Int, start: Cell, goal: Cell, blocked: List[Cell], rule: PathRule, ask: Ask,
-    unused: List[Unused] = Nil) extends Problem:
-  def classId = "grid-paths"
-  def mentions: List[Mention] =
-    List(Mention.Number("rows", rows.toString), Mention.Number("cols", cols.toString),
-      Mention.Number("start", s"(${start.row},${start.col})"), Mention.Number("goal", s"(${goal.row},${goal.col})")) ++
-      blocked.zipWithIndex.map((c, i) => Mention.Number(s"blocked[$i]", s"(${c.row},${c.col})")) ++
-      (rule match { case PathRule.MaxTurns(t) => List(Mention.Number("rule.turns", t.toString)); case _ => Nil })
+    unused: List[Unused] = Nil) extends Problem
 
 // ---- statements of people who are knights or knaves -----------------------------------------------------------------
 
@@ -136,12 +123,6 @@ object Statement:
 final case class Says(speaker: String, statement: Statement)
 
 final case class Statements(people: List[String], says: List[Says], ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "statements"
-  def mentions: List[Mention] =
-    people.zipWithIndex.map((p, i) => Mention.Name(s"people[$i]", p)) ++ says.zipWithIndex.flatMap((s, i) =>
-      Mention.Name(s"says[$i].speaker", s.speaker) :: (s.statement match
-        case Statement.IsKnight(p, _) => List(Mention.Name(s"says[$i].person", p))
-        case Statement.ExactlyKnights(c) => List(Mention.Number(s"says[$i].count", c.toString))))
   override def graph: Option[Graph] = Some(Graph(people.toSet, says.collect {
     case Says(a, Statement.IsKnight(b, _)) => (a, b, "says-about") }))
 
@@ -151,24 +132,14 @@ final case class RateSpan(fromMonth: Int, annualRate: Double)           // the r
 final case class OneOff(month: Int, amount: Q, afterRegular: Boolean)   // an extra payment at the end of a month
 
 final case class Loan(principal: Q, rates: List[RateSpan], monthlyPayment: Q, oneOffs: List[OneOff], months: Int, ask: Ask,
-    unused: List[Unused] = Nil) extends Problem:
-  def classId = "loan"
-  def mentions: List[Mention] =
-    List(Mention.Number("principal", principal.text), Mention.Number("monthlyPayment", monthlyPayment.text), Mention.Number("months", months.toString)) ++
-      rates.zipWithIndex.flatMap((r, i) => List(Mention.Number(s"rates[$i].fromMonth", r.fromMonth.toString), Mention.Number(s"rates[$i].annualRate", r.annualRate.toString))) ++
-      oneOffs.zipWithIndex.flatMap((o, i) => List(Mention.Number(s"oneOffs[$i].month", o.month.toString), Mention.Number(s"oneOffs[$i].amount", o.amount.text)))
+    unused: List[Unused] = Nil) extends Problem
 
 // ---- a hash table: keys inserted in order, a probing rule -----------------------------------------------------------
 
 enum ProbeRule:
   case Linear(step: Int)
 
-final case class Hashing(size: Int, keys: List[Int], probe: ProbeRule, modulus: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "hashing"
-  def mentions: List[Mention] =
-    List(Mention.Number("size", size.toString), Mention.Number("modulus", modulus.toString)) ++
-      keys.zipWithIndex.map((k, i) => Mention.Number(s"keys[$i]", k.toString)) ++
-      (probe match { case ProbeRule.Linear(s) => List(Mention.Number("probe.step", s.toString)) })
+final case class Hashing(size: Int, keys: List[Int], probe: ProbeRule, modulus: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem
 
 // ---- counting: sequences of a given length over a range, with constraints -------------------------------------------
 
@@ -179,22 +150,37 @@ enum Constraint:
   case Increasing(strict: Boolean)
 
 final case class Counting(length: Int, low: Int, high: Int, constraints: List[Constraint], ask: Ask, unused: List[Unused] = Nil)
-    extends Problem:
-  def classId = "counting"
-  def mentions: List[Mention] =
-    List(Mention.Number("length", length.toString), Mention.Number("low", low.toString), Mention.Number("high", high.toString)) ++
-      constraints.zipWithIndex.collect { case (Constraint.SumIs(t), i) => Mention.Number(s"constraints[$i].total", t.toString) }
+    extends Problem
 
 // ---- a table (data analysis) and the escape: stated facts as a typed graph ------------------------------------------
 
 /** a column has an atomic type; a cell is a value of it */
 final case class Column(name: String, ty: Ty = Ty.Text):
   def numeric: Boolean = ty match { case Ty.Int | Ty.Frac | Ty.Pct | Ty.Dec | Ty.Qty(_) => true; case _ => false }
-final case class Table(columns: List[Column], rows: List[List[Val]], ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "table"
-  def mentions: List[Mention] =
-    columns.zipWithIndex.map((c, i) => Mention.Name(s"columns[$i]", c.name)) ++
-      rows.zipWithIndex.flatMap((r, i) => r.zipWithIndex.map((v, j) => Mention.Number(s"rows[$i][$j]", v.show)))
+final case class Table(columns: List[Column], rows: List[List[Val]], ask: Ask, unused: List[Unused] = Nil) extends Problem
+
+/** a table's cells are written as text and READ by their column's type (a cell is a value of its column's type) */
+object Table:
+  given Typed[Table] = new Typed[Table]:
+    private val cols = Typed.of[List[Column]]
+    private val askT = Typed.of[Ask]
+    private val unusedT = Typed.of[List[Unused]]
+    lazy val ty = Ty.Record(List("columns" -> cols.ty, "rows" -> Ty.Many(Ty.Many(Ty.Text)), "ask" -> askT.ty, "unused" -> unusedT.ty))
+    def toVal(t: Table) = Val.VRec(List("columns" -> cols.toVal(t.columns), "rows" -> Val.VList(t.rows.map(Val.VList(_))),
+      "ask" -> askT.toVal(t.ask), "unused" -> unusedT.toVal(t.unused)))
+    def fromVal(v: Val, path: String) = v match
+      case Val.VRec(fs) =>
+        def f(k: String) = fs.find(_._1 == k).map(_._2).getOrElse(throw Bad(s"$k: missing"))
+        val columns = cols.fromVal(f("columns"), "columns")
+        val rows = f("rows") match
+          case Val.VList(rs) => rs.zipWithIndex.map { (r, i) => r match
+            case Val.VList(cells) => cells.zipWithIndex.map { (c, k) =>
+              val text = c match { case Val.VText(t) => t; case other => other.show }
+              Ty.read(columns.lift(k).fold(Ty.Text)(_.ty), text).fold(e => throw Bad(s"rows[$i][$k]: $e"), identity) }
+            case other => throw Bad(s"rows[$i]: expected a list of cells") }
+          case _ => throw Bad("rows: expected a list")
+        Table(columns, rows, askT.fromVal(f("ask"), "ask"), unusedT.fromVal(f("unused"), "unused"))
+      case other => throw Bad(s"$path: expected a record, found ${other.show}")
 
 /** a fact the prose stated: a name, a value with a unit (or none), and the words of the prose */
 /** a value has an atomic type and, as a logical value, no stray text */
@@ -204,9 +190,6 @@ final case class Link(from: String, to: String, relation: String)
 /** THE ESCAPE: a task with no class of its own — its facts and the relations between them, as a typed graph; a task that
  * needs it is a signal for a new class (specs/loop.md §3) */
 final case class Other(facts: List[Fact], links: List[Link], ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "other"
-  def mentions: List[Mention] = facts.zipWithIndex.flatMap((f, i) =>
-    Mention.Name(s"facts[$i].name", f.name) :: f.value.map(v => Mention.Number(s"facts[$i].value", v.show)).toList)
   override def graph: Option[Graph] = Some(Graph(facts.map(_.name).toSet, links.map(l => (l.from, l.to, l.relation))))
 
 // ---- an assignment: people to items one to one, facts "X is (not) the Y" --------------------------------------------
@@ -215,45 +198,31 @@ final case class Other(facts: List[Fact], links: List[Link], ask: Ask, unused: L
 final case class Holds(person: String, item: String, holds: Boolean)
 
 final case class Assignment(people: List[String], items: List[String], facts: List[Holds], ask: Ask,
-    unused: List[Unused] = Nil) extends Problem:
-  def classId = "assignment"
-  def mentions: List[Mention] =
-    Mention.Number("people.size", people.size.toString) :: Mention.Number("items.size", items.size.toString) ::
-      people.zipWithIndex.map((p, i) => Mention.Name(s"people[$i]", p)) ++
-      items.zipWithIndex.map((x, i) => Mention.Name(s"items[$i]", x)) ++
-      facts.zipWithIndex.flatMap((f, i) =>
-        List(Mention.Name(s"facts[$i].person", f.person), Mention.Name(s"facts[$i].item", f.item)))
+    unused: List[Unused] = Nil) extends Problem
 
 // ---- an IPv4 subnet: a host's address and its prefix length ---------------------------------------------------------
 
 /** the address is the logical value (a 32-bit number); its text form is dotted */
-final case class Subnet(address: Long, prefix: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "subnet"
-  def mentions: List[Mention] = List(Mention.Number("address", Ip4.show(address)), Mention.Number("prefix", prefix.toString))
+/** an IPv4 address as a value of the model: type `Ty.Ip`, 32 bits */
+final case class Addr(bits: Long)
+
+final case class Subnet(address: Addr, prefix: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem
 
 // ---- a power modulo a number ----------------------------------------------------------------------------------------
 
 final case class ModPow(base: BigInt, exponent: BigInt, modulus: BigInt, ask: Ask, unused: List[Unused] = Nil)
-    extends Problem:
-  def classId = "modpow"
-  def mentions: List[Mention] =
-    List(Mention.Number("base", base.toString), Mention.Number("exponent", exponent.toString),
-    Mention.Number("modulus", modulus.toString))
+    extends Problem
 
 // ---- a simply supported beam, a point load at mid-span, a rectangular section ------------------------------------
 
 final case class Beam(length: Q, load: Q, width: Q, height: Q, modulus: Q, ask: Ask, unused: List[Unused] = Nil)
-    extends Problem:
-  def classId = "beam"
-  def mentions: List[Mention] = List("length" -> length, "load" -> load, "width" -> width, "height" -> height,
-    "modulus" -> modulus).map((n, q) => Mention.Number(n, q.text))
+    extends Problem
 
 // ---- a projectile: speed, angle above the horizontal, launch height, gravity; no air ------------------------------
 
 final case class Projectile(speed: Q, angleDegrees: Double, height: Q, gravity: Q, ask: Ask,
     unused: List[Unused] = Nil) extends Problem:
-  def classId = "projectile"
-  def mentions: List[Mention] = List(Mention.Number("speed", speed.text),
+  override def mentions: List[Mention] = List(Mention.Number("speed", speed.text),
     Mention.Number("angleDegrees", angleDegrees.toString), Mention.Number("height", height.text),
     Mention.Number("gravity", gravity.text))
 
@@ -262,8 +231,7 @@ final case class Projectile(speed: Q, angleDegrees: Double, height: Q, gravity: 
 final case class Level(name: String, hitRate: Double, time: Q)
 
 final case class MemoryHierarchy(levels: List[Level], memory: Q, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "memory-hierarchy"
-  def mentions: List[Mention] = levels.zipWithIndex.flatMap((l, i) =>
+  override def mentions: List[Mention] = levels.zipWithIndex.flatMap((l, i) =>
     List(Mention.Number(s"levels[$i].hitRate", l.hitRate.toString), Mention.Number(s"levels[$i].time", l.time.text))) :+
     Mention.Number("memory", memory.text)
 
@@ -274,13 +242,15 @@ final case class Trait(gene: String, dominant: Boolean)
 
 final case class Genetics(parent1: String, parent2: String, phenotype: List[Trait], offspring: Int, count: Int,
     atLeast: Boolean, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  def classId = "genetics"
-  def mentions: List[Mention] = List(Mention.Name("parent1", parent1), Mention.Name("parent2", parent2),
+  override def mentions: List[Mention] = List(Mention.Name("parent1", parent1), Mention.Name("parent2", parent2),
     Mention.Number("offspring", offspring.toString), Mention.Number("count", count.toString),
     Mention.Number("parents", "2"))   // a cross has two parents: "Two AaBb parents" says it, "a cross of" does not
 
 object Problem:
+  /** the type of a model of a task: a sum of the classes, each named by `class` (`{"class":"hashing",...}`) */
+  given typed: Typed[Problem] = Typed.deriveSum[Problem]("class", Typed.kebab)
+
   /** the class names the grammar's first choice offers */
-  val classes: List[String] =
-    List("reaction", "circuit", "scheduling", "grid-paths", "statements", "loan", "hashing", "counting", "assignment",
-      "subnet", "modpow", "beam", "projectile", "memory-hierarchy", "genetics", "table", "other")
+  lazy val classes: List[String] = typed.ty match
+    case Ty.Variant(_, cs) => cs.map(_._1)
+    case _ => Nil

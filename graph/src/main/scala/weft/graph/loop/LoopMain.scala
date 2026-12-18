@@ -17,7 +17,7 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
     if f < 0 || t < f then None else scala.util.Try(Json.fromText(text.substring(f, t + 1))).toOption
 
   def writeModel: Modeller.Writer = (system, prose, history) =>
-    say(system + "\nThe JSON is one of these shapes:\n" + SchDoc.describe(ModelJson.schema),
+    say(system + "\nThe JSON is one of these shapes:\n" + ModelJson.template,
       prose + (if history.nonEmpty then "\n" + history else ""), budget)
 
   private def sol(j: Json): Option[Val] = j match
@@ -58,7 +58,7 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
 
   def amend(p: Problem, cause: String): Option[Problem] =
     val reply = say("A MODEL of a task is suspected of this fault: " + cause + "\nIf the fault is real, reply with the corrected " +
-      "model, one JSON object of the same shape. If it is not, reply {\"fault\":false}.\n" + SchDoc.describe(ModelJson.schema),
+      "model, one JSON object of the same shape. If it is not, reply {\"fault\":false}.\n" + ModelJson.template,
       ModelJson.encode(p).render, budget)
     if json(reply).exists(_.field("fault").exists(_ == Json.Bool(false))) then None
     else ModelJson.decode(reply).toOption.filter(_.toString != p.toString)

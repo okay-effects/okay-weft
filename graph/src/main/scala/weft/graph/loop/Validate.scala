@@ -158,15 +158,15 @@ object Validate:
         ensure(r.species.exists(_.side == Side.Reactant) && r.species.exists(_.side == Side.Product), "species", "a reaction has reactants and products") ++
         r.species.zipWithIndex.flatMap((s, i) => ensure(s.coefficient > 0, s"species[$i].coefficient", "a coefficient is positive"))
     case c: Circuit =>
-      val degree = c.parts.flatMap(x => List(x.between._1, x.between._2)).groupBy(identity).view.mapValues(_.size)
+      val degree = c.parts.flatMap(x => List(x.between.a, x.between.b)).groupBy(identity).view.mapValues(_.size)
       ensure(degree.contains(c.ground), "ground", s"the ground '${c.ground}' is not a node of the circuit") ++
         degree.collect { case (n, 1) => Issue(Inconsistent, "parts", s"node '$n' has one part: a loose end") } ++
-        c.parts.zipWithIndex.flatMap((x, i) => ensure(x.between._1 != x.between._2, s"parts[$i]", s"${x.name} connects a node to itself")) ++
+        c.parts.zipWithIndex.flatMap((x, i) => ensure(x.between.a != x.between.b, s"parts[$i]", s"${x.name} connects a node to itself")) ++
         ensure(c.parts.exists(_.kind == PartKind.Source), "parts", "a circuit has a source")
     case s: Scheduling =>
       val names = s.jobs.map(_.name).toSet
-      s.precedes.zipWithIndex.flatMap((e, i) => ensure(names(e._1) && names(e._2), s"precedes[$i]", s"${e._1} -> ${e._2}: a job is not in the list")) ++
-        ensure(!cyclic(names, s.precedes), "precedes", "the precedence has a cycle") ++
+      s.precedes.zipWithIndex.flatMap((e, i) => ensure(names(e.first) && names(e.`then`), s"precedes[$i]", s"${e.first} -> ${e.`then`}: a job is not in the list")) ++
+        ensure(!cyclic(names, s.precedes.map(e => (e.first, e.`then`))), "precedes", "the precedence has a cycle") ++
         ensure(s.workers >= 1, "workers", "there is at least one worker") ++
         ensure(names.size == s.jobs.size, "jobs", "two jobs have one name")
     case g: GridPaths =>
