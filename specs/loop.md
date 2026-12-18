@@ -70,6 +70,25 @@ with logical values only and never parses text; its answer is a `Val`, in the ty
 type (a union keyed by `type`), so its value is read by that type. The validator reads the prose by type too (`Validate.scan`):
 an address or a date is one value, not four numbers, and `9/16` is one number.
 
+### 3.2 One tree, many interpretations (the owner's direction, 2026-12-18)
+
+The data model is ONE abstract syntax tree: the type (`Ty`) is the tree of what a model may say, the value (`Val`) is the tree of
+what it said. Everything else is an INTERPRETATION of the type tree, a fold over it — the same rule as for effects (data model =
+effects, implementations = handlers; the tree can be a free monad, which is an implementation detail):
+
+| interpretation of `Ty` | today |
+|---|---|
+| the grammar a writer decodes under | `G.of(Sch)` |
+| the template shown to a writer | `SchDoc.describe` |
+| value to JSON text, JSON text to value | `ModelJson.encode/decode` (by hand, per class) |
+| the check of a value against its type | `Ty.read` (atomic) |
+| the mentions of a model (what the prose must say) | `Problem.mentions` (by hand, per class) |
+
+Today `Sch` and `Ty` are two trees for one thing, and every class has its encode, decode and mentions written by hand. The target:
+`Sch` is dropped (a union is `Ty.Variant`, an object `Ty.Record`, an enum a variant of unit cases), the problem classes are
+defined by their `Ty`, and grammar, template, codec and mentions are each ONE generic fold over `Ty`/`Val`; a new class is a type
+plus a solver. Solvers read `Val`. Order: after the loop's benchmark numbers are in, so that a refactor does not move them.
+
 ## 4. Validating the model (the first step, always)
 
 A validated model is the only input of the hypotheses. Three checks, each exact (no model in them):
