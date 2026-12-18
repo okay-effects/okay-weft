@@ -92,33 +92,25 @@ object PatchLang:
   def applyTo[A](a: A, j: Json)(using t: Typed[A]): Either[String, A] =
     apply(t.ty, t.toVal(a), j).flatMap(Typing.back[A])
 
-  /** THE PATCH FROM `a` TO `b`, in the language a writer writes: records and cases of one shape compared inside, a
-   * list's common items compared one by one, the rest removed from its end or appended; anything else is put whole */
+  /** THE PATCH FROM `a` TO `b`, in the language a writer writes: `Patch.diff` rendered (its list edits are already
+   * removes from the end and appends); a change of the root itself is no patch, and is left out */
   def write(ty0: Ty, a0: Val, b0: Val): Json =
-    val (ty, a, b) = (Typing.normal(ty0), Tree.normal(a0), Tree.normal(b0))
-    val puts = List.newBuilder[Json]; val appends = List.newBuilder[Json]; val removes = List.newBuilder[Json]
+    val (ty, a) = (Typing.normal(ty0), Tree.normal(a0))
     def tyAt(p: Path) = Typing.at(ty, a, p).getOrElse(Ty.Text)
     // a plain value at an optional's place is what the optional holds
     def wire(t: Ty, y: Val) = (t, y) match
       case (Ty.Optional(i), x) if !x.isInstanceOf[VOpt] => Wire.toJson(i, x)
       case _ => Wire.toJson(t, y)
-    def go(x: Val, y: Val, here: Path): Unit =
-      if x != y then (x, y) match
-        case (VOpt(Some(u)), VOpt(Some(w))) => go(u, w, here)
-        case (VRec(fx), VRec(fy)) if fx.map(_._1) == fy.map(_._1) =>
-          fx.zip(fy).foreach { case ((k, u), (_, w)) => go(u, w, here / k) }
-        case (VCase(tx, fx), VCase(ty2, fy)) if tx == ty2 && fx.map(_._1) == fy.map(_._1) =>
-          fx.zip(fy).foreach { case ((k, u), (_, w)) => go(u, w, here / k) }
-        case (VList(xs), VList(ys)) =>
-          xs.zip(ys).zipWithIndex.foreach { case ((u, w), i) => go(u, w, here(i)) }
-          (xs.size - 1 to ys.size by -1).foreach(i => removes += Json.str(here(i).show))
-          val item = unopt(tyAt(here)) match { case Ty.Many(i) => i; case o => o }
-          ys.drop(xs.size).foreach(w => appends += Json.obj("to" -> Json.str(here.show), "value" -> wire(item, w)))
-        case _ if here.isRoot => puts ++= Nil                       // a patch does not replace the whole value
-        case _ => puts += Json.obj("at" -> Json.str(here.show), "value" -> wire(tyAt(here), y))
-    go(a, b, Path.root)
-    Json.obj("put" -> Json.Arr(puts.result().toVector), "append" -> Json.Arr(appends.result().toVector),
-      "remove" -> Json.Arr(removes.result().toVector))
+    val es = Patch.diff(a, Tree.normal(b0))
+    val puts = es.collect { case Edit.Put(p, y) if !p.isRoot =>
+      Json.obj("at" -> Json.str(p.show), "value" -> wire(tyAt(p), y)) }
+    val removes = es.collect { case Edit.Delete(p) => Json.str(p.show) }
+    val appends = es.collect { case Edit.Insert(p, y) =>
+      val list = p.parent.get
+      val item = unopt(tyAt(list)) match { case Ty.Many(i) => i; case o => o }
+      Json.obj("to" -> Json.str(list.show), "value" -> wire(item, y)) }
+    Json.obj("put" -> Json.Arr(puts.toVector), "append" -> Json.Arr(appends.toVector),
+      "remove" -> Json.Arr(removes.toVector))
 
   /** a refusal of the patch's wire names the model's place, not the place in the patch: `put[0].value` is the value
    * put at `parts[1].value` */
@@ -152,3 +144,8 @@ object PatchLang:
   /** a patch with its missing lists given as empty */
   def complete(j: Json): Json =
     Json.Obj(List("put", "append", "remove").map(k => k -> j.field(k).getOrElse(Json.Arr(Vector.empty))).toVector)
+
+  /** the JSON object in a writer's text (a fence or words around it are left out), if there is one */
+  def parse(text: String): Option[Json] =
+    val f = text.indexOf('{'); val t = text.lastIndexOf('}')
+    if f < 0 || t < f then None else scala.util.Try(Json.fromText(text.substring(f, t + 1))).toOption

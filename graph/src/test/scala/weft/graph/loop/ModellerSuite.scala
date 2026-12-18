@@ -27,3 +27,23 @@ class ModellerSuite extends munit.FunSuite:
   test("a text that is no model is an error in words"):
     val t = Modeller.attempt("I think it is 3", prose)
     assert(!t.ok && t.errors.head.contains("Unreadable"))
+
+  test("the second try is a patch to the refuted model: the missing key appended, the rest kept, the model built"):
+    var seen = List.empty[String]
+    val out = Modeller.build(prose, (_, _, h) => { seen = seen :+ h
+      if h.isEmpty then wrong else """{"append":[{"to":"keys","value":3}]}""" })
+    out match
+      case Modeller.Outcome.Built(h: Hashing, ts) => assertEquals(h.keys, List(10, 17, 3)); assertEquals(ts.size, 2)
+      case o => fail(s"$o")
+    // told the model as it is now, its places, and the form of a patch
+    assert(seen(1).contains("Your model is now:") && seen(1).contains("keys[1] = 17") && seen(1).contains("\"append\""),
+      seen(1))
+
+  test("a patch that does not fit the model is an error in words, and the model it was for is kept for the next try"):
+    val replies = Iterator(wrong, """{"put":[{"at":"keys[9]","value":3}]}""",
+      """{"append":[{"to":"keys","value":3}]}""")
+    Modeller.build(prose, (_, _, _) => replies.next()) match
+      case Modeller.Outcome.Built(h: Hashing, ts) =>
+        assertEquals(h.keys, List(10, 17, 3))
+        assert(ts(1).errors.head.contains("patch"), ts(1).errors.toString)
+      case o => fail(s"$o")

@@ -55,3 +55,16 @@ class ChatHostSuite extends munit.FunSuite:
       case Result.Answered(v, _, 2) => assertEquals(v.toString, "3")
       case o => fail(o.toString)
     assert(store.files("c4/cycle-2/model.json").contains("\"what\":\"sum of n\""))
+
+  test("a hypothesis names the places it uses: its check sees those and the ask, not the whole model"):
+    var checked = ""
+    val replies = Iterator(
+      ModelJson.encode(table).render,
+      """{"answers":[{"value":3,"reason":"1+2","uses":["rows[0][0]","rows[1][0]","nowhere[3]"]}]}""",
+      """{"holds":true,"because":"1+2"}""")
+    val host = new ChatHost((_, u, _) => { val r = replies.next(); if r.contains("holds") then checked = u; (r, 10) })
+    Loop.run("c5", prose, host, Store.memory) match
+      case Result.Answered(v, _, 1) => assertEquals(v.toString, "3")
+      case o => fail(o.toString)
+    assert(checked.contains("rows[0][0]") && checked.contains("ask") && !checked.contains("columns"), checked)
+    assert(!checked.contains("nowhere"), checked)                          // not a place of the model: left out

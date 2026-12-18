@@ -29,21 +29,39 @@ object Modeller:
       "dots (10.0.0.1), a date as yyyy-mm-dd, a quantity with its unit (12 V); an amount of money is a plain number. " +
       "Classes: " + Problem.classes.mkString(", ") + ". Use \"other\" only when no class fits."
 
+  /** the tries: a model the validator refutes is told back as it is now (its canonical JSON), with the errors at its
+   * places and the places a patch may name; the next try is a PATCH to it (specs/loop.md §3.4) or a whole model (a
+   * wrong class). A text that is no model is told back whole. Only the last state is told, not every try. */
   def build(prose: String, write: Writer): Outcome =
     @annotation.tailrec
-    def go(history: String, tries: List[Try]): Outcome =
+    def go(history: String, tries: List[Try], last: Option[Problem]): Outcome =
       val text = write(system, prose, history)
-      val t = attempt(text, prose)
+      val t = attempt(text, prose, last)
       val all = tries :+ t
       if t.ok then Outcome.Built(t.problem.get, all)
       else if all.size >= maxTries then Outcome.Unreadable(all)
-      else go(history + "\nYour model:\n" + text + "\nwas refuted:\n" + t.errors.mkString("\n") + "\n" + t.analysis +
-        "\nWrite a corrected model.", all)
-    go("", Nil)
+      else
+        val now = t.problem.orElse(last)
+        go(retry(t, now), all, now)
+    go("", Nil, None)
 
-  /** decode, then validate; the errors, and the analysis printed after them */
-  def attempt(text: String, prose: String): Try =
-    ModelJson.decode(text) match
+  private def retry(t: Try, model: Option[Problem]): String = model match
+    case Some(p) =>
+      val typed = Problem.typed
+      "\nYour model is now:\n" + ModelJson.encode(p).render + "\nIt was refuted:\n" + t.errors.mkString("\n") + "\n" +
+        t.analysis + "\nReply with a PATCH that fixes the refuted places, one JSON object:\n" + PatchLang.form + "\n" +
+        PatchLang.shown(typed.ty, typed.toVal(p)) + "\nIf the class itself is wrong, write a whole new model instead."
+    case None =>
+      "\nYour model:\n" + t.text + "\nwas refuted:\n" + t.errors.mkString("\n") + "\n" + t.analysis +
+        "\nWrite a corrected model."
+
+  /** decode (a patch to the last model, or a whole model), then validate; the errors, and the analysis after them */
+  def attempt(text: String, prose: String, last: Option[Problem] = None): Try =
+    val read: Either[String, Problem] = (last, PatchLang.parse(text)) match
+      case (Some(p), Some(j)) if PatchLang.isPatch(j) =>
+        PatchLang.applyTo(p, PatchLang.complete(j)).left.map("patch: " + _)
+      case _ => ModelJson.decode(text)
+    read match
       case Left(why) => Try(text, None, List(s"[Unreadable] $why"), analyse(Nil, Some(why)))
       case Right(p) =>
         val issues = Validate.check(p, prose)

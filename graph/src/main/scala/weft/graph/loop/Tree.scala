@@ -223,8 +223,10 @@ object Patch:
   def apply(v: Val, es: List[Edit]): Either[String, Val] =
     es.foldLeft[Either[String, Val]](Right(v))((acc, e) => acc.flatMap(Tree.apply(_, e)).left.map(m => s"$e: $m"))
 
-  /** THE EDITS FROM `a` TO `b`: `Patch(a, diff(a, b)) == Right(b)`; nodes of one shape are compared inside, so
-   * a changed value deep in a model is one `Put` of that value, not of the model */
+  /** THE EDITS FROM `a` TO `b`: `Patch(a, diff(a, b)) == Right(b)`; nodes of one shape are compared inside, so a
+   * changed value deep in a model is one `Put` of that value, not of the model; a list's common items are compared one
+   * by one, the rest removed from its end or appended, which is what the language a model writes can say
+   * (`PatchLang.write` is this diff, rendered) */
   def diff(a: Val, b: Val): List[Edit] = go(a, b, Path.root)
 
   private def go(a: Val, b: Val, here: Path): List[Edit] =
@@ -239,17 +241,13 @@ object Patch:
       case (VList(xs), VList(ys)) => list(xs, ys, here)
       case _ => List(Edit.Put(here, b))
 
-  /** a list: the common head and tail kept, the items between compared one by one, the rest deleted (from the
-   * end, so the indices hold) or inserted */
+  /** a list: the items both have compared one by one, the rest deleted from the end (so the indices hold) or
+   * appended */
   private def list(xs: List[Val], ys: List[Val], here: Path): List[Edit] =
-    val pre = xs.zip(ys).takeWhile(_ == _).size
-    val suf = xs.drop(pre).reverse.zip(ys.drop(pre).reverse).takeWhile(_ == _).size
-    val (mx, my) = (xs.slice(pre, xs.size - suf), ys.slice(pre, ys.size - suf))
-    val common = math.min(mx.size, my.size)
-    val changed = mx.take(common).zip(my.take(common)).zipWithIndex
-      .flatMap { case ((x, y), i) => go(x, y, here(pre + i)) }
-    val dels = (mx.size - 1 to common by -1).toList.map(i => Edit.Delete(here(pre + i)))
-    val ins = my.drop(common).zipWithIndex.map((y, i) => Edit.Insert(here(pre + common + i), y))
+    val common = math.min(xs.size, ys.size)
+    val changed = xs.zip(ys).zipWithIndex.flatMap { case ((x, y), i) => go(x, y, here(i)) }
+    val dels = (xs.size - 1 to common by -1).toList.map(i => Edit.Delete(here(i)))
+    val ins = ys.drop(common).zipWithIndex.map((y, i) => Edit.Insert(here(common + i), y))
     changed ++ dels ++ ins
 
 /** THE TYPE OF THE TREE AND THE TYPED EDITS */

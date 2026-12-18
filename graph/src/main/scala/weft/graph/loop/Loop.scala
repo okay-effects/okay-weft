@@ -110,10 +110,18 @@ object Loop:
                   case None => finish(store, id, Result.Exited(summary + " (no cause confirmed)", n))
     cycle(1, None)
 
+  /** the part of the model a hypothesis is about: each entry a PATH of the model (`parts[1]`, `ask.what`, a top field),
+   * its value as the model's JSON has it; `*` is every top field */
   private def slice(p: Problem, h: Hypothesis): Map[String, String] =
+    val (ty, v) = (Problem.typed.ty, Problem.typed.toVal(p))
     val j = ModelJson.encode(p)
-    if h.about == List("*") then j.record.map((k, v) => k -> v.render).toMap
-    else j.record.filter((k, _) => h.about.contains(k)).map((k, v) => k -> v.render).toMap
+    val top = j.record.map(_._1).filterNot(_ == "class")
+    val about = if h.about == List("*") then top else h.about
+    about.flatMap(a => (for
+      at <- Path.parse(a)
+      x <- Tree.get(v, at)
+      t <- Typing.at(ty, v, at)
+    yield a -> Wire.toJson(t, x).render).toOption).toMap ++ j.field("class").map("class" -> _.render)
 
   private def saveTries(store: Store, dir: String, tries: List[Modeller.Try]): Unit =
     tries.zipWithIndex.foreach((t, i) => store.write(s"$dir/writer/try-${i + 1}.json",

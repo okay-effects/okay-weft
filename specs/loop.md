@@ -143,9 +143,19 @@ A model edits a model of a task through the same tools, in a small language (`lo
 - `PatchLang.write(ty, a, b)` is the patch from `a` to `b` in the language: records and cases of one shape compared
   inside, a list's common items one by one, the rest removed from its end or appended. The law (`PatchLangSuite`, on
   random values): the grammar of `a` admits it, and it makes `b`.
-- The loop's amendment is a patch (`ChatHost.amend`): the model is shown its places with their values and types
-  (`PatchLang.shown`) and changes only what the cause names; the rest is kept as it was, not written again. A whole
-  model in reply is still read.
+- `Patch.diff` and `PatchLang.write` are one algorithm: the diff's list edits are removes from the end and appends,
+  which the language can say, and `write` renders it.
+- Where the loop uses it:
+  - the WRITER'S RETRIES (`Modeller.build`): a model the validator refutes is told back as it is now (its canonical
+    JSON, not the writer's text), with the errors at its places and the places a patch may name; the next try is a
+    patch to it, or a whole model when the class is wrong. A patch that does not fit is an error in words, and the
+    model it was for is kept for the next try. Only the last state is told, not every try;
+  - the AMENDMENT (`ChatHost.amend`): the model is shown its places with their values and types (`PatchLang.shown`)
+    and changes only what the cause names; the rest is kept as it was, not written again. A whole model in reply is
+    still read;
+  - the CHECK of a hypothesis sees a slice of the model by PATHS (`Loop.slice`): a hypothesis names the places its
+    answer uses (`uses`), its check sees those and the ask (a place that is not one of the model is left out); a
+    hypothesis that names none is checked against the whole model.
 - A grammar reaches a decoder in the process (`SchemaMode`). The gateway takes grammars by name, so a model behind it
   writes the patch by the template and the strict reading refuses what is not a patch of this model.
 

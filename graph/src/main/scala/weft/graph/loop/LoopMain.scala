@@ -29,10 +29,18 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
 
   def hypothesise(p: Problem): List[Hypothesis] =
     val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
-      "computed from the model only. Reply with one JSON object: {\"answers\":[{\"value\":<number or text>,\"reason\":\"...\"}]}.",
+      "computed from the model only. Reply with one JSON object: {\"answers\":[{\"value\":<number or text>," +
+      "\"reason\":\"...\",\"uses\":[\"<the places of the model the answer is computed from, as parts[1].value>\"]}]}.",
       ModelJson.encode(p).render)
+    val v = Problem.typed.toVal(p)
+    // the places an answer uses, when it names them and they are places of the model; else the whole model
+    def about(a: Json): List[String] =
+      val uses = a.field("uses").map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
+        .filter(u => weft.graph.loop.Path.parse(u).flatMap(Tree.get(v, _)).isRight)
+      if uses.isEmpty then List("*") else ("ask" :: uses).distinct
     json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
-      a.field("value").flatMap(sol).map(v => Hypothesis(s"h${i + 1}", List("*"), s"the answer is $v: ${a.field("reason").fold("")(_.string)}", Some(v))) }
+      a.field("value").flatMap(sol).map(x =>
+        Hypothesis(s"h${i + 1}", about(a), s"the answer is $x: ${a.field("reason").fold("")(_.string)}", Some(x))) }
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
     val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. Reply with one JSON object: " +
