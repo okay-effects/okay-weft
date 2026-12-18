@@ -139,8 +139,11 @@ final class RemoteExec(chat: Chat, problem: String) extends Exec.Host, Write.Hos
 
   /** the majority among numbers equal to 3 digits (else the median), or among words */
   private def vote(vs: Vector[Value]): Value =
+    val rs = vs.collect { case r: Value.Rat => r }
     val xs = vs.collect { case Value.Num(x) => x }
-    if xs.nonEmpty then
+    // exact values vote by equality: the most common one, the earliest among equals
+    if rs.nonEmpty && xs.isEmpty then rs.groupBy(identity).values.maxBy(_.size).head
+    else if xs.nonEmpty then
       def same(a: Double, b: Double) = math.abs(a - b) <= 1e-3 * math.max(1.0, math.abs(a))
       val groups = xs.map(x => xs.filter(same(x, _))).maxBy(_.size)
       if groups.size * 2 > xs.size || groups.size > 1 then Value.Num(groups.head)
