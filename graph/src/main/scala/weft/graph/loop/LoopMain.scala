@@ -8,17 +8,22 @@ import java.nio.file.{Files, Path}
  * What has an exact solver needs nothing else. For a class without one the model proposes candidate answers, a second
  * ask verifies each against the slice of the model alone (a MODEL check, labelled so in its evidence), and when all are
  * refuted a third names the causes and a fourth amends the model for one cause. */
-final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 1800) extends Host:
+final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budget: Int) extends Host:
+  /** a model asked with no grammar (a test's fake, an endpoint that has none) */
+  def this(ask: (String, String, Int) => (String, Int)) = this((s, u, n, _) => ask(s, u, n), 1800)
   val tokens = java.util.concurrent.atomic.AtomicInteger(0)
-  private def say(system: String, user: String, max: Int = 600): String =
-    val (r, n) = ask(system, user, max); tokens.addAndGet(n); r
+  /** every ask says the types its reply may be of (`shape`): a gateway that knows them decodes under their grammar
+   * (specs/loop.md §3.6), so a reply that is not of one cannot be written */
+  private def say(system: String, user: String, max: Int = 600, shape: List[Ty] = Nil): String =
+    val (r, n) = ask(system, user, max, shape); tokens.addAndGet(n); r
   private def json(text: String): Option[Json] =
     val f = text.indexOf('{'); val t = text.lastIndexOf('}')
     if f < 0 || t < f then None else scala.util.Try(Json.fromText(text.substring(f, t + 1))).toOption
 
-  def writeModel: Modeller.Writer = (system, prose, history) =>
+  def writeModel: Modeller.Writer = (system, prose, history) => writeTyped(system, prose, history, Nil)
+  override def writeTyped: Modeller.TypedWriter = (system, prose, history, shape) =>
     say(system + "\nThe JSON is one of these shapes:\n" + ModelJson.template,
-      prose + (if history.nonEmpty then "\n" + history else ""), budget)
+      prose + (if history.nonEmpty then "\n" + history else ""), budget, shape)
 
   private def sol(j: Json): Option[Val] = j match
     case Json.Num(n) => Some(if n.isWhole then Val.VInt(n.toBigInt) else Val.dec(n))
@@ -31,7 +36,7 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
     val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
       "computed from the model only. Reply with one JSON object: {\"answers\":[{\"value\":<number or text>," +
       "\"reason\":\"...\",\"uses\":[\"<the places of the model the answer is computed from, as parts[1].value>\"]}]}.",
-      ModelJson.encode(p).render)
+      ModelJson.encode(p).render, shape = List(ChatHost.answers(p)))
     val v = Problem.typed.toVal(p)
     // the places an answer uses, when it names them and they are places of the model; else the whole model
     def about(a: Json): List[String] =
@@ -45,7 +50,8 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
     val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. Reply with one JSON object: " +
       "{\"holds\":true|false,\"because\":\"...\",\"witness\":\"...\"}.",
-      "Claim: " + h.claim + "\nModel fields:\n" + slice.map((k, v) => s"$k: $v").mkString("\n"))
+      "Claim: " + h.claim + "\nModel fields:\n" + slice.map((k, v) => s"$k: $v").mkString("\n"),
+      shape = List(ChatHost.verdict))
     json(reply) match
       case Some(j) if j.field("holds").exists(_ == Json.Bool(true)) =>
         h.expects.fold(Verdict.Failed(h.id, "a claim with no value"))(v =>
@@ -58,7 +64,8 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
       "name up to 2 causes (a wrong or missing field of the model, or a reading of the prose that could differ). Reply with one JSON " +
       "object: {\"summary\":\"...\",\"causes\":[\"...\"]}.",
       "Model: " + ModelJson.encode(p).render + "\nRefutations:\n" + verdicts.map {
-        case Verdict.Refuted(i, w) => s"$i: $w"; case v => v.toString }.mkString("\n"))
+        case Verdict.Refuted(i, w) => s"$i: $w"; case v => v.toString }.mkString("\n"),
+      shape = List(ChatHost.analysis))
     json(reply) match
       case Some(j) => Analysis.Diagnose(j.field("summary").fold("every hypothesis was refuted")(_.string),
         j.field("causes").map(_.list.toList.collect { case Json.Str(t) => t }).getOrElse(Nil))
@@ -71,14 +78,31 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
     val reply = say("A MODEL of a task is suspected of this fault: " + cause + "\nIf the fault is real, reply with a " +
       "PATCH that changes only what is wrong, one JSON object:\n" + PatchLang.form +
       "\nIf it is not, reply {\"fault\":false}.",
-      "The model:\n" + ModelJson.encode(p).render + "\n" + PatchLang.shown(t.ty, t.toVal(p)), budget)
+      "The model:\n" + ModelJson.encode(p).render + "\n" + PatchLang.shown(t.ty, t.toVal(p)), budget,
+      List(PatchLang.ty(t.ty, t.toVal(p)), ChatHost.noFault))
     json(reply) match
       case Some(j) if j.field("fault").exists(_ == Json.Bool(false)) => None
       case Some(j) if PatchLang.isPatch(j) => PatchLang.applyTo(p, PatchLang.complete(j)).toOption.filter(_ != p)
       case _ => ModelJson.decode(reply).toOption.filter(_.toString != p.toString)
 
 object ChatHost:
-  def apply(chat: weft.graph.Chat): ChatHost = new ChatHost((s, u, n) => chat.ask(s, u, n))
+  /** asks `chat`, each reply under the grammar of its types (`schema`, the types as `kind`); `LOOP_GRAMMAR=0`: none */
+  def apply(chat: weft.graph.Chat, budget: Int = 1800): ChatHost = new ChatHost((s, u, n, shape) =>
+    if shape.isEmpty || !grammars then chat.ask(s, u, n)
+    else chat.ask(s, u, n, kind = TyJson.kind(shape), format = Some("schema")), budget)
+
+  val grammars: Boolean = !sys.env.get("LOOP_GRAMMAR").contains("0")
+
+  import Ty.*
+  /** the replies' types, in the order the prompts name their fields: candidate answers (each `uses` one of the
+   * model's places), a check's verdict, the analysis of refutations, an amendment that finds no fault */
+  def answers(p: Problem): Ty =
+    val places = Tree.nodes(Problem.typed.toVal(p)).map(_._1).filterNot(_.isRoot).map(_.show).distinct
+    Record(List("answers" -> Many(Record(List("value" -> Text, "reason" -> Text,
+      "uses" -> Many(if places.isEmpty then Text else Enum(places)))))))
+  val verdict: Ty = Record(List("holds" -> Bool, "because" -> Text, "witness" -> Text))
+  val analysis: Ty = Record(List("summary" -> Text, "causes" -> Many(Text)))
+  val noFault: Ty = Record(List("fault" -> Bool))
 
 /** the loop over a tasks file, the output in the format `Analyze` reads (the same as `agentic`) */
 @main def looprun(endpoint: String, model: String, tasksFile: String, out: String, limit: String = "1000"): Unit =

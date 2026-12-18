@@ -18,6 +18,8 @@ object Modeller:
     def tries: List[Try]
 
   type Writer = (String, String, String) => String   // (system, prose, history) => text
+  /** a writer told the types its reply may be of (the grammar a gateway decodes under, specs/loop.md §3.6) */
+  type TypedWriter = (String, String, String, List[Ty]) => String
 
   val maxTries = 3
 
@@ -32,10 +34,13 @@ object Modeller:
   /** the tries: a model the validator refutes is told back as it is now (its canonical JSON), with the errors at its
    * places and the places a patch may name; the next try is a PATCH to it (specs/loop.md §3.4) or a whole model (a
    * wrong class). A text that is no model is told back whole. Only the last state is told, not every try. */
-  def build(prose: String, write: Writer): Outcome =
+  def build(prose: String, write: Writer): Outcome = buildTyped(prose, (s, p, h, _) => write(s, p, h))
+
+  /** the same, the writer told what its reply may be: a model, or after a refuted one a patch to it or a model */
+  def buildTyped(prose: String, write: TypedWriter): Outcome =
     @annotation.tailrec
     def go(history: String, tries: List[Try], last: Option[Problem]): Outcome =
-      val text = write(system, prose, history)
+      val text = write(system, prose, history, shapes(last))
       val t = attempt(text, prose, last)
       val all = tries :+ t
       if t.ok then Outcome.Built(t.problem.get, all)
@@ -44,6 +49,11 @@ object Modeller:
         val now = t.problem.orElse(last)
         go(retry(t, now), all, now)
     go("", Nil, None)
+
+  /** the types a reply may be of: a model; after a refuted one, a patch to it first */
+  def shapes(last: Option[Problem]): List[Ty] =
+    val t = Problem.typed
+    last.map(p => PatchLang.ty(t.ty, t.toVal(p))).toList :+ t.ty
 
   private def retry(t: Try, model: Option[Problem]): String = model match
     case Some(p) =>

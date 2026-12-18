@@ -157,8 +157,8 @@ A model edits a model of a task through the same tools, in a small language (`lo
   - the CHECK of a hypothesis sees a slice of the model by PATHS (`Loop.slice`): a hypothesis names the places its
     answer uses (`uses`), its check sees those and the ask (a place that is not one of the model is left out); a
     hypothesis that names none is checked against the whole model.
-- A grammar reaches a decoder in the process (`SchemaMode`). The gateway takes grammars by name, so a model behind it
-  writes the patch by the template and the strict reading refuses what is not a patch of this model.
+- A grammar reaches a decoder in the process (`SchemaMode`), and a gateway's as a type sent in the request (§3.6): a
+  model behind it can write only a patch of this model; the strict reading stays the check where there is no grammar.
 
 ### 3.5 Dependent types (a type computed from a value)
 
@@ -185,6 +185,25 @@ see until it is resolved (`loop/Dependent.scala`):
 The tests (`DependentSuite`): cells read by their column's type; the grammar binds rows to columns; `Typing.at`,
 `putText`, a column changed with its cells in one patch, a patch's grammar and its shown places (`rows[0][0] = 1 (Int)`);
 `wellFormed` and `resolve`.
+
+### 3.6 Grammars through a gateway
+
+A type is data, so it is SENT where its grammar is wanted (`loop/TyJson.scala`): an atom is its name, a composite an
+object of one key naming its kind (`{"many":"Int"}`, `{"record":[["k","Text"]]}`, `{"dep":{"manyOf":..}}`);
+`read(write(t)) == t` on random types (`TyJsonSuite`). A request asks for a type's grammar by the name `schema`, the type
+as its kind: `response_format: {"type":"weft_grammar","name":"schema","kind":"<the type as JSON>"}`, or a LIST of types
+the reply may be any one of. The gateway (okay-mlx `PlanPort`, weft's own `WeftBackend`) builds `G.of` there and decodes
+under it (`SchemaMode`, `ModeConstraint`), so no grammar is coded at the gateway per class: a new class, a patch to this
+model, a dependent table are each one more type.
+
+Every ask of the loop (`ChatHost`) says the types its reply may be of:
+
+- the WRITER: a model (`Problem`); after a refuted model, a patch to it or a model (`Modeller.shapes`);
+- the AMENDMENT: a patch to the model, or `{"fault":false}`;
+- the HYPOTHESES: `{"answers":[{"value","reason","uses"}]}`, `uses` one of the model's places (an enum of its paths);
+- the CHECK: `{"holds","because","witness"}`; the ANALYSIS: `{"summary","causes"}`.
+
+A gateway that knows no `schema` ignores it and the strict reading stays the check (`LOOP_GRAMMAR=0`: asked with none).
 
 ## 4. Validating the model (the first step, always)
 

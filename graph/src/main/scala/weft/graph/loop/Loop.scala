@@ -52,6 +52,8 @@ object Store:
 trait Host:
   /** the writer of the model: (system, prose, history) => JSON text */
   def writeModel: Modeller.Writer
+  /** the writer told the types its reply may be of; a host that has no grammar ignores them */
+  def writeTyped: Modeller.TypedWriter = (s, p, h, _) => writeModel(s, p, h)
   /** hypotheses over a problem class that has no exact solver (the exact classes need none) */
   def hypothesise(p: Problem): List[Hypothesis]
   /** a check by a model of a hypothesis, given its slice (path -> value of the model) */
@@ -69,7 +71,7 @@ object Loop:
       // 1. the model, refutably (an amended model is validated the same way)
       val problem: Either[String, Problem] = amendedFrom match
         case Some((p, _)) => Right(p)
-        case None => Modeller.build(prose, host.writeModel) match
+        case None => Modeller.buildTyped(prose, host.writeTyped) match
           case Modeller.Outcome.Built(p, tries) => saveTries(store, dir, tries); Right(p)
           case Modeller.Outcome.Unreadable(tries) =>
             saveTries(store, dir, tries)
