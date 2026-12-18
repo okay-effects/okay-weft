@@ -89,6 +89,36 @@ Today `Sch` and `Ty` are two trees for one thing, and every class has its encode
 defined by their `Ty`, and grammar, template, codec and mentions are each ONE generic fold over `Ty`/`Val`; a new class is a type
 plus a solver. Solvers read `Val`. Order: after the loop's benchmark numbers are in, so that a refactor does not move them.
 
+### 3.3 Editing and transforming the tree
+
+The tree is edited and transformed by one set of tools, written once for every class (`loop/Tree.scala`):
+
+- **a path** names a place, in the text the validator already writes for a mention: `parts[2].value` (`Path`, `Step.Field`,
+  `Step.Index`; `Path.parse` reads the text back). An optional and what it holds are ONE place: a path goes through an
+  optional, and putting a plain value at an optional's place puts it inside. So `Optional(Optional(_))` is no type (one
+  place, one JSON `null`): `Typing.wellFormed` refuses it, with a field or a case named twice.
+- **reading and editing** by path: `Tree.get`, `content` (through an optional), `put`, `insert` (a list item at an index,
+  the size included; a new field), `delete`, `modify`.
+- **an edit is data**: `Edit.Put | Insert | Delete`, a patch is a list of edits applied in order (`Patch`).
+  `Patch.diff(a, b)` is the patch from `a` to `b`: nodes of one shape are compared inside, so one value changed deep in a
+  model is one `Put` of that value; lists keep their common head and tail.
+- **walking and rewriting**: `nodes` (every place with its path), `leaves`, `fold`, `find`, `bottomUp`, `topDown`,
+  `bottomUpAt` (the rule sees the path), `rewrite` (rules to a fixed point, with a bound on the rounds).
+- **typed**: `Typing.check(ty, v)` gives every place where a value is not of its type, with its path; `Typing.at` the type
+  of a place (the value picks a variant's case); `Typing.edit/patch` refuse an edit whose result is not of the type, and
+  a delete of an optional field empties it; `Typing.putText` reads a physical form by the type of its place
+  (`parts[1].value` = `"250 ohm"`). `Typing.patchOf/putTextOf/rewriteOf/diffOf` do the same to a Scala value through
+  its `Typed` (a model is edited, then read back as its class, then solved).
+
+The laws, tested on random values of random types (`TreeSuite`): a generated value is of its type; every place is found
+again by its path, and its path text reads back to it; putting what is there changes nothing, and getting what was put
+gives it back; `Patch(a, diff(a, b)) == b`, typed as well; rewriting by the identity is the identity and visits every
+node once.
+
+What it is for: an amendment as a patch (the refutation names a place, the amender changes that place, not the whole
+model); a validator's finding as the path of what to fix; a normalisation (units, names) as a typed rewrite; the change
+between two models of one task as a diff.
+
 ## 4. Validating the model (the first step, always)
 
 A validated model is the only input of the hypotheses. Three checks, each exact (no model in them):

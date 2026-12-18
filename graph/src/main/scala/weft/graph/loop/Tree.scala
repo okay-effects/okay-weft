@@ -1,0 +1,364 @@
+package weft.graph.loop
+
+/** WORKING WITH THE ONE TREE (specs/loop.md §3.3): a value (`Val`) is a tree, its type (`Ty`) the tree of what it
+ * may be. This file edits and transforms it, for every class at once:
+ *  - a PATH names a PLACE, in the text the validator already writes for mentions (`parts[2].value`); an optional
+ *    and what it holds are one place: a path goes through it, and putting a plain value there puts it inside;
+ *  - `Tree` reads and edits by path (get, put, insert, delete) and walks the tree (nodes, fold, bottom-up and top-down
+ *    rewriting, rewriting to a fixed point);
+ *  - an EDIT is data (`Edit`), a PATCH a list of edits; `Patch.diff` gives the patch from one value to another;
+ *  - `Typing` checks a value against its type (with the path of every place that is wrong) and makes the typed
+ *    edits: an edit whose result is not a value of the type is refused, and an atomic value can be put in its
+ *    physical form; `Typing.patchOf` and the like edit a Scala value (a model) through its tree (`Typed`).
+ * `Tree.parts` is the one place that knows the shapes of `Val`; everything else is written once over it. */
+enum Step:
+  /** a field of a record or of a case */
+  case Field(name: String)
+  /** an item of a list */
+  case Index(i: Int)
+
+  def show: String = this match
+    case Field(n) => n
+    case Index(i) => s"[$i]"
+
+final case class Path(steps: List[Step]):
+  def /(name: String): Path = Path(steps :+ Step.Field(name))
+  def apply(i: Int): Path = Path(steps :+ Step.Index(i))
+  def ++(that: Path): Path = Path(steps ++ that.steps)
+  def isRoot: Boolean = steps.isEmpty
+  def parent: Option[Path] = if isRoot then None else Some(Path(steps.init))
+  def last: Option[Step] = steps.lastOption
+  def startsWith(p: Path): Boolean = steps.startsWith(p.steps)
+  def show: String = steps.zipWithIndex.map {
+    case (Step.Field(n), 0) => n
+    case (Step.Field(n), _) => "." + n
+    case (s, _) => s.show }.mkString
+  override def toString: String = if isRoot then "<root>" else show
+
+object Path:
+  val root: Path = Path(Nil)
+
+  /** the text of a path back to the path: `a.b[2].c`; the empty text is the root */
+  def parse(text: String): Either[String, Path] =
+    val name = raw"[A-Za-z_][A-Za-z0-9_]*"
+    val token = (raw"(?:^|\.)($name)|\[(\d+)\]").r
+    val t = text.trim
+    val ms = token.findAllMatchIn(t).toList
+    val covered = ms.map(_.matched.length).sum == t.length && ms.zip(ms.drop(1)).forall((a, b) => a.end == b.start) &&
+      ms.headOption.forall(_.start == 0)
+    if t.isEmpty then Right(root)
+    else if !covered || t.startsWith(".") then Left(s"'$t' is not a path (names with dots, [n] for an item)")
+    else Right(Path(ms.map(m => if m.group(1) != null then Step.Field(m.group(1)) else Step.Index(m.group(2).toInt))))
+
+/** an edit as data: what the loop's amender, a solver's normalisation or a person can ask of a value */
+enum Edit:
+  /** the node at the path becomes the value (an optional's place: the value goes inside it) */
+  case Put(path: Path, value: Val)
+  /** a new item of a list at the index (the index may be the size: at the end), or a new field of a record */
+  case Insert(path: Path, value: Val)
+  /** the item or the field goes; a place that is optional by type is emptied instead (`Typing`) */
+  case Delete(path: Path)
+
+  def show: String = this match
+    case Put(p, v) => s"put $p = $v"
+    case Insert(p, v) => s"insert $p = $v"
+    case Delete(p) => s"delete $p"
+  override def toString: String = show
+
+object Tree:
+  import Val.*
+
+  /** THE ONE PLACE THAT KNOWS THE SHAPES: the children of a node (with the step to each; none for what an
+   * optional holds) and how to build the node again from new children */
+  def parts(v: Val): (List[(Option[Step], Val)], List[Val] => Val) = v match
+    case VList(xs) => (xs.zipWithIndex.map((x, i) => Some(Step.Index(i)) -> x), ys => VList(ys))
+    case VOpt(Some(x)) => (List(None -> x), ys => VOpt(Some(ys.head)))
+    case VRec(fs) => (fs.map((k, x) => Some(Step.Field(k)) -> x), ys => VRec(fs.map(_._1).zip(ys)))
+    case VCase(t, fs) => (fs.map((k, x) => Some(Step.Field(k)) -> x), ys => VCase(t, fs.map(_._1).zip(ys)))
+    case leaf => (Nil, _ => leaf)
+
+  def children(v: Val): List[Val] = parts(v)._1.map(_._2)
+
+  /** an optional that holds a value is passed through on the way down */
+  private def through(v: Val): Val = v match
+    case VOpt(Some(x)) => through(x)
+    case other => other
+
+  // ---------- reading and editing by path ----------
+
+  def get(v: Val, p: Path): Either[String, Val] =
+    p.steps.foldLeft[Either[String, (Val, Path)]](Right(v -> Path.root)) {
+      case (Right((at, here)), s) =>
+        val there = Path(here.steps :+ s)
+        step(through(at), s).map(_ -> there).left.map(e => s"$there: $e")
+      case (bad, _) => bad }.map(_._1)
+
+  private def step(v: Val, s: Step): Either[String, Val] = (v, s) match
+    case (VList(xs), Step.Index(i)) => xs.lift(i).toRight(s"no item $i (the list has ${xs.size})")
+    case (VRec(fs), Step.Field(k)) =>
+      fs.find(_._1 == k).map(_._2).toRight(s"no field '$k' (fields: ${fs.map(_._1).mkString(", ")})")
+    case (VCase(t, fs), Step.Field(k)) => fs.find(_._1 == k).map(_._2).toRight(s"case $t has no field '$k'")
+    case (VOpt(None), _) => Left("the optional is empty")
+    case (other, Step.Field(k)) => Left(s"'$k' asked of ${kind(other)}, which has no fields")
+    case (other, Step.Index(i)) => Left(s"item $i asked of ${kind(other)}, which is not a list")
+
+  /** the node at the path made new by `f`, every other node as it was */
+  def modify(v: Val, p: Path)(f: Val => Either[String, Val]): Either[String, Val] =
+    def go(at: Val, rest: List[Step], here: List[Step]): Either[String, Val] = (at, rest) match
+      case (_, Nil) => f(at).left.map(e => if here.isEmpty then e else s"${Path(here)}: $e")
+      case (VOpt(Some(x)), _) => go(x, rest, here).map(y => VOpt(Some(y)))
+      case (_, s :: more) =>
+        step(at, s).left.map(e => s"${Path(here :+ s)}: $e")
+          .flatMap(child => go(child, more, here :+ s)).map(y => replace(at, s, y))
+    go(v, p.steps, Nil)
+
+  private def replace(v: Val, s: Step, y: Val): Val = (v, s) match
+    case (VList(xs), Step.Index(i)) => VList(xs.updated(i, y))
+    case (VRec(fs), Step.Field(k)) => VRec(fs.map((n, x) => if n == k then n -> y else n -> x))
+    case (VCase(t, fs), Step.Field(k)) => VCase(t, fs.map((n, x) => if n == k then n -> y else n -> x))
+    case _ => v
+
+  /** the node at the path becomes `x`; at an optional's place a value that is not an optional goes inside it */
+  def put(v: Val, p: Path, x: Val): Either[String, Val] = modify(v, p) {
+    case VOpt(_) if !x.isInstanceOf[VOpt] => Right(VOpt(Some(x)))
+    case _ => Right(x) }
+
+  /** what is at the path, through an optional that holds a value */
+  def content(v: Val, p: Path): Either[String, Val] = get(v, p).map(through)
+
+  def insert(v: Val, p: Path, x: Val): Either[String, Val] = p.last match
+    case None => Left("nothing can be inserted at the root")
+    case Some(s) => modify(v, p.parent.get)(inside(_) { at =>
+      (at, s) match
+        case (VList(xs), Step.Index(i)) if i >= 0 && i <= xs.size => Right(VList(xs.patch(i, List(x), 0)))
+        case (VList(xs), Step.Index(i)) => Left(s"no place $i in a list of ${xs.size}")
+        case (VRec(fs), Step.Field(k)) if !fs.exists(_._1 == k) => Right(VRec(fs :+ (k -> x)))
+        case (VCase(t, fs), Step.Field(k)) if !fs.exists(_._1 == k) => Right(VCase(t, fs :+ (k -> x)))
+        case (_, Step.Field(k)) => Left(s"the field '$k' is there already (put changes it)")
+        case (other, _) => Left(s"${kind(other)} takes no insertion") })
+
+  def delete(v: Val, p: Path): Either[String, Val] = p.last match
+    case None => Left("the root cannot be deleted")
+    case Some(s) => modify(v, p.parent.get)(inside(_) { at =>
+      (at, s) match
+        case (VList(xs), Step.Index(i)) if xs.isDefinedAt(i) => Right(VList(xs.patch(i, Nil, 1)))
+        case (VRec(fs), Step.Field(k)) if fs.exists(_._1 == k) => Right(VRec(fs.filterNot(_._1 == k)))
+        case (VCase(t, fs), Step.Field(k)) if fs.exists(_._1 == k) => Right(VCase(t, fs.filterNot(_._1 == k)))
+        case (other, _) => Left(s"nothing there to delete in ${kind(other)}") })
+
+  /** `g` applied to what an optional holds, the optional kept around the result */
+  private def inside(at: Val)(g: Val => Either[String, Val]): Either[String, Val] = at match
+    case VOpt(Some(x)) => inside(x)(g).map(y => VOpt(Some(y)))
+    case other => g(other)
+
+  def apply(v: Val, e: Edit): Either[String, Val] = e match
+    case Edit.Put(p, x) => put(v, p, x)
+    case Edit.Insert(p, x) => insert(v, p, x)
+    case Edit.Delete(p) => delete(v, p)
+
+  // ---------- walking ----------
+
+  /** every PLACE with its path and what it holds as stored, the root first (pre-order); an optional and what it holds
+   * are one place */
+  def nodes(v: Val): List[(Path, Val)] =
+    def below(at: Val, here: Path): List[(Path, Val)] = parts(at)._1.flatMap {
+      case (Some(st), x) => go(x, Path(here.steps :+ st))
+      case (None, x) => below(x, here) }
+    def go(at: Val, here: Path): List[(Path, Val)] = (here -> at) :: below(at, here)
+    go(v, Path.root)
+
+  /** the leaves (atomic values) with their paths */
+  def leaves(v: Val): List[(Path, Val)] =
+    nodes(v).map((p, x) => p -> through(x)).filter((_, x) => parts(x)._1.isEmpty && !x.isInstanceOf[VOpt])
+
+  def fold[A](v: Val, z: A)(f: (A, Path, Val) => A): A = nodes(v).foldLeft(z)((a, n) => f(a, n._1, n._2))
+
+  /** the places whose value (or what their optional holds) satisfies `pred` */
+  def find(v: Val)(pred: Val => Boolean): List[Path] =
+    nodes(v).collect { case (p, x) if pred(x) || pred(through(x)) => p }
+
+  /** each node rewritten after its children (post-order): `f` sees the children already rewritten */
+  def bottomUp(v: Val)(f: PartialFunction[Val, Val]): Val =
+    val (kids, build) = parts(v)
+    val here = if kids.isEmpty then v else build(kids.map(k => bottomUp(k._2)(f)))
+    f.applyOrElse(here, identity[Val])
+
+  /** each node rewritten before its children (pre-order): the children of the rewritten node are walked */
+  def topDown(v: Val)(f: PartialFunction[Val, Val]): Val =
+    val here = f.applyOrElse(v, identity[Val])
+    val (kids, build) = parts(here)
+    if kids.isEmpty then here else build(kids.map(k => topDown(k._2)(f)))
+
+  /** bottom-up with the path of each node, for rewriting that depends on the place */
+  def bottomUpAt(v: Val)(f: (Path, Val) => Val): Val =
+    def go(at: Val, here: Path): Val =
+      val (kids, build) = parts(at)
+      val node = if kids.isEmpty then at
+        else build(kids.map((s, x) => go(x, s.fold(here)(st => Path(here.steps :+ st)))))
+      f(here, node)
+    go(v, Path.root)
+
+  /** rules applied bottom-up until none applies anywhere; `limit` rounds bound a rule set that does not terminate */
+  def rewrite(v: Val, limit: Int = 100)(rule: Val => Option[Val]): Either[String, Val] =
+    @annotation.tailrec
+    def loop(at: Val, n: Int): Either[String, Val] =
+      val next = bottomUp(at)(Function.unlift(rule))
+      if next == at then Right(next)
+      else if n >= limit then Left(s"the rules still change the value after $limit rounds")
+      else loop(next, n + 1)
+    loop(v, 1)
+
+  def kind(v: Val): String = v match
+    case VList(_) => "a list"
+    case VOpt(_) => "an optional"
+    case VRec(_) => "a record"
+    case VCase(t, _) => s"the case $t"
+    case leaf => s"${Val.tyOf(leaf).name} ${leaf.show}"
+
+/** a patch: edits applied in order */
+object Patch:
+  def apply(v: Val, es: List[Edit]): Either[String, Val] =
+    es.foldLeft[Either[String, Val]](Right(v))((acc, e) => acc.flatMap(Tree.apply(_, e)).left.map(m => s"$e: $m"))
+
+  /** THE EDITS FROM `a` TO `b`: `Patch(a, diff(a, b)) == Right(b)`; nodes of one shape are compared inside, so
+   * a changed value deep in a model is one `Put` of that value, not of the model */
+  def diff(a: Val, b: Val): List[Edit] = go(a, b, Path.root)
+
+  private def go(a: Val, b: Val, here: Path): List[Edit] =
+    import Val.*
+    if a == b then Nil
+    else (a, b) match
+      case (VOpt(Some(x)), VOpt(Some(y))) => go(x, y, here)
+      case (VRec(fa), VRec(fb)) if fa.map(_._1) == fb.map(_._1) =>
+        fa.zip(fb).flatMap { case ((k, x), (_, y)) => go(x, y, here / k) }
+      case (VCase(ta, fa), VCase(tb, fb)) if ta == tb && fa.map(_._1) == fb.map(_._1) =>
+        fa.zip(fb).flatMap { case ((k, x), (_, y)) => go(x, y, here / k) }
+      case (VList(xs), VList(ys)) => list(xs, ys, here)
+      case _ => List(Edit.Put(here, b))
+
+  /** a list: the common head and tail kept, the items between compared one by one, the rest deleted (from the
+   * end, so the indices hold) or inserted */
+  private def list(xs: List[Val], ys: List[Val], here: Path): List[Edit] =
+    val pre = xs.zip(ys).takeWhile(_ == _).size
+    val suf = xs.drop(pre).reverse.zip(ys.drop(pre).reverse).takeWhile(_ == _).size
+    val (mx, my) = (xs.slice(pre, xs.size - suf), ys.slice(pre, ys.size - suf))
+    val common = math.min(mx.size, my.size)
+    val changed = mx.take(common).zip(my.take(common)).zipWithIndex
+      .flatMap { case ((x, y), i) => go(x, y, here(pre + i)) }
+    val dels = (mx.size - 1 to common by -1).toList.map(i => Edit.Delete(here(pre + i)))
+    val ins = my.drop(common).zipWithIndex.map((y, i) => Edit.Insert(here(pre + common + i), y))
+    changed ++ dels ++ ins
+
+/** THE TYPE OF THE TREE AND THE TYPED EDITS */
+object Typing:
+  import Val.*
+
+  /** what makes a type no type: an optional of an optional (one place, one null: a path could not tell the two
+   * apart), a field or a case named twice */
+  def wellFormed(ty: Ty): List[String] = ty match
+    case Ty.Optional(Ty.Optional(_)) => List("an optional of an optional")
+    case Ty.Optional(i) => wellFormed(i)
+    case Ty.Many(i) => wellFormed(i)
+    case Ty.Record(fs) => twice(fs.map(_._1), "field") ++ fs.flatMap(f => wellFormed(f._2).map(e => s"${f._1}: $e"))
+    case Ty.Variant(_, cs) => twice(cs.map(_._1), "case") ++ cs.flatMap(c => wellFormed(c._2).map(e => s"${c._1}: $e"))
+    case _ => Nil
+
+  private def twice(names: List[String], what: String): List[String] =
+    names.groupBy(identity).collect { case (n, ns) if ns.size > 1 => s"the $what '$n' twice" }.toList.sorted
+
+  /** the places where `v` is not a value of `ty`, each with its path; empty: it is one */
+  def check(ty: Ty, v: Val): List[String] = go(ty, v, Path.root)
+
+  private def go(ty: Ty, v: Val, here: Path): List[String] =
+    def no(what: String) = List(s"${if here.isRoot then "the value" else here.show}: $what")
+    (ty, v) match
+      case (Ty.Many(i), VList(xs)) => xs.zipWithIndex.flatMap((x, n) => go(i, x, here(n)))
+      case (Ty.Optional(_), VOpt(None)) => Nil
+      case (Ty.Optional(i), VOpt(Some(x))) => go(i, x, here)
+      case (Ty.Record(fs), VRec(vs)) => fields(fs, vs, here)
+      case (Ty.Variant(_, cs), VCase(t, vs)) => cs.find(_._1 == t) match
+        case Some((_, r)) => fields(r.fields, vs, here)
+        case None => no(s"'$t' is none of the cases ${cs.map(_._1).mkString(", ")}")
+      case (Ty.Enum(os), VEnum(t)) => if os.contains(t) then Nil else no(s"'$t' is none of ${os.mkString(", ")}")
+      case (Ty.Qty(dim), VQty(q)) =>
+        if dim.forall(_ == q.quantity.dim) then Nil else no(s"${q.text} has the wrong dimension")
+      case (a, x) if a.atomic && Val.tyOf(x) == a => Nil
+      case (a, x) => no(s"expected ${a.name}, found ${Tree.kind(x)}")
+
+  private def fields(fs: List[(String, Ty)], vs: List[(String, Val)], here: Path): List[String] =
+    val missing = fs.collect {
+      case (k, t) if !vs.exists(_._1 == k) && !t.isInstanceOf[Ty.Optional] => s"${(here / k).show}: missing" }
+    val extra = vs.collect { case (k, _) if !fs.exists(_._1 == k) => s"${(here / k).show}: no such field" }
+    missing ++ extra ++ fs.flatMap((k, t) => vs.find(_._1 == k).toList.flatMap(kv => go(t, kv._2, here / k)))
+
+  /** the type of the node at the path; the value picks the case of a variant */
+  def at(ty: Ty, v: Val, p: Path): Either[String, Ty] =
+    def go(t: Ty, x: Val, rest: List[Step], here: Path): Either[String, Ty] = (t, rest) match
+      case (_, Nil) => Right(t)
+      case (Ty.Optional(i), _) => x match
+        case VOpt(Some(y)) => go(i, y, rest, here)
+        case _ => go(i, x, rest, here)
+      case (Ty.Many(i), (s @ Step.Index(n)) :: more) => x match
+        case VList(xs) => go(i, xs.lift(n).getOrElse(VOpt(None)), more, Path(here.steps :+ s))
+        case _ => go(i, VOpt(None), more, Path(here.steps :+ s))
+      case (Ty.Record(fs), (s @ Step.Field(k)) :: more) => fs.find(_._1 == k) match
+        case Some((_, ft)) => go(ft, Tree.get(x, Path(List(s))).getOrElse(VOpt(None)), more, here / k)
+        case None => Left(s"${(here / k).show}: no such field")
+      case (Ty.Variant(_, cs), (s @ Step.Field(k)) :: more) => x match
+        case VCase(tag, _) => cs.find(_._1 == tag).toRight(s"$here: no case '$tag'").flatMap(c => go(c._2, x match
+            case VCase(_, vs) => VRec(vs)
+            case o => o, rest, here))
+        case _ => Left(s"${(here / k).show}: the case is not known, so neither is its field")
+      case (_, s :: _) => Left(s"${Path(here.steps :+ s).show}: ${t.name} has no ${s.show}")
+    go(ty, v, p.steps, Path.root)
+
+  /** an edit, refused when its result is not a value of the type; deleting an optional field empties it instead */
+  def edit(ty: Ty, v: Val, e: Edit): Either[String, Val] =
+    val e2 = e match
+      case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) &&
+          at(ty, v, p).exists(_.isInstanceOf[Ty.Optional]) => Edit.Put(p, VOpt(None))
+      case Edit.Put(p, x) => at(ty, v, p) match
+        case Right(Ty.Optional(_)) if !x.isInstanceOf[VOpt] => Edit.Put(p, VOpt(Some(x)))
+        case _ => e
+      case Edit.Insert(p, x) => at(ty, v, p) match
+        case Right(Ty.Optional(_)) if !x.isInstanceOf[VOpt] => Edit.Insert(p, VOpt(Some(x)))
+        case _ => e
+      case other => other
+    Tree.apply(v, e2).flatMap { r =>
+      val bad = check(ty, r)
+      if bad.isEmpty then Right(r) else Left(s"$e: ${bad.mkString("; ")}") }
+
+  def patch(ty: Ty, v: Val, es: List[Edit]): Either[String, Val] =
+    es.foldLeft[Either[String, Val]](Right(v))((acc, e) => acc.flatMap(edit(ty, _, e)))
+
+  /** put an atomic value given in its PHYSICAL form, read by the type of its place: `parts[1].value` = "2.2 kohm" */
+  def putText(ty: Ty, v: Val, p: Path, text: String): Either[String, Val] =
+    at(ty, v, p).flatMap {
+      case Ty.Optional(i) if i.atomic => Ty.read(i, text)
+      case t => Ty.read(t, text) }.left.map(e => s"$p: $e").flatMap(x => edit(ty, v, Edit.Put(p, x)))
+
+  /** a rewrite whose result must still be a value of the type */
+  def bottomUp(ty: Ty, v: Val)(f: PartialFunction[Val, Val]): Either[String, Val] =
+    val r = Tree.bottomUp(v)(f)
+    val bad = check(ty, r)
+    if bad.isEmpty then Right(r) else Left(bad.mkString("; "))
+
+  // ---------- a Scala value (a model) edited through its tree ----------
+
+  /** the tree of a Scala value back to the value, or why it is not one */
+  def back[A](v: Val)(using t: Typed[A]): Either[String, A] =
+    scala.util.Try(t.fromVal(v, "")).toEither.left.map(_.getMessage)
+
+  /** a Scala value edited through its tree: the edits typed, the result read back as the Scala type */
+  def patchOf[A](a: A, es: List[Edit])(using t: Typed[A]): Either[String, A] =
+    patch(t.ty, t.toVal(a), es).flatMap(back[A])
+
+  /** an atomic place of a Scala value put in its physical form: a model's `parts[1].value` = "250 ohm" */
+  def putTextOf[A](a: A, p: Path, text: String)(using t: Typed[A]): Either[String, A] =
+    putText(t.ty, t.toVal(a), p, text).flatMap(back[A])
+
+  /** a rewrite of a Scala value's tree, the result still of the type */
+  def rewriteOf[A](a: A)(f: PartialFunction[Val, Val])(using t: Typed[A]): Either[String, A] =
+    bottomUp(t.ty, t.toVal(a))(f).flatMap(back[A])
+
+  def diffOf[A](a: A, b: A)(using t: Typed[A]): List[Edit] = Patch.diff(t.toVal(a), t.toVal(b))
