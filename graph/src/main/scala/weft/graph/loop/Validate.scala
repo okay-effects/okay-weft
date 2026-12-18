@@ -23,10 +23,33 @@ object Validate:
   // a digit inside a name (R5, H2O, x1) is part of the name, not a number
   private val number = raw"(?<![A-Za-z])-?\d+(?:\.\d+)?".r
 
+  /** WHAT A TEXT STATES, by type: plain numbers (a fraction `9/16` is the number 0.5625, `three` is 3) and the values of
+   * the other atomic types, as keys (`ip:10.0.0.1`, `date:2026-12-18`); an address or a date is never read as numbers */
+  final case class Scan(nums: Set[BigDecimal], opaque: Set[String])
+
+  private val cidrRe = raw"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})(?!\d)".r
+  private val ipRe = raw"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])".r
+  private val dateRe = raw"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)".r
+  private val fracRe = raw"(?<![\d.])(\d+)\s*/\s*(\d+)(?!\d)".r
+
+  def scan(text: String): Scan =
+    var rest = text
+    var opaque = Set.empty[String]
+    var nums = Set.empty[BigDecimal]
+    def take(re: scala.util.matching.Regex)(f: scala.util.matching.Regex.Match => Unit): Unit =
+      re.findAllMatchIn(rest).foreach(f); rest = re.replaceAllIn(rest, " ")
+    take(cidrRe) { m => Ty.read(Ty.Cidr, m.matched).foreach { v => opaque += "ip:" + v.show.takeWhile(_ != '/'); nums += BigDecimal(m.group(2)) } }
+    take(ipRe) { m => Ty.read(Ty.Ip, m.matched).foreach(v => opaque += "ip:" + v.show) }
+    take(dateRe) { m => Ty.read(Ty.Date, m.matched).foreach(v => opaque += "date:" + v.show) }
+    take(fracRe) { m =>
+      val (a, b) = (BigDecimal(m.group(1)), BigDecimal(m.group(2)))
+      if b != 0 then nums += norm((a / b).round(new java.math.MathContext(12))) }
+    nums ++= number.findAllIn(rest).map(x => norm(BigDecimal(x)))
+    nums ++= raw"[A-Za-z]+".r.findAllIn(rest.toLowerCase).flatMap(w => words.get(w).filter(_ > 0)).map(BigDecimal(_))
+    Scan(nums, opaque)
+
   /** the numbers a text states, by value (`3`, `3.0` and `three` are one) */
-  def numbers(text: String): Set[BigDecimal] =
-    number.findAllIn(text).map(s => norm(BigDecimal(s))).toSet ++
-      raw"[A-Za-z]+".r.findAllIn(text.toLowerCase).flatMap(w => words.get(w).filter(_ > 0)).map(BigDecimal(_)).toSet
+  def numbers(text: String): Set[BigDecimal] = scan(text).nums
 
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
@@ -70,13 +93,16 @@ object Validate:
   // ---- complete against the prose ---------------------------------------------------------------------------------
 
   def complete(p: Problem, prose: String): List[Issue] =
-    val inProse = numbers(prose).map(norm)
+    val proseScan = scan(prose)
+    val inProse = proseScan.nums
     val held = p.mentions.filter(_.kind == MentionKind.Number)
-    val heldNums = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s)))).toSet
-    val unusedNums = p.unused.flatMap(u => number.findAllIn(u.text).map(s => norm(BigDecimal(s)))).toSet
+    val heldScans = held.map(m => m -> scan(m.text))
+    val heldNums = heldScans.flatMap(_._2.nums).toSet
+    val unusedScans = p.unused.map(u => scan(u.text))
+    val unusedNums = unusedScans.flatMap(_.nums).toSet
     val lower = prose.toLowerCase
 
-    val heldMonths = held.filter(_.path.toLowerCase.contains("month")).flatMap(m => number.findAllIn(m.text).map(x => norm(BigDecimal(x)))).toSet
+    val heldMonths = heldScans.filter(_._1.path.toLowerCase.contains("month")).flatMap(_._2.nums).toSet
     def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
     val missing = inProse.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
@@ -84,12 +110,17 @@ object Validate:
     def said(m: Mention, n: BigDecimal): Boolean =
       small(n) || inProse(n) || inProse(norm(n * 100)) ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
-    val invented = held.flatMap(m => number.findAllIn(m.text).map(s => norm(BigDecimal(s))).filterNot(said(m, _)).map(n =>
+    val invented = heldScans.flatMap((m, sc) => sc.nums.filterNot(said(m, _)).map(n =>
       Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
+    val heldOpaque = heldScans.flatMap(_._2.opaque).toSet ++ unusedScans.flatMap(_.opaque)
+    val opaqueMissing = (proseScan.opaque -- heldOpaque).toList.sorted.map(k =>
+      Issue(Incomplete, "prose", s"the prose states ${k.dropWhile(_ != ':').drop(1)}, the model neither holds it nor lists it as unused"))
+    val opaqueInvented = heldScans.flatMap((m, sc) => (sc.opaque -- proseScan.opaque).map(k =>
+      Issue(Incomplete, m.path, s"the model holds ${k.dropWhile(_ != ':').drop(1)}, the prose never states it")))
     val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase)).map(m =>
       Issue(Incomplete, m.path, s"the name '${m.text}' is not in the prose"))
     val vague = p.unused.filter(_.why.trim.length < 4).map(u => Issue(Incomplete, "unused", s"'${u.text}' is dropped without a reason"))
-    missing ++ invented ++ names ++ vague
+    missing ++ opaqueMissing ++ invented ++ opaqueInvented ++ names ++ vague
 
   // ---- consistent -------------------------------------------------------------------------------------------------
 

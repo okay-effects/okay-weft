@@ -55,3 +55,14 @@ class ValidateSuite extends munit.FunSuite:
     assertEquals(Validate.numbers(prose).map(_.toInt), Set(1, 30, 0))
     val m = Circuit(List(Part("V", PartKind.Source, q("0 V"), ("B", "D")), Part("R5", PartKind.Resistor, q("30 ohm"), ("B", "C"))), "D", Ask("v", AskKind.Count))
     assert(!Validate.complete(m, prose).exists(_.message.startsWith("the prose states")))
+
+  test("addresses, fractions and dates are read as their types, not as stray numbers"):
+    val sc = Validate.scan("Host 10.253.49.106/22 sees 9/16 of the load on 2026-12-18, and 18.12.2026 is the same day.")
+    assertEquals(sc.opaque, Set("ip:10.253.49.106", "date:2026-12-18"))
+    assert(sc.nums.contains(BigDecimal("0.5625")) && sc.nums.contains(BigDecimal(22)))
+    assert(!sc.nums.contains(BigDecimal(253)) && !sc.nums.contains(BigDecimal(2026)))
+    val prose = "A host has the address 10.253.49.106 with prefix 22. What is its broadcast address?"
+    val ok = Subnet(Ip4.parse("10.253.49.106").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    assertEquals(Validate.check(ok, prose), Nil)
+    val wrong = ok.copy(address = Ip4.parse("10.253.49.107").get)
+    assert(Validate.check(wrong, prose).exists(_.message.contains("10.253.49.106")) && Validate.check(wrong, prose).exists(_.message.contains("107")))
