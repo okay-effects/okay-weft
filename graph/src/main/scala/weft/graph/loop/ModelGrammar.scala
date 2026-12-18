@@ -22,23 +22,38 @@ object G:
     def nullable = false
     def d(c: Char): G = if ok(c) then Eps else Fail
   final case class Seq(a: G, b: G) extends G:
-    def nullable = a.nullable && b.nullable
-    def d(c: Char): G = alt(seq(a.d(c), b), if a.nullable then b.d(c) else Fail)
+    private var n = -1   // nullable, once (a long sequence asks it at every step)
+    def nullable = { if n < 0 then n = if a.nullable && b.nullable then 1 else 0; n == 1 }
+    // a step that changes nothing (a character inside a string, a digit inside a number) gives the SAME grammar back,
+    // so a walk of the vocabulary through a long string allocates nothing (okay-mlx `PlanPort`)
+    def d(c: Char): G =
+      val a2 = a.d(c)
+      val left = if a2 eq a then this else seq(a2, b)
+      if a.nullable then alt(left, b.d(c)) else left
   final case class Alt(a: G, b: G) extends G:
-    def nullable = a.nullable || b.nullable
-    def d(c: Char): G = alt(a.d(c), b.d(c))
+    private var n = -1
+    def nullable = { if n < 0 then n = if a.nullable || b.nullable then 1 else 0; n == 1 }
+    def d(c: Char): G =
+      val a2 = a.d(c); val b2 = b.d(c)
+      if (a2 eq a) && (b2 eq b) then this else alt(a2, b2)
   final case class Rep(g: G) extends G:
     def nullable = true
     def d(c: Char): G = seq(g.d(c), this)
 
-  /** BIND, the monad's bind for a grammar: the text `g` matches is kept, and where `g` may end, the grammar of what
-   * follows is made from that text, `k(text)` (a dependent type: a table's rows by its columns). Where `g` may end and
-   * also go on, both are followed: a derivative is a set of ways. */
-  final class Bind(g: G, acc: String, k: String => G) extends G:
-    private lazy val after: G = k(acc)
+  /** BIND, the monad's bind for a grammar: the text `g` matches is kept (`acc`, its characters last first, shared by
+   * the ways that share a prefix), and where `g` may end, the grammar of what follows is made from that text,
+   * `k(text)` (a dependent type: a table's rows by its columns). Where `g` may end and also go on, both are followed:
+   * a derivative is a set of ways. */
+  final class Bind(g: G, acc: List[Char], k: String => G) extends G:
+    private lazy val after: G = k(acc.reverse.mkString)
     def nullable = g.nullable && after.nullable
-    def d(c: Char): G = alt(bind(g.d(c), acc + c, k), if g.nullable then after.d(c) else Fail)
-  def bind(g: G, acc: String, k: String => G): G = if g == Fail then Fail else Bind(g, acc, k)
+    def d(c: Char): G = alt(bind(g.d(c), c :: acc, k), if g.nullable then after.d(c) else Fail)
+  def bind(g: G, acc: List[Char], k: String => G): G = if g == Fail then Fail else Bind(g, acc, k)
+
+  /** whether `g` matches the whole of `text` */
+  def matches(g: G, text: String): Boolean =
+    val end = text.foldLeft(g)((h, c) => if h == Fail then Fail else h.d(c))
+    end != Fail && end.nullable
 
   def seq(a: G, b: G): G = (a, b) match
     case (Fail, _) | (_, Fail) => Fail
@@ -107,7 +122,7 @@ object G:
     val (plain, dep) = fs.span(f => !f._2.isInstanceOf[Ty.Dep])
     dep match
       case (k, Ty.Dep(fam)) :: more =>
-        bind(seq(Lit(open), fields(plain, first)), "", text =>
+        bind(seq(Lit(open), fields(plain, first)), Nil, text =>
           val body = text.stripPrefix("{").stripPrefix(",")
           val json = okay.effects.json.Json.fromText("{" + body + "}")
           scala.util.Try(Wire.fromJson(Ty.Record(plain), json, "")).toOption
@@ -125,7 +140,7 @@ object G:
 final class SchemaMode(val g: G) extends GrammarMode:
   def next(c: Char): Option[GrammarMode] = g.d(c) match
     case G.Fail => None
-    case h => Some(SchemaMode(h))
+    case h => Some(if h eq g then this else SchemaMode(h))
   override def done: Boolean = g.nullable
 
 object SchemaMode:
