@@ -97,9 +97,7 @@ class TreeSuite extends munit.FunSuite:
     if depth == 0 || rnd.nextInt(3) == 0 then atoms(rnd.nextInt(atoms.size))
     else rnd.nextInt(4) match
       case 0 => Ty.Many(genTy(depth - 1))
-      case 1 => genTy(depth - 1) match   // an optional of an optional is no type: one place, one null
-        case o: Ty.Optional => o
-        case t => Ty.Optional(t)
+      case 1 => Ty.Optional(genTy(depth - 1))   // optionals of optionals too: they are joined (Typing.normal)
       case 2 => Ty.Record((0 until 1 + rnd.nextInt(3)).toList.map(i => s"f$i" -> genTy(depth - 1)))
       case _ => Ty.Variant("t", (0 until 1 + rnd.nextInt(3)).toList.map(i =>
         s"c$i" -> Ty.Record((0 until rnd.nextInt(3)).toList.map(j => s"g$j" -> genTy(depth - 1)))))
@@ -119,7 +117,21 @@ class TreeSuite extends munit.FunSuite:
     case Ty.Record(fs) => VRec(fs.map((k, t) => k -> gen(t)))
     case Ty.Variant(_, cs) => val (t, r) = cs(rnd.nextInt(cs.size)); VCase(t, r.fields.map((k, ft) => k -> gen(ft)))
     case other => fail(s"no generator for $other")
-  private val samples = List.fill(2000) { val t = genTy(4); (t, gen(t), gen(t)) }
+  /** the raw values (optionals of optionals among them) and their normal forms, on which paths are one place each */
+  private val raw = List.fill(2000) { val t = genTy(4); (t, gen(t), gen(t)) }
+  private val samples = raw.map((t, a, b) => (Typing.normal(t), Tree.normal(a), Tree.normal(b)))
+
+  test("law: an optional of an optional is joined (the monad's join), in the type and in the value, once"):
+    assertEquals(Typing.normal(Ty.Optional(Ty.Optional(Ty.Int))), Ty.Optional(Ty.Int))
+    assertEquals(Tree.normal(VOpt(Some(VOpt(Some(Val.int(1)))))), VOpt(Some(Val.int(1))))
+    assertEquals(Tree.normal(VOpt(Some(VOpt(None)))), VOpt(None))
+    // a list of lists is not joined: rows are rows
+    assertEquals(Typing.normal(Ty.Many(Ty.Many(Ty.Int))), Ty.Many(Ty.Many(Ty.Int)))
+    for (t, a, _) <- raw do
+      assertEquals(Typing.normal(Typing.normal(t)), Typing.normal(t))
+      assertEquals(Tree.normal(Tree.normal(a)), Tree.normal(a))
+      assertEquals(Typing.check(t, a), Nil, s"$t $a")                       // a raw value is checked by its normal form
+      assertEquals(Typing.check(Typing.normal(t), Tree.normal(a)), Nil)
 
   test("law: a generated value is a value of its type"):
     for (t, a, _) <- samples do assertEquals(Typing.check(t, a), Nil, s"$t $a")
@@ -153,7 +165,7 @@ class TreeSuite extends munit.FunSuite:
 
   test("a type is well formed, or says why not"):
     assertEquals(Typing.wellFormed(circuitTy), Nil)
-    assertEquals(Typing.wellFormed(Ty.Optional(Ty.Optional(Ty.Int))), List("an optional of an optional"))
+    assertEquals(Typing.wellFormed(Ty.Optional(Ty.Optional(Ty.Int))), Nil)   // joined, not refused
     assertEquals(Typing.wellFormed(Ty.Record(List("a" -> Ty.Int, "a" -> Ty.Text))), List("the field 'a' twice"))
     for (t, _, _) <- samples do assertEquals(Typing.wellFormed(t), Nil, t.toString)
 

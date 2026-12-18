@@ -79,6 +79,9 @@ object Tree:
 
   def children(v: Val): List[Val] = parts(v)._1.map(_._2)
 
+  /** THE NORMAL FORM OF A VALUE: an optional that holds an optional is that optional (the join; `Typing.normal`) */
+  def normal(v: Val): Val = bottomUp(v) { case VOpt(Some(o: VOpt)) => o }
+
   /** an optional that holds a value is passed through on the way down */
   private def through(v: Val): Val = v match
     case VOpt(Some(x)) => through(x)
@@ -253,10 +256,22 @@ object Patch:
 object Typing:
   import Val.*
 
-  /** what makes a type no type: an optional of an optional (one place, one null: a path could not tell the two
-   * apart), a field or a case named twice */
+  /** THE NORMAL FORM OF A TYPE: an optional of an optional is joined into one (the monad's join, `Option.flatten`).
+   * The nesting carries nothing a model can say: an optional and what it holds are one place, and both empties are one
+   * JSON `null`. A list of lists is NOT joined: `[[1,2],[3]]` is not `[1,2,3]` (rows of a grid), and a path tells the
+   * two apart. */
+  def normal(ty: Ty): Ty = ty match
+    case Ty.Optional(i) => normal(i) match
+      case o: Ty.Optional => o
+      case n => Ty.Optional(n)
+    case Ty.Many(i) => Ty.Many(normal(i))
+    case Ty.Record(fs) => Ty.Record(fs.map((k, t) => k -> normal(t)))
+    case Ty.Variant(key, cs) =>
+      Ty.Variant(key, cs.map((n, r) => n -> Ty.Record(r.fields.map((k, t) => k -> normal(t)))))
+    case atom => atom
+
+  /** what makes a type no type: a field or a case named twice */
   def wellFormed(ty: Ty): List[String] = ty match
-    case Ty.Optional(Ty.Optional(_)) => List("an optional of an optional")
     case Ty.Optional(i) => wellFormed(i)
     case Ty.Many(i) => wellFormed(i)
     case Ty.Record(fs) => twice(fs.map(_._1), "field") ++ fs.flatMap(f => wellFormed(f._2).map(e => s"${f._1}: $e"))
@@ -267,7 +282,7 @@ object Typing:
     names.groupBy(identity).collect { case (n, ns) if ns.size > 1 => s"the $what '$n' twice" }.toList.sorted
 
   /** the places where `v` is not a value of `ty`, each with its path; empty: it is one */
-  def check(ty: Ty, v: Val): List[String] = go(ty, v, Path.root)
+  def check(ty: Ty, v: Val): List[String] = go(normal(ty), Tree.normal(v), Path.root)
 
   private def go(ty: Ty, v: Val, here: Path): List[String] =
     def no(what: String) = List(s"${if here.isRoot then "the value" else here.show}: $what")
@@ -310,10 +325,11 @@ object Typing:
             case o => o, rest, here))
         case _ => Left(s"${(here / k).show}: the case is not known, so neither is its field")
       case (_, s :: _) => Left(s"${Path(here.steps :+ s).show}: ${t.name} has no ${s.show}")
-    go(ty, v, p.steps, Path.root)
+    go(normal(ty), Tree.normal(v), p.steps, Path.root)
 
   /** an edit, refused when its result is not a value of the type; deleting an optional field empties it instead */
-  def edit(ty: Ty, v: Val, e: Edit): Either[String, Val] =
+  def edit(ty0: Ty, v0: Val, e: Edit): Either[String, Val] =
+    val (ty, v) = (normal(ty0), Tree.normal(v0))
     val e2 = e match
       case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) &&
           at(ty, v, p).exists(_.isInstanceOf[Ty.Optional]) => Edit.Put(p, VOpt(None))
@@ -324,9 +340,21 @@ object Typing:
         case Right(Ty.Optional(_)) if !x.isInstanceOf[VOpt] => Edit.Insert(p, VOpt(Some(x)))
         case _ => e
       case other => other
+    // a required field is known before it goes
+    val required = e2 match
+      case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) => at(ty, v, p).toOption.toList
+      case _ => Nil
     Tree.apply(v, e2).flatMap { r =>
-      val bad = check(ty, r)
+      // THE CHECK IS LOCAL: only the place the edit touched; what was there before and is untouched is not checked
+      // again (a type can be dependent, a table's cells by its columns: the Scala reading back checks that, `back`)
+      val bad = e2 match
+        case Edit.Put(p, _) => place(ty, r, p)
+        case Edit.Insert(p, _) => place(ty, r, p)
+        case Edit.Delete(p) => required.collect { case t if !t.isInstanceOf[Ty.Optional] => s"${p.show}: missing" }
       if bad.isEmpty then Right(r) else Left(s"$e: ${bad.mkString("; ")}") }
+
+  private def place(ty: Ty, v: Val, p: Path): List[String] =
+    at(ty, v, p).fold(List(_), t => Tree.get(v, p).fold(List(_), x => go(t, x, p)))
 
   def patch(ty: Ty, v: Val, es: List[Edit]): Either[String, Val] =
     es.foldLeft[Either[String, Val]](Right(v))((acc, e) => acc.flatMap(edit(ty, _, e)))

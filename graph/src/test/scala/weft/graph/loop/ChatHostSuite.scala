@@ -40,3 +40,18 @@ class ChatHostSuite extends munit.FunSuite:
     val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"value":9,"reason":"x"}]}""", """{"holds":false,"witness":"no"}""",
       """{"summary":"nothing found","causes":["maybe the unit"]}""", """{"fault":false}"""))
     assertEquals(Loop.run("c3", prose, host, Store.memory), Result.Exited("nothing found (no cause confirmed)", 1))
+
+  test("the amendment as a patch: one place changed, the rest of the model kept; the second cycle is answered"):
+    val host = scripted(List(
+      ModelJson.encode(table).render,
+      """{"answers":[{"value":9,"reason":"x"}]}""",
+      """{"holds":false,"witness":"no"}""",
+      """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
+      """{"put":[{"at":"ask.what","value":"sum of n"}]}""",
+      """{"answers":[{"value":3,"reason":"1+2"}]}""",
+      """{"holds":true,"because":"1+2"}"""))
+    val store = Store.memory
+    Loop.run("c4", prose, host, store) match
+      case Result.Answered(v, _, 2) => assertEquals(v.toString, "3")
+      case o => fail(o.toString)
+    assert(store.files("c4/cycle-2/model.json").contains("\"what\":\"sum of n\""))

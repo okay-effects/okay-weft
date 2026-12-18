@@ -56,12 +56,18 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
         j.field("causes").map(_.list.toList.collect { case Json.Str(t) => t }).getOrElse(Nil))
       case None => Analysis.Exit("every hypothesis was refuted; the analysis did not answer in JSON")
 
+  /** the amendment is a PATCH (specs/loop.md §3.4): the places that are wrong, changed; the rest of the model is kept
+   * as it was, not written again. A whole model in reply is still read. */
   def amend(p: Problem, cause: String): Option[Problem] =
-    val reply = say("A MODEL of a task is suspected of this fault: " + cause + "\nIf the fault is real, reply with the corrected " +
-      "model, one JSON object of the same shape. If it is not, reply {\"fault\":false}.\n" + ModelJson.template,
-      ModelJson.encode(p).render, budget)
-    if json(reply).exists(_.field("fault").exists(_ == Json.Bool(false))) then None
-    else ModelJson.decode(reply).toOption.filter(_.toString != p.toString)
+    val t = Problem.typed
+    val reply = say("A MODEL of a task is suspected of this fault: " + cause + "\nIf the fault is real, reply with a " +
+      "PATCH that changes only what is wrong, one JSON object:\n" + PatchLang.form +
+      "\nIf it is not, reply {\"fault\":false}.",
+      "The model:\n" + ModelJson.encode(p).render + "\n" + PatchLang.shown(t.ty, t.toVal(p)), budget)
+    json(reply) match
+      case Some(j) if j.field("fault").exists(_ == Json.Bool(false)) => None
+      case Some(j) if PatchLang.isPatch(j) => PatchLang.applyTo(p, PatchLang.complete(j)).toOption.filter(_ != p)
+      case _ => ModelJson.decode(reply).toOption.filter(_.toString != p.toString)
 
 object ChatHost:
   def apply(chat: weft.graph.Chat): ChatHost = new ChatHost((s, u, n) => chat.ask(s, u, n))

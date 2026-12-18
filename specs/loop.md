@@ -95,8 +95,11 @@ The tree is edited and transformed by one set of tools, written once for every c
 
 - **a path** names a place, in the text the validator already writes for a mention: `parts[2].value` (`Path`, `Step.Field`,
   `Step.Index`; `Path.parse` reads the text back). An optional and what it holds are ONE place: a path goes through an
-  optional, and putting a plain value at an optional's place puts it inside. So `Optional(Optional(_))` is no type (one
-  place, one JSON `null`): `Typing.wellFormed` refuses it, with a field or a case named twice.
+  optional, and putting a plain value at an optional's place puts it inside.
+- **the normal form**: an optional of an optional is JOINED into one, in the type and in the value (`Typing.normal`,
+  `Tree.normal`: the monad's join, `Option.flatten`); the nesting carries nothing a model can say (one place, one JSON
+  `null`), so every check and edit works on the normal form. A list of lists is not joined: `[[1,2],[3]]` is not
+  `[1,2,3]` (rows of a grid), and a path tells the two apart. `Typing.wellFormed` refuses a field or a case named twice.
 - **reading and editing** by path: `Tree.get`, `content` (through an optional), `put`, `insert` (a list item at an index,
   the size included; a new field), `delete`, `modify`.
 - **an edit is data**: `Edit.Put | Insert | Delete`, a patch is a list of edits applied in order (`Patch`).
@@ -105,10 +108,12 @@ The tree is edited and transformed by one set of tools, written once for every c
 - **walking and rewriting**: `nodes` (every place with its path), `leaves`, `fold`, `find`, `bottomUp`, `topDown`,
   `bottomUpAt` (the rule sees the path), `rewrite` (rules to a fixed point, with a bound on the rounds).
 - **typed**: `Typing.check(ty, v)` gives every place where a value is not of its type, with its path; `Typing.at` the type
-  of a place (the value picks a variant's case); `Typing.edit/patch` refuse an edit whose result is not of the type, and
-  a delete of an optional field empties it; `Typing.putText` reads a physical form by the type of its place
-  (`parts[1].value` = `"250 ohm"`). `Typing.patchOf/putTextOf/rewriteOf/diffOf` do the same to a Scala value through
-  its `Typed` (a model is edited, then read back as its class, then solved).
+  of a place (the value picks a variant's case); `Typing.edit/patch` refuse an edit that leaves its place not of the
+  type, and a delete of an optional field empties it. The check is LOCAL, of the place the edit touched: what was there
+  and is untouched is not checked again, since a type can be dependent (a table's cells are typed by its columns) and
+  the Scala reading back (`Typed.fromVal`) is the check of the whole. `Typing.putText` reads a physical form by the
+  type of its place (`parts[1].value` = `"250 ohm"`). `Typing.patchOf/putTextOf/rewriteOf/diffOf` do the same to a
+  Scala value through its `Typed` (a model is edited, then read back as its class, then solved).
 
 The laws, tested on random values of random types (`TreeSuite`): a generated value is of its type; every place is found
 again by its path, and its path text reads back to it; putting what is there changes nothing, and getting what was put
@@ -118,6 +123,31 @@ node once.
 What it is for: an amendment as a patch (the refutation names a place, the amender changes that place, not the whole
 model); a validator's finding as the path of what to fix; a normalisation (units, names) as a typed rewrite; the change
 between two models of one task as a diff.
+
+### 3.4 The edits a model writes
+
+A model edits a model of a task through the same tools, in a small language (`loop/PatchLang.scala`):
+
+```json
+{"put":[{"at":"parts[1].value","value":"250 ohm"}],"append":[{"to":"parts","value":{...}}],"remove":["parts[3]"]}
+```
+
+- `put`: a place takes a new value of the place's own type (`null` empties an optional); `append`: a list takes a new
+  item at its end; `remove`: list items go. The edits are made in that order: puts and removes by the paths of the model
+  as it is (removes from the last item, so the paths of the others hold), appends after.
+- A patch is ITSELF A VALUE OF A TYPE, made from the model's type and the model as it is (`PatchLang.ty`): a put's case
+  is named by its path, so the value after it is of that place's type; a remove is one of the items there are. So the
+  interpretations of the one tree serve it unchanged: its grammar is `G.of(PatchLang.ty(..))` (a path that is not a
+  place of this model, or a value not of its place's type, cannot be written), its template `Doc.describe`, its wire
+  `Wire`. A refusal names the model's place (`parts[1].value: 'two' is not a number with a unit`), not the patch's.
+- `PatchLang.write(ty, a, b)` is the patch from `a` to `b` in the language: records and cases of one shape compared
+  inside, a list's common items one by one, the rest removed from its end or appended. The law (`PatchLangSuite`, on
+  random values): the grammar of `a` admits it, and it makes `b`.
+- The loop's amendment is a patch (`ChatHost.amend`): the model is shown its places with their values and types
+  (`PatchLang.shown`) and changes only what the cause names; the rest is kept as it was, not written again. A whole
+  model in reply is still read.
+- A grammar reaches a decoder in the process (`SchemaMode`). The gateway takes grammars by name, so a model behind it
+  writes the patch by the template and the strict reading refuses what is not a patch of this model.
 
 ## 4. Validating the model (the first step, always)
 
