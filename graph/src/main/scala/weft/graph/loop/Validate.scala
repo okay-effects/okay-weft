@@ -154,6 +154,20 @@ object Validate:
         c.constraints.zipWithIndex.flatMap {
           case (Constraint.Each(a, b), i) => ensure(a <= b, s"constraints[$i]", "min is above max")
           case _ => Nil }
+    case a: Assignment =>
+      val (ps, is) = (a.people.toSet, a.items.toSet)
+      ensure(ps.size == a.people.size && is.size == a.items.size, "people", "two people or two items have one name") ++
+        ensure(ps.size == is.size, "items", s"${ps.size} people for ${is.size} items: one each needs as many") ++
+        a.facts.zipWithIndex.flatMap((f, i) =>
+          ensure(ps(f.person), s"facts[$i].person", s"'${f.person}' is not one of the people") ++
+          ensure(is(f.item), s"facts[$i].item", s"'${f.item}' is not one of the items"))
+    case s: Subnet =>
+      ensure(s.address.trim.matches(raw"\d{1,3}(\.\d{1,3}){3}") && s.address.trim.split('.').forall(_.toInt <= 255),
+        "address", s"'${s.address}' is not a dotted IPv4 address") ++
+        ensure(s.prefix >= 0 && s.prefix <= 32, "prefix", "a prefix length is 0..32")
+    case m: ModPow =>
+      ensure(m.modulus > 0, "modulus", "the modulus is positive") ++
+        ensure(m.exponent >= 0, "exponent", "the exponent is not negative")
     case t: Table =>
       t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns")) ++
         t.rows.zipWithIndex.flatMap((r, i) => r.zip(t.columns).zipWithIndex.flatMap { case ((v, c), j) =>

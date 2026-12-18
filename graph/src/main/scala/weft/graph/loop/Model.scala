@@ -59,7 +59,7 @@ sealed trait Problem:
 /** a stated value the model does not use, with the words that say why */
 final case class Unused(text: String, why: String)
 
-// ---- chemistry: a reaction with reagents (limiting, excess, purity, yield) -------------------------------------------
+// ---- chemistry: a reaction with reagents (limiting, excess, purity, yield) ------------------------------------------
 
 final case class Species(name: String, molarMass: Q, coefficient: Int, side: Side)
 enum Side:
@@ -78,7 +78,7 @@ final case class Reaction(species: List[Species], reagents: List[Reagent], yield
         Option.when(r.purity != 1.0)(Mention.Number(s"reagents[$i].purity", r.purity.toString))) ++
       yieldFraction.map(y => Mention.Number("yieldFraction", y.toString)).toList
 
-// ---- a circuit: parts between nodes (a graph; not always series-parallel) ---------------------------------------------
+// ---- a circuit: parts between nodes (a graph; not always series-parallel) -------------------------------------------
 
 enum PartKind:
   case Resistor, Source
@@ -93,7 +93,7 @@ final case class Circuit(parts: List[Part], ground: String, ask: Ask, unused: Li
   override def graph: Option[Graph] =
     Some(Graph(parts.flatMap(p => List(p.between._1, p.between._2)).toSet + ground, parts.map(p => (p.between._1, p.between._2, p.name))))
 
-// ---- scheduling: tasks with durations and precedence on identical workers --------------------------------------------
+// ---- scheduling: tasks with durations and precedence on identical workers -------------------------------------------
 
 final case class Job(name: String, hours: Q)
 
@@ -106,7 +106,7 @@ final case class Scheduling(jobs: List[Job], precedes: List[(String, String)], w
     Mention.Number("workers", workers.toString)
   override def graph: Option[Graph] = Some(Graph(jobs.map(_.name).toSet, precedes.map((a, b) => (a, b, "before"))))
 
-// ---- a grid of cells: paths with blocked cells and a rule ---------------------------------------------------------------
+// ---- a grid of cells: paths with blocked cells and a rule -----------------------------------------------------------
 
 enum PathRule:
   case Free
@@ -123,7 +123,7 @@ final case class GridPaths(rows: Int, cols: Int, start: Cell, goal: Cell, blocke
       blocked.zipWithIndex.map((c, i) => Mention.Number(s"blocked[$i]", s"(${c.row},${c.col})")) ++
       (rule match { case PathRule.MaxTurns(t) => List(Mention.Number("rule.turns", t.toString)); case _ => Nil })
 
-// ---- statements of people who are knights or knaves -----------------------------------------------------------------------
+// ---- statements of people who are knights or knaves -----------------------------------------------------------------
 
 sealed trait Statement
 object Statement:
@@ -142,7 +142,7 @@ final case class Statements(people: List[String], says: List[Says], ask: Ask, un
   override def graph: Option[Graph] = Some(Graph(people.toSet, says.collect {
     case Says(a, Statement.IsKnight(b, _)) => (a, b, "says-about") }))
 
-// ---- a loan: a rate that changes, payments, one-off payments -------------------------------------------------------------
+// ---- a loan: a rate that changes, payments, one-off payments --------------------------------------------------------
 
 final case class RateSpan(fromMonth: Int, annualRate: Double)           // the rate from this month on (month 1 is the first)
 final case class OneOff(month: Int, amount: Q, afterRegular: Boolean)   // an extra payment at the end of a month
@@ -155,7 +155,7 @@ final case class Loan(principal: Q, rates: List[RateSpan], monthlyPayment: Q, on
       rates.zipWithIndex.flatMap((r, i) => List(Mention.Number(s"rates[$i].fromMonth", r.fromMonth.toString), Mention.Number(s"rates[$i].annualRate", r.annualRate.toString))) ++
       oneOffs.zipWithIndex.flatMap((o, i) => List(Mention.Number(s"oneOffs[$i].month", o.month.toString), Mention.Number(s"oneOffs[$i].amount", o.amount.text)))
 
-// ---- a hash table: keys inserted in order, a probing rule ---------------------------------------------------------------
+// ---- a hash table: keys inserted in order, a probing rule -----------------------------------------------------------
 
 enum ProbeRule:
   case Linear(step: Int)
@@ -167,7 +167,7 @@ final case class Hashing(size: Int, keys: List[Int], probe: ProbeRule, modulus: 
       keys.zipWithIndex.map((k, i) => Mention.Number(s"keys[$i]", k.toString)) ++
       (probe match { case ProbeRule.Linear(s) => List(Mention.Number("probe.step", s.toString)) })
 
-// ---- counting: sequences of a given length over a range, with constraints -----------------------------------------------
+// ---- counting: sequences of a given length over a range, with constraints -------------------------------------------
 
 enum Constraint:
   case SumIs(total: Int)
@@ -182,7 +182,7 @@ final case class Counting(length: Int, low: Int, high: Int, constraints: List[Co
     List(Mention.Number("length", length.toString), Mention.Number("low", low.toString), Mention.Number("high", high.toString)) ++
       constraints.zipWithIndex.collect { case (Constraint.SumIs(t), i) => Mention.Number(s"constraints[$i].total", t.toString) }
 
-// ---- a table (data analysis) and the escape: stated facts as a typed graph ----------------------------------------------
+// ---- a table (data analysis) and the escape: stated facts as a typed graph ------------------------------------------
 
 final case class Column(name: String, numeric: Boolean)
 final case class Table(columns: List[Column], rows: List[List[String]], ask: Ask, unused: List[Unused] = Nil) extends Problem:
@@ -203,7 +203,38 @@ final case class Other(facts: List[Fact], links: List[Link], ask: Ask, unused: L
     Mention.Name(s"facts[$i].name", f.name) :: f.value.map(v => Mention.Number(s"facts[$i].value", v.text)).toList)
   override def graph: Option[Graph] = Some(Graph(facts.map(_.name).toSet, links.map(l => (l.from, l.to, l.relation))))
 
+// ---- an assignment: people to items one to one, facts "X is (not) the Y" --------------------------------------------
+
+/** a stated fact: `person` holds `item` (or, with `holds` false, does not) */
+final case class Holds(person: String, item: String, holds: Boolean)
+
+final case class Assignment(people: List[String], items: List[String], facts: List[Holds], ask: Ask,
+    unused: List[Unused] = Nil) extends Problem:
+  def classId = "assignment"
+  def mentions: List[Mention] =
+    Mention.Number("people.size", people.size.toString) :: Mention.Number("items.size", items.size.toString) ::
+      people.zipWithIndex.map((p, i) => Mention.Name(s"people[$i]", p)) ++
+      items.zipWithIndex.map((x, i) => Mention.Name(s"items[$i]", x)) ++
+      facts.zipWithIndex.flatMap((f, i) =>
+        List(Mention.Name(s"facts[$i].person", f.person), Mention.Name(s"facts[$i].item", f.item)))
+
+// ---- an IPv4 subnet: a host's address and its prefix length ---------------------------------------------------------
+
+final case class Subnet(address: String, prefix: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  def classId = "subnet"
+  def mentions: List[Mention] = List(Mention.Number("address", address), Mention.Number("prefix", prefix.toString))
+
+// ---- a power modulo a number ----------------------------------------------------------------------------------------
+
+final case class ModPow(base: BigInt, exponent: BigInt, modulus: BigInt, ask: Ask, unused: List[Unused] = Nil)
+    extends Problem:
+  def classId = "modpow"
+  def mentions: List[Mention] =
+    List(Mention.Number("base", base.toString), Mention.Number("exponent", exponent.toString),
+    Mention.Number("modulus", modulus.toString))
+
 object Problem:
   /** the class names the grammar's first choice offers */
   val classes: List[String] =
-    List("reaction", "circuit", "scheduling", "grid-paths", "statements", "loan", "hashing", "counting", "table", "other")
+    List("reaction", "circuit", "scheduling", "grid-paths", "statements", "loan", "hashing", "counting", "assignment",
+      "subnet", "modpow", "table", "other")

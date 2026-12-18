@@ -37,6 +37,10 @@ object ModelJson:
     "counting" -> cls("length" -> Int, "low" -> Int, "high" -> Int, "constraints" -> Many(Union("t", List(
       "SumIs" -> Sch.obj("total" -> Int), "NoEqualNeighbours" -> Sch.obj(), "Each" -> Sch.obj("min" -> Int, "max" -> Int),
       "Increasing" -> Sch.obj("strict" -> Bool))))),
+    "assignment" -> cls("people" -> Many(Str), "items" -> Many(Str),
+      "facts" -> Many(Sch.obj("person" -> Str, "item" -> Str, "holds" -> Bool))),
+    "subnet" -> cls("address" -> Str, "prefix" -> Int),
+    "modpow" -> cls("base" -> Int, "exponent" -> Int, "modulus" -> Int),
     "table" -> cls("columns" -> Many(Sch.obj("name" -> Str, "numeric" -> Bool)), "rows" -> Many(Many(Str))),
     "other" -> cls("facts" -> Many(Sch.obj("name" -> Str, "value" -> Opt(Str), "words" -> Str)),
       "links" -> Many(Sch.obj("from" -> Str, "to" -> Str, "relation" -> Str)))))
@@ -94,6 +98,11 @@ object ModelJson:
           case Constraint.NoEqualNeighbours => obj("t" -> str("NoEqualNeighbours"))
           case Constraint.Each(a, b) => obj("t" -> str("Each"), "min" -> num(a), "max" -> num(b))
           case Constraint.Increasing(s) => obj("t" -> str("Increasing"), "strict" -> bool(s)) })
+      case a: Assignment => Vector("people" -> many(a.people)(str), "items" -> many(a.items)(str),
+        "facts" -> many(a.facts)(f => obj("person" -> str(f.person), "item" -> str(f.item), "holds" -> bool(f.holds))))
+      case s: Subnet => Vector("address" -> str(s.address), "prefix" -> num(s.prefix))
+      case m: ModPow => Vector("base" -> Json.Num(BigDecimal(m.base)), "exponent" -> Json.Num(BigDecimal(m.exponent)),
+        "modulus" -> Json.Num(BigDecimal(m.modulus)))
       case t: Table => Vector("columns" -> many(t.columns)(c => obj("name" -> str(c.name), "numeric" -> bool(c.numeric))),
         "rows" -> many(t.rows)(r => many(r)(str)))
       case o: Other => Vector("facts" -> many(o.facts)(f => obj("name" -> str(f.name),
@@ -111,6 +120,9 @@ object ModelJson:
   private def list[A](j: Json)(f: (Json, Int) => A): List[A] = j.list.toList.zipWithIndex.map((x, i) => f(x, i))
   private def cellOf(j: Json): Cell = Cell(j("row").int, j("col").int)
   private def tag(j: Json): String = j("t").string
+  private def big(j: Json): BigInt = j.render.trim match
+    case s if s.matches("-?\\d+") => BigInt(s)
+    case s => bad(s"'$s' is not a whole number")
 
   private def askOf(j: Json): Ask = Ask(j("what").string, j("kind") match
     case k => tag(k) match
@@ -172,6 +184,10 @@ object ModelJson:
           case "Each" => Constraint.Each(c("min").int, c("max").int)
           case "Increasing" => Constraint.Increasing(c("strict").boolean)
           case t => bad(s"constraints: unknown $t")), a, us)
+      case "assignment" => Assignment(j("people").list.toList.map(_.string), j("items").list.toList.map(_.string),
+        list(j("facts"))((f, _) => Holds(f("person").string, f("item").string, f("holds").boolean)), a, us)
+      case "subnet" => Subnet(j("address").string, j("prefix").int, a, us)
+      case "modpow" => ModPow(big(j("base")), big(j("exponent")), big(j("modulus")), a, us)
       case "table" => Table(list(j("columns"))((c, _) => Column(c("name").string, c("numeric").boolean)),
         list(j("rows"))((r, _) => r.list.toList.map(_.string)), a, us)
       case "other" => Other(

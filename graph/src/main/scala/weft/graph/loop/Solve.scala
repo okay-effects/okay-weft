@@ -28,6 +28,9 @@ object Solve:
     case l: Loan => loan(l)
     case r: Reaction => reaction(r)
     case c: Circuit => circuit(c)
+    case a: Assignment => assignment(a)
+    case s: Subnet => subnet(s)
+    case m: ModPow => modpow(m)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
   // ---- hashing ------------------------------------------------------------------------------------------------------
@@ -68,7 +71,7 @@ object Solve:
           sum.forall(t => total + v <= t || c.low < 0)).map(v => go(i + 1, v, total + v)).sum
     Right(Solution(Sol.Num(BigDecimal(go(0, 0, 0))), List(s"sequences of length ${c.length} over ${c.low}..${c.high}, enumerated")))
 
-  // ---- statements (knights and knaves) -------------------------------------------------------------------------------
+  // ---- statements (knights and knaves) ------------------------------------------------------------------------------
 
   private def statements(s: Statements): Either[String, Solution] =
     val n = s.people.size
@@ -191,7 +194,7 @@ object Solve:
       Right(Solution(show(mol, target), facts :+ s"limiting: $limiting; ${target.name} " +
         s"(${if target.side == Side.Product then "formed" else "consumed"}, yield ${r.yieldFraction.getOrElse(1.0)})"))
 
-  // ---- circuit (modified nodal analysis) ------------------------------------------------------------------------------
+  // ---- circuit (modified nodal analysis) ----------------------------------------------------------------------------
 
   /** every node voltage, resistor current and power, the source current; the question's own words pick the quantity
    * ("total current", "power in R5", "voltage at B", "current through R2", "equivalent resistance") */
@@ -246,3 +249,62 @@ object Solve:
     answer match
       case Some(d) => Right(Solution(Sol.Num(BigDecimal(d).round(new java.math.MathContext(9))), facts))
       case None => Left("cannot tell which quantity '" + what + "' asks; computed: " + facts.mkString("; "))
+
+  // ---- assignment (one to one, facts "X is / is not the Y") ---------------------------------------------------------
+
+  /** every one-to-one assignment the facts allow; the question names a person (their item is asked) or an item (who
+   * holds it); the answer is proved when it is the same in every assignment that fits */
+  private def assignment(a: Assignment): Either[String, Solution] =
+    val n = a.people.size
+    if n != a.items.size then return left(s"${n} people for ${a.items.size} items: not one to one")
+    if n > 9 then return left("too many people for the exact search")
+    val pi = a.people.zipWithIndex.toMap; val ii = a.items.zipWithIndex.toMap
+    val fits = a.items.indices.toList.permutations.map(_.toArray).filter { perm =>   // perm(person) = item
+      a.facts.forall(f => (perm(pi(f.person)) == ii(f.item)) == f.holds) }.toList
+    def named(xs: List[String]) =
+      xs.filter(x => raw"(?i)\b${java.util.regex.Pattern.quote(x)}\b".r.findFirstIn(a.ask.what).nonEmpty)
+    val asked: Either[String, Array[Int] => String] = (named(a.people), named(a.items)) match
+      case (List(p), _) => Right(perm => a.items(perm(pi(p))))
+      case (Nil, List(x)) => Right(perm => a.people(perm.indexOf(ii(x))))
+      case _ => Left(s"cannot tell whom or what '${a.ask.what}' asks about")
+    asked.flatMap { pick =>
+      fits.map(pick).distinct match
+        case List(v) => Right(Solution(Sol.Names(List(v)), List(s"${fits.size} assignment(s) fit every fact; " +
+          s"each gives $v")))
+        case Nil => left("no assignment fits the facts: the model contradicts itself")
+        case vs => left(s"the facts allow ${vs.mkString(", ")}: the model does not decide")
+    }
+
+  // ---- IPv4 subnet --------------------------------------------------------------------------------------------------
+
+  private def subnet(s: Subnet): Either[String, Solution] =
+    val octets = s.address.trim.split('.').toList.map(_.toIntOption)
+    if octets.size != 4 || octets.exists(o => o.forall(v => v < 0 || v > 255)) then
+      return left(s"'${s.address}' is not an IPv4 address")
+    if s.prefix < 0 || s.prefix > 32 then return left(s"/${s.prefix} is not a prefix length")
+    val ip = octets.flatten.foldLeft(0L)((acc, o) => acc * 256 + o)
+    val mask = if s.prefix == 0 then 0L else (0xFFFFFFFFL << (32 - s.prefix)) & 0xFFFFFFFFL
+    val network = ip & mask; val broadcast = network | (~mask & 0xFFFFFFFFL)
+    def dotted(v: Long) = (3 to 0 by -1).map(i => (v >> (8 * i)) & 255).mkString(".")
+    val hosts = if s.prefix >= 31 then (1L << (32 - s.prefix)) else (1L << (32 - s.prefix)) - 2
+    val facts = List(s"mask ${dotted(mask)}, network ${dotted(network)}, broadcast ${dotted(broadcast)}, " +
+      s"$hosts usable host(s)")
+    val low = s.ask.what.toLowerCase
+    val answer =
+      if s.ask.kind == AskKind.Count || low.contains("how many") || low.contains("number of") then
+        Some(Sol.Num(BigDecimal(hosts)))
+      else if low.contains("broadcast") then Some(Sol.Names(List(dotted(broadcast))))
+      else if low.contains("mask") then Some(Sol.Names(List(dotted(mask))))
+      else if low.contains("first") then Some(Sol.Names(List(dotted(network + 1))))
+      else if low.contains("last") then Some(Sol.Names(List(dotted(broadcast - 1))))
+      else if low.contains("network") || low.contains("subnet address") then Some(Sol.Names(List(dotted(network))))
+      else None
+    answer.map(v => Right(Solution(v, facts))).getOrElse(left(s"cannot tell what '${s.ask.what}' asks; ${facts.head}"))
+
+  // ---- a power modulo a number --------------------------------------------------------------------------------------
+
+  private def modpow(m: ModPow): Either[String, Solution] =
+    if m.modulus <= 0 then left("the modulus is not positive")
+    else if m.exponent < 0 then left("a negative exponent")
+    else Right(Solution(Sol.Num(BigDecimal(m.base.modPow(m.exponent, m.modulus))),
+      List(s"${m.base}^${m.exponent} mod ${m.modulus} by square-and-multiply")))
