@@ -11,6 +11,8 @@ import weft.graph.GrammarMode
 enum Sch:
   case Str, Int, Num, Bool
   case Enum(options: List[String])
+  /** a value of an atomic type, written as its physical text in a JSON string ("9/16", "2%", "10.0.0.1", "2026-12-18") */
+  case Atom(ty: Ty)
   case Many(item: Sch)
   case Opt(item: Sch)
   case Obj(fields: List[(String, Sch)])
@@ -64,12 +66,31 @@ object G:
   // a string: no quote, backslash or control character
   private val str = seqs(List(Lit("\""), Rep(Cls(c => c != '"' && c != '\\' && c >= ' ')), Lit("\"")))
 
+  private def q(g: G): G = seqs(List(Lit("\""), g, Lit("\"")))
+  private val octet = seq(digit, seq(alt(digit, Eps), alt(digit, Eps)))
+  private val ip = seqs(List(octet, Lit("."), octet, Lit("."), octet, Lit("."), octet))
+  private val d4 = seqs(List(digit, digit, digit, digit))
+  private val d2 = seq(digit, alt(digit, Eps))
+  /** the grammar of an atomic type's physical text: only a text the type can read is written (the value is still read,
+   * and refused with a reason, by `Ty.read`) */
+  def atom(ty: Ty): G = ty match
+    case Ty.Int => q(int)
+    case Ty.Dec => q(num)
+    case Ty.Frac => q(seq(num, alt(seq(Lit("/"), digits), Eps)))
+    case Ty.Pct => q(seq(num, Lit("%")))
+    case Ty.Ip => q(ip)
+    case Ty.Cidr => q(seqs(List(ip, Lit("/"), d2)))
+    case Ty.Date => q(alt(seqs(List(d4, Lit("-"), d2, Lit("-"), d2)), seqs(List(d2, Lit("."), d2, Lit("."), d4))))
+    case Ty.Bool => alt(Lit("\"true\""), Lit("\"false\""))
+    case _ => str   // text, a quantity: free text, read afterwards
+
   def of(s: Sch): G = s match
     case Sch.Str => str
     case Sch.Int => int
     case Sch.Num => num
     case Sch.Bool => alt(Lit("true"), Lit("false"))
     case Sch.Enum(os) => alts(os.map(o => Lit("\"" + o + "\"")))
+    case Sch.Atom(ty) => atom(ty)
     case Sch.Many(i) =>
       val g = of(i)
       seqs(List(Lit("["), alt(Lit("]"), seqs(List(g, Rep(seq(Lit(","), g)), Lit("]"))))))
@@ -100,6 +121,7 @@ object SchDoc:
     case Sch.Num => "0.0"
     case Sch.Bool => "true|false"
     case Sch.Enum(os) => os.map(o => "\"" + o + "\"").mkString("|")
+    case Sch.Atom(ty) => "\"<" + ty.name + ">\""
     case Sch.Many(i) => "[" + describe(i) + ", ...]"
     case Sch.Opt(i) => describe(i) + "|null"
     case o: Sch.Obj => "{" + o.fields.map((k, v) => "\"" + k + "\":" + describe(v)).mkString(",") + "}"

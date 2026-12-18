@@ -5,16 +5,7 @@ package weft.graph.loop
  * PROVED by running, and its facts are the evidence the analysis reads. A class with no solver (`table`, `other`) says so.
  *
  * Conventions the solver fixes are written in its facts, so a wrong reading of the prose is visible. */
-enum Sol:
-  case Num(value: BigDecimal)
-  case Names(names: List[String])
-  case Index(at: Int)
-  override def toString: String = this match
-    case Num(v) => v.bigDecimal.stripTrailingZeros.toPlainString
-    case Names(n) => n.mkString(", ")
-    case Index(i) => i.toString
-
-final case class Solution(answer: Sol, facts: List[String])
+final case class Solution(answer: Val, facts: List[String])
 
 object Solve:
   private def left(why: String): Either[String, Solution] = Left(why)
@@ -50,7 +41,7 @@ object Solve:
     val asked = raw"\d+".r.findAllIn(h.ask.what).map(_.toInt).find(h.keys.contains)
     val slotOf = h.keys.zip(facts).toMap
     val chosen = asked.flatMap(k => raw"slot (\d+)".r.findFirstMatchIn(slotOf(k)).map(_.group(1).toInt)).getOrElse(last)
-    Right(Solution(Sol.Index(chosen), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
+    Right(Solution(Val.int(chosen), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
       "; the answer is the slot of the last key inserted"))
 
   // ---- counting -----------------------------------------------------------------------------------------------------
@@ -69,7 +60,7 @@ object Solve:
       else (c.low to c.high).iterator.filter(ok).filter(v =>
         (i == 0 || !noEq || v != prev) && (i == 0 || inc.forall(strict => if strict then v > prev else v >= prev)) &&
           sum.forall(t => total + v <= t || c.low < 0)).map(v => go(i + 1, v, total + v)).sum
-    Right(Solution(Sol.Num(BigDecimal(go(0, 0, 0))), List(s"sequences of length ${c.length} over ${c.low}..${c.high}, enumerated")))
+    Right(Solution(Val.int(go(0, 0, 0)), List(s"sequences of length ${c.length} over ${c.low}..${c.high}, enumerated")))
 
   // ---- statements (knights and knaves) ------------------------------------------------------------------------------
 
@@ -93,8 +84,8 @@ object Solve:
         val asksKnaves = low.contains("knave") && !low.contains("knight") || low.indexOf("knave") >= 0 && low.indexOf("knave") < low.indexOf("knight")
         val chosen = if asksKnaves then knaves else knights
         val answer = s.ask.kind match
-          case AskKind.Count => Sol.Num(BigDecimal(chosen.size))
-          case _ => Sol.Names(chosen)
+          case AskKind.Count => Val.int(chosen.size)
+          case _ => Val.names(chosen)
         Right(Solution(answer, List(s"exactly one assignment fits every statement: knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}",
           s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if s.ask.kind == AskKind.Count then ", counted" else ""}")))
       case Nil => left("no assignment fits the statements: the model contradicts itself")
@@ -110,7 +101,7 @@ object Solve:
       if r >= g.rows || c >= g.cols || blocked(Cell(r, c)) || turns > maxTurns then 0L
       else if r == g.goal.row && c == g.goal.col then 1L
       else go(r, c + 1, 0, turns + (if dir == 1 then 1 else 0)) + go(r + 1, c, 1, turns + (if dir == 0 then 1 else 0))
-    Right(Solution(Sol.Num(BigDecimal(go(g.start.row, g.start.col, -1, 0))),
+    Right(Solution(Val.int(go(g.start.row, g.start.col, -1, 0)),
       List("paths move right or down; a turn is a change of direction; the first move is not a turn")))
 
   // ---- scheduling ---------------------------------------------------------------------------------------------------
@@ -138,7 +129,7 @@ object Solve:
       finish.max
     (0 until n).toList.permutations.foreach { o =>
       val m = run(o); if best == null || m < best then best = m }
-    Right(Solution(Sol.Num(best), List(s"makespan in hours on ${s.workers} identical worker(s), best over every priority order")))
+    Right(Solution(Val.dec(best), List(s"makespan in hours on ${s.workers} identical worker(s), best over every priority order")))
 
   // ---- loan ---------------------------------------------------------------------------------------------------------
 
@@ -152,7 +143,7 @@ object Solve:
       l.oneOffs.filter(o => o.month == m && !o.afterRegular).foreach(o => bal -= o.amount.quantity.value.toBigDecimal)
       bal -= pay
       l.oneOffs.filter(o => o.month == m && o.afterRegular).foreach(o => bal -= o.amount.quantity.value.toBigDecimal)
-    Right(Solution(Sol.Num(bal.setScale(2, BigDecimal.RoundingMode.HALF_UP)), facts))
+    Right(Solution(Val.dec(bal.setScale(2, BigDecimal.RoundingMode.HALF_UP)), facts))
 
   // ---- reaction (limiting reagent) ----------------------------------------------------------------------------------
 
@@ -174,11 +165,11 @@ object Solve:
     val inMol = r.ask.kind match { case AskKind.Quantity("mol", _) => true; case _ => false }
     def show(mol: BigDecimal, sp: Species) =
       val out = if inMol then mol else mol * sp.molarMass.quantity.value.toBigDecimal * 1000   // kg/mol -> g
-      Sol.Num(out.setScale(6, BigDecimal.RoundingMode.HALF_UP))
+      Val.dec(out.setScale(6, BigDecimal.RoundingMode.HALF_UP))
     val low = r.ask.what.toLowerCase
     val facts = extents.map((n, e) => s"$n would allow extent $e mol")
     val asked = r.species.find(sp => raw"\b${java.util.regex.Pattern.quote(sp.name)}\b".r.findFirstIn(r.ask.what).nonEmpty)
-    if low.contains("limiting") then Right(Solution(Sol.Names(List(limiting)), facts))
+    if low.contains("limiting") then Right(Solution(Val.names(List(limiting)), facts))
     else if low.contains("left") || low.contains("excess") || low.contains("remain") then
       // what is left of the reagents that did not run out (the one the question names, else the first of them)
       val rest = moles.filter(_._1 != limiting).map((n, m, c) => (n, m - extent * c))
@@ -247,7 +238,7 @@ object Solve:
         .orElse(part.map(r => Math.abs(volt(r.between._1) - volt(r.between._2))))
       else None
     answer match
-      case Some(d) => Right(Solution(Sol.Num(BigDecimal(d).round(new java.math.MathContext(9))), facts))
+      case Some(d) => Right(Solution(Val.dec(BigDecimal(d).round(new java.math.MathContext(9))), facts))
       case None => Left("cannot tell which quantity '" + what + "' asks; computed: " + facts.mkString("; "))
 
   // ---- assignment (one to one, facts "X is / is not the Y") ---------------------------------------------------------
@@ -269,7 +260,7 @@ object Solve:
       case _ => Left(s"cannot tell whom or what '${a.ask.what}' asks about")
     asked.flatMap { pick =>
       fits.map(pick).distinct match
-        case List(v) => Right(Solution(Sol.Names(List(v)), List(s"${fits.size} assignment(s) fit every fact; " +
+        case List(v) => Right(Solution(Val.names(List(v)), List(s"${fits.size} assignment(s) fit every fact; " +
           s"each gives $v")))
         case Nil => left("no assignment fits the facts: the model contradicts itself")
         case vs => left(s"the facts allow ${vs.mkString(", ")}: the model does not decide")
@@ -278,26 +269,20 @@ object Solve:
   // ---- IPv4 subnet --------------------------------------------------------------------------------------------------
 
   private def subnet(s: Subnet): Either[String, Solution] =
-    val octets = s.address.trim.split('.').toList.map(_.toIntOption)
-    if octets.size != 4 || octets.exists(o => o.forall(v => v < 0 || v > 255)) then
-      return left(s"'${s.address}' is not an IPv4 address")
     if s.prefix < 0 || s.prefix > 32 then return left(s"/${s.prefix} is not a prefix length")
-    val ip = octets.flatten.foldLeft(0L)((acc, o) => acc * 256 + o)
-    val mask = if s.prefix == 0 then 0L else (0xFFFFFFFFL << (32 - s.prefix)) & 0xFFFFFFFFL
-    val network = ip & mask; val broadcast = network | (~mask & 0xFFFFFFFFL)
-    def dotted(v: Long) = (3 to 0 by -1).map(i => (v >> (8 * i)) & 255).mkString(".")
+    val mask = Ip4.mask(s.prefix)
+    val network = s.address & mask; val broadcast = network | (~mask & 0xFFFFFFFFL)
     val hosts = if s.prefix >= 31 then (1L << (32 - s.prefix)) else (1L << (32 - s.prefix)) - 2
-    val facts = List(s"mask ${dotted(mask)}, network ${dotted(network)}, broadcast ${dotted(broadcast)}, " +
+    val facts = List(s"mask ${Ip4.show(mask)}, network ${Ip4.show(network)}, broadcast ${Ip4.show(broadcast)}, " +
       s"$hosts usable host(s)")
     val low = s.ask.what.toLowerCase
-    val answer =
-      if s.ask.kind == AskKind.Count || low.contains("how many") || low.contains("number of") then
-        Some(Sol.Num(BigDecimal(hosts)))
-      else if low.contains("broadcast") then Some(Sol.Names(List(dotted(broadcast))))
-      else if low.contains("mask") then Some(Sol.Names(List(dotted(mask))))
-      else if low.contains("first") then Some(Sol.Names(List(dotted(network + 1))))
-      else if low.contains("last") then Some(Sol.Names(List(dotted(broadcast - 1))))
-      else if low.contains("network") || low.contains("subnet address") then Some(Sol.Names(List(dotted(network))))
+    val answer: Option[Val] =
+      if s.ask.kind == AskKind.Count || low.contains("how many") || low.contains("number of") then Some(Val.int(hosts))
+      else if low.contains("broadcast") then Some(Val.VIp(broadcast))
+      else if low.contains("mask") then Some(Val.VIp(mask))
+      else if low.contains("first") then Some(Val.VIp(network + 1))
+      else if low.contains("last") then Some(Val.VIp(broadcast - 1))
+      else if low.contains("network") || low.contains("subnet address") then Some(Val.VIp(network))
       else None
     answer.map(v => Right(Solution(v, facts))).getOrElse(left(s"cannot tell what '${s.ask.what}' asks; ${facts.head}"))
 
@@ -306,5 +291,5 @@ object Solve:
   private def modpow(m: ModPow): Either[String, Solution] =
     if m.modulus <= 0 then left("the modulus is not positive")
     else if m.exponent < 0 then left("a negative exponent")
-    else Right(Solution(Sol.Num(BigDecimal(m.base.modPow(m.exponent, m.modulus))),
+    else Right(Solution(Val.VInt(m.base.modPow(m.exponent, m.modulus)),
       List(s"${m.base}^${m.exponent} mod ${m.modulus} by square-and-multiply")))

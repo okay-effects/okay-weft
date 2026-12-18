@@ -162,16 +162,12 @@ object Validate:
           ensure(ps(f.person), s"facts[$i].person", s"'${f.person}' is not one of the people") ++
           ensure(is(f.item), s"facts[$i].item", s"'${f.item}' is not one of the items"))
     case s: Subnet =>
-      ensure(s.address.trim.matches(raw"\d{1,3}(\.\d{1,3}){3}") && s.address.trim.split('.').forall(_.toInt <= 255),
-        "address", s"'${s.address}' is not a dotted IPv4 address") ++
-        ensure(s.prefix >= 0 && s.prefix <= 32, "prefix", "a prefix length is 0..32")
+      ensure(s.prefix >= 0 && s.prefix <= 32, "prefix", "a prefix length is 0..32")
     case m: ModPow =>
       ensure(m.modulus > 0, "modulus", "the modulus is positive") ++
         ensure(m.exponent >= 0, "exponent", "the exponent is not negative")
     case t: Table =>
-      t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns")) ++
-        t.rows.zipWithIndex.flatMap((r, i) => r.zip(t.columns).zipWithIndex.flatMap { case ((v, c), j) =>
-          ensure(!c.numeric || v.trim.matches(raw"-?\d+(\.\d+)?"), s"rows[$i][$j]", s"'$v' is not a number in numeric column ${c.name}") })
+      t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns"))
     case o: Other =>
       val names = o.facts.map(_.name).toSet
       o.links.zipWithIndex.flatMap((l, i) => ensure(names(l.from) && names(l.to), s"links[$i]", s"${l.from} -> ${l.to}: a fact is not stated"))

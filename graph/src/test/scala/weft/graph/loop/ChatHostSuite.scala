@@ -1,7 +1,7 @@
 package weft.graph.loop
 
 class ChatHostSuite extends munit.FunSuite:
-  private val table = Table(List(Column("n", true)), List(List("1"), List("2")), Ask("sum", AskKind.Count))
+  private val table = Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))
   private val prose = "A table has a column n with rows 1 and 2. What is the sum?"
 
   private def scripted(replies: List[String]) =

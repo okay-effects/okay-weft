@@ -20,10 +20,11 @@ final class ChatHost(ask: (String, String, Int) => (String, Int), budget: Int = 
     say(system + "\nThe JSON is one of these shapes:\n" + SchDoc.describe(ModelJson.schema),
       prose + (if history.nonEmpty then "\n" + history else ""), budget)
 
-  private def sol(j: Json): Option[Sol] = j match
-    case Json.Num(n) => Some(Sol.Num(n))
-    case Json.Str(t) => scala.util.Try(BigDecimal(t.trim)).toOption.map(Sol.Num(_)).orElse(Some(Sol.Names(t.split(",").toList.map(_.trim))))
-    case Json.Arr(xs) => Some(Sol.Names(xs.toList.collect { case Json.Str(t) => t }))
+  private def sol(j: Json): Option[Val] = j match
+    case Json.Num(n) => Some(if n.isWhole then Val.VInt(n.toBigInt) else Val.dec(n))
+    case Json.Str(t) => okay.calc.Rational.parse(t.trim).map(r => if r.d == 1 then Val.VInt(r.n) else Val.VDec(r))
+      .orElse(Some(Val.names(t.split(",").toList.map(_.trim))))
+    case Json.Arr(xs) => Some(Val.names(xs.toList.collect { case Json.Str(t) => t }))
     case _ => None
 
   def hypothesise(p: Problem): List[Hypothesis] =

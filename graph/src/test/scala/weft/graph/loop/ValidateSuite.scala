@@ -40,10 +40,10 @@ class ValidateSuite extends munit.FunSuite:
     assert(issues.exists(_.path == "ground"))
     assert(issues.exists(_.message.contains("source")))
 
-  test("a grid cell outside the grid; a table cell that is no number"):
+  test("a grid cell outside the grid; a table row of the wrong width"):
     assert(Validate.consistent(GridPaths(3, 3, Cell(0, 0), Cell(3, 3), Nil, PathRule.Free, ask)).exists(_.path == "goal"))
-    val t = Table(List(Column("n", true)), List(List("x")), ask)
-    assert(Validate.consistent(t).exists(_.path == "rows[0][0]"))
+    val t = Table(List(Column("n", Ty.Int)), List(List(Val.int(1), Val.int(2))), ask)
+    assert(Validate.consistent(t).exists(_.path == "rows[0]"))
 
   test("a percent held as a fraction, a month after the one said, and money words are not errors"):
     val prose = "A loan of 20000 dollars at 6% a year; after month 6 the rate is 8%. Pay 500 a month for 30 months. What is the balance?"

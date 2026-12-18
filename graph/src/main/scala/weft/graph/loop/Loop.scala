@@ -8,23 +8,23 @@ import Json.{arr, num, obj, str}
  *
  * The three things a model may do are in the `Host` (handlers: a real one asks the gateway, a test one is scripted);
  * everything exact (validation, solvers) is code in this file's neighbours. */
-final case class Hypothesis(id: String, about: List[String], claim: String, expects: Option[Sol])
+final case class Hypothesis(id: String, about: List[String], claim: String, expects: Option[Val])
 
 enum Verdict:
-  case Proved(id: String, value: Sol, evidence: List[String])
+  case Proved(id: String, value: Val, evidence: List[String])
   case Refuted(id: String, witness: String)
   case Failed(id: String, why: String)
   def id: String
 
 enum Analysis:
-  case Answer(value: Sol, because: List[String])
+  case Answer(value: Val, because: List[String])
   /** a valid model, every hypothesis refuted: the causes the analysis names (each is checked at once by the host) */
   case Diagnose(summary: String, causes: List[String])
   case Exit(reason: String)
 
 /** what the loop leaves: the answer or the reason there is none, and the cycles' files */
 enum Result:
-  case Answered(value: Sol, because: List[String], cycles: Int)
+  case Answered(value: Val, because: List[String], cycles: Int)
   case Exited(reason: String, cycles: Int)
 
 /** where contexts go: a path under the run and a text (a file on disk, or a map in a test) */

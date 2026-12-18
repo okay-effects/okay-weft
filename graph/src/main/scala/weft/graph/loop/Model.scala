@@ -29,6 +29,8 @@ enum AskKind:
   case Count
   case Index(from: Int)
   case Choice(options: List[String])
+  /** an answer of an atomic type: a fraction, a percent, an address, a date... */
+  case Typed(ty: Ty)
 
 final case class Ask(what: String, kind: AskKind)
 
@@ -184,15 +186,18 @@ final case class Counting(length: Int, low: Int, high: Int, constraints: List[Co
 
 // ---- a table (data analysis) and the escape: stated facts as a typed graph ------------------------------------------
 
-final case class Column(name: String, numeric: Boolean)
-final case class Table(columns: List[Column], rows: List[List[String]], ask: Ask, unused: List[Unused] = Nil) extends Problem:
+/** a column has an atomic type; a cell is a value of it */
+final case class Column(name: String, ty: Ty = Ty.Text):
+  def numeric: Boolean = ty match { case Ty.Int | Ty.Frac | Ty.Pct | Ty.Dec | Ty.Qty(_) => true; case _ => false }
+final case class Table(columns: List[Column], rows: List[List[Val]], ask: Ask, unused: List[Unused] = Nil) extends Problem:
   def classId = "table"
   def mentions: List[Mention] =
     columns.zipWithIndex.map((c, i) => Mention.Name(s"columns[$i]", c.name)) ++
-      rows.zipWithIndex.flatMap((r, i) => r.zipWithIndex.map((v, j) => Mention.Number(s"rows[$i][$j]", v)))
+      rows.zipWithIndex.flatMap((r, i) => r.zipWithIndex.map((v, j) => Mention.Number(s"rows[$i][$j]", v.show)))
 
 /** a fact the prose stated: a name, a value with a unit (or none), and the words of the prose */
-final case class Fact(name: String, value: Option[Q], words: String)
+/** a value has an atomic type and, as a logical value, no stray text */
+final case class Fact(name: String, value: Option[Val], words: String)
 final case class Link(from: String, to: String, relation: String)
 
 /** THE ESCAPE: a task with no class of its own — its facts and the relations between them, as a typed graph; a task that
@@ -200,7 +205,7 @@ final case class Link(from: String, to: String, relation: String)
 final case class Other(facts: List[Fact], links: List[Link], ask: Ask, unused: List[Unused] = Nil) extends Problem:
   def classId = "other"
   def mentions: List[Mention] = facts.zipWithIndex.flatMap((f, i) =>
-    Mention.Name(s"facts[$i].name", f.name) :: f.value.map(v => Mention.Number(s"facts[$i].value", v.text)).toList)
+    Mention.Name(s"facts[$i].name", f.name) :: f.value.map(v => Mention.Number(s"facts[$i].value", v.show)).toList)
   override def graph: Option[Graph] = Some(Graph(facts.map(_.name).toSet, links.map(l => (l.from, l.to, l.relation))))
 
 // ---- an assignment: people to items one to one, facts "X is (not) the Y" --------------------------------------------
@@ -220,9 +225,10 @@ final case class Assignment(people: List[String], items: List[String], facts: Li
 
 // ---- an IPv4 subnet: a host's address and its prefix length ---------------------------------------------------------
 
-final case class Subnet(address: String, prefix: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+/** the address is the logical value (a 32-bit number); its text form is dotted */
+final case class Subnet(address: Long, prefix: Int, ask: Ask, unused: List[Unused] = Nil) extends Problem:
   def classId = "subnet"
-  def mentions: List[Mention] = List(Mention.Number("address", address), Mention.Number("prefix", prefix.toString))
+  def mentions: List[Mention] = List(Mention.Number("address", Ip4.show(address)), Mention.Number("prefix", prefix.toString))
 
 // ---- a power modulo a number ----------------------------------------------------------------------------------------
 

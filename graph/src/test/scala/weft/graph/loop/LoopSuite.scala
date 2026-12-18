@@ -15,7 +15,7 @@ class LoopSuite extends munit.FunSuite:
   test("a valid model of an exact class is answered by the solver, with every step on disk"):
     val store = Store.memory
     val r = Loop.run("r1", prose, host((_, _, _) => model(List(10, 17, 3))), store)
-    assertEquals(r, Result.Answered(Sol.Index(5), List("h1") ++ Solve(Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)).toOption.get.facts, 1))
+    assertEquals(r, Result.Answered(Val.int(5), List("h1") ++ Solve(Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)).toOption.get.facts, 1))
     val keys = store.files.keys.toSet
     assert(Set("r1/problem.txt", "r1/cycle-1/model.json", "r1/cycle-1/validate.json", "r1/cycle-1/hypotheses/h1.json",
       "r1/cycle-1/checks/h1.json", "r1/cycle-1/analysis.json", "r1/result.json").subsetOf(keys), keys.toString)
@@ -30,12 +30,12 @@ class LoopSuite extends munit.FunSuite:
     assert(bad.isInstanceOf[Result.Exited], bad.toString)
 
   test("a class with no solver: all refuted, no cause confirmed is an exit with the analysis"):
-    val t = ModelJson.encode(Table(List(Column("n", true)), List(List("1"), List("2")), Ask("sum", AskKind.Count))).render
+    val t = ModelJson.encode(Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))).render
     val r = Loop.run("r4", "A table has a column n with rows 1 and 2. What is the sum?", host((_, _, _) => t), Store.memory)
     assertEquals(r, Result.Exited("all refuted (no cause confirmed)", 1))
 
   test("a confirmed cause amends the model and a new cycle starts; the amended model must pass validation"):
-    val t = Table(List(Column("n", true)), List(List("1"), List("2")), Ask("sum", AskKind.Count))
+    val t = Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))
     val store = Store.memory
     val fixed = t.copy(ask = Ask("the sum of n", AskKind.Count))
     val r = Loop.run("r5", "A table has a column n with rows 1 and 2. What is the sum?",

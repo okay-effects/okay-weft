@@ -17,8 +17,8 @@ class ModelJsonSuite extends munit.FunSuite:
     Loan(q("1000"), List(RateSpan(1, 0.05)), q("100"), List(OneOff(3, q("50"), true)), 12, ask),
     Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, Ask("slot", AskKind.Index(0))),
     Counting(4, 1, 3, List(Constraint.SumIs(6), Constraint.NoEqualNeighbours, Constraint.Each(1, 3), Constraint.Increasing(true)), ask),
-    Table(List(Column("n", true)), List(List("1"), List("2")), ask),
-    Other(List(Fact("a", Some(q("3 m")), "three metres"), Fact("b", None, "a thing")), List(Link("a", "b", "on")), ask))
+    Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), ask),
+    Other(List(Fact("a", Some(Val.VQty(q("3 m"))), "three metres"), Fact("b", None, "a thing")), List(Link("a", "b", "on")), ask))
 
   test("every class round-trips through JSON"):
     samples.foreach { p =>
@@ -43,3 +43,28 @@ class ModelJsonSuite extends munit.FunSuite:
   test("a unit okay-calc does not know is an error in words"):
     val text = ModelJson.encode(samples(5)).render.replace("1000", "1000 zorks")
     assert(ModelJson.decode(text).left.exists(_.contains("principal")))
+
+  test("typed values: a fact's value of its type, a typed column, an address, round-trip and grammar"):
+    import okay.calc.Rational
+    val p = Other(List(Fact("share", Some(Val.VFrac(Rational(9, 16))), "9/16 of them"), Fact("tax", Some(Val.VPct(Rational(1, 50))), "2%"),
+      Fact("host", Some(Val.VIp(Ip4.parse("10.253.49.106").get)), "the host"), Fact("day", Some(Val.VDate(java.time.LocalDate.of(2026, 12, 18))), "today")),
+      Nil, Ask("the share", AskKind.Typed(Ty.Frac)))
+    val text = ModelJson.encode(p).render
+    assertEquals(ModelJson.decode(text).map(_.toString), Right(p.toString), text)
+    assert(text.contains("\"9/16\"") && text.contains("\"2%\"") && text.contains("\"10.253.49.106\"") && text.contains("2026-12-18"))
+    val end = text.foldLeft(Option[weft.graph.GrammarMode](ModelJson.start))((m, c) => m.flatMap(_.next(c)))
+    assert(end.exists(_.done), text)
+    val s = Subnet(Ip4.parse("192.168.4.77").get, 22, Ask("broadcast", AskKind.Typed(Ty.Ip)))
+    assertEquals(ModelJson.decode(ModelJson.encode(s).render).map(_.toString), Right(s.toString))
+    val t = Table(List(Column("n", Ty.Int), Column("ratio", Ty.Frac)), List(List(Val.int(1), Val.VFrac(Rational(1, 3)))), ask)
+    assertEquals(ModelJson.decode(ModelJson.encode(t).render).map(_.toString), Right(t.toString))
+
+  test("a value that is not of its stated type is refused with its place and reason"):
+    val p = Other(List(Fact("host", Some(Val.VIp(1L)), "the host")), Nil, ask)
+    val bad = ModelJson.encode(p).render.replace("0.0.0.1", "10.256.1.1")
+    assert(ModelJson.decode(bad).left.exists(m => m.contains("facts[0].value") && m.contains("IPv4")), ModelJson.decode(bad).toString + " / " + ModelJson.encode(p).render)
+    val worse = ModelJson.encode(p).render.replace("\"type\":\"Ip\"", "\"type\":\"Frac\"")
+    assert(ModelJson.decode(worse).isLeft)
+    // the grammar will not write an address with letters in it
+    val walks = ModelJson.encode(p).render.replace("0.0.0.1", "10.x.1.1").foldLeft(Option[weft.graph.GrammarMode](ModelJson.start))((m, c) => m.flatMap(_.next(c)))
+    assert(walks.isEmpty || !walks.exists(_.done))

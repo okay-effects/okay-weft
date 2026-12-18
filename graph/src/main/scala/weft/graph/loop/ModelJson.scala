@@ -8,9 +8,12 @@ import okay.effects.json.Json
 object ModelJson:
   import Sch.*
 
+  /** the atomic types a writer names for a value whose type is not fixed by the class */
+  private val tyName = Enum(Ty.named.keys.toList.sorted)
   private val ask = Sch.obj("what" -> Str, "kind" -> Union("t", List(
     "Quantity" -> Sch.obj("unit" -> Str, "relTolerance" -> Num), "Count" -> Sch.obj(),
-    "Index" -> Sch.obj("from" -> Int), "Choice" -> Sch.obj("options" -> Many(Str)))))
+    "Index" -> Sch.obj("from" -> Int), "Choice" -> Sch.obj("options" -> Many(Str)),
+    "Typed" -> Sch.obj("type" -> tyName))))
   private val unused = Many(Sch.obj("text" -> Str, "why" -> Str))
   private val cell = Sch.obj("row" -> Int, "col" -> Int)
 
@@ -39,10 +42,11 @@ object ModelJson:
       "Increasing" -> Sch.obj("strict" -> Bool))))),
     "assignment" -> cls("people" -> Many(Str), "items" -> Many(Str),
       "facts" -> Many(Sch.obj("person" -> Str, "item" -> Str, "holds" -> Bool))),
-    "subnet" -> cls("address" -> Str, "prefix" -> Int),
+    "subnet" -> cls("address" -> Atom(Ty.Ip), "prefix" -> Int),
     "modpow" -> cls("base" -> Int, "exponent" -> Int, "modulus" -> Int),
-    "table" -> cls("columns" -> Many(Sch.obj("name" -> Str, "numeric" -> Bool)), "rows" -> Many(Many(Str))),
-    "other" -> cls("facts" -> Many(Sch.obj("name" -> Str, "value" -> Opt(Str), "words" -> Str)),
+    "table" -> cls("columns" -> Many(Sch.obj("name" -> Str, "type" -> tyName)), "rows" -> Many(Many(Str))),
+    "other" -> cls("facts" -> Many(Union("type", Ty.named.toList.sortBy(_._1).map((n, ty) =>
+        n -> Sch.obj("name" -> Str, "value" -> Opt(Atom(ty)), "words" -> Str)))),
       "links" -> Many(Sch.obj("from" -> Str, "to" -> Str, "relation" -> Str)))))
 
   /** the grammar of a model's writer */
@@ -58,7 +62,8 @@ object ModelJson:
     case AskKind.Quantity(u, t) => obj("t" -> str("Quantity"), "unit" -> str(u), "relTolerance" -> num(t))
     case AskKind.Count => obj("t" -> str("Count"))
     case AskKind.Index(f) => obj("t" -> str("Index"), "from" -> num(f))
-    case AskKind.Choice(os) => obj("t" -> str("Choice"), "options" -> many(os)(str))))
+    case AskKind.Choice(os) => obj("t" -> str("Choice"), "options" -> many(os)(str))
+    case AskKind.Typed(t) => obj("t" -> str("Typed"), "type" -> str(t.name))))
   private def unusedJ(us: List[Unused]): Json = many(us)(u => obj("text" -> str(u.text), "why" -> str(u.why)))
   private def tail(p: Problem): Vector[(String, Json)] = Vector("ask" -> askJ(p.ask), "unused" -> unusedJ(p.unused))
 
@@ -100,13 +105,13 @@ object ModelJson:
           case Constraint.Increasing(s) => obj("t" -> str("Increasing"), "strict" -> bool(s)) })
       case a: Assignment => Vector("people" -> many(a.people)(str), "items" -> many(a.items)(str),
         "facts" -> many(a.facts)(f => obj("person" -> str(f.person), "item" -> str(f.item), "holds" -> bool(f.holds))))
-      case s: Subnet => Vector("address" -> str(s.address), "prefix" -> num(s.prefix))
+      case s: Subnet => Vector("address" -> str(Ip4.show(s.address)), "prefix" -> num(s.prefix))
       case m: ModPow => Vector("base" -> Json.Num(BigDecimal(m.base)), "exponent" -> Json.Num(BigDecimal(m.exponent)),
         "modulus" -> Json.Num(BigDecimal(m.modulus)))
-      case t: Table => Vector("columns" -> many(t.columns)(c => obj("name" -> str(c.name), "numeric" -> bool(c.numeric))),
-        "rows" -> many(t.rows)(r => many(r)(str)))
-      case o: Other => Vector("facts" -> many(o.facts)(f => obj("name" -> str(f.name),
-        "value" -> f.value.map(q).getOrElse(Json.Null), "words" -> str(f.words))),
+      case t: Table => Vector("columns" -> many(t.columns)(c => obj("name" -> str(c.name), "type" -> str(c.ty.name))),
+        "rows" -> many(t.rows)(r => many(r)(v => str(v.show))))
+      case o: Other => Vector("facts" -> many(o.facts)(f => obj("type" -> str(f.value.fold(Ty.Text)(Val.tyOf).name), "name" -> str(f.name),
+        "value" -> f.value.map(v => str(v.show)).getOrElse(Json.Null), "words" -> str(f.words))),
         "links" -> many(o.links)(l => obj("from" -> str(l.from), "to" -> str(l.to), "relation" -> str(l.relation))))
     Json.Obj(head ++ body ++ tail(p))
 
@@ -120,6 +125,9 @@ object ModelJson:
   private def list[A](j: Json)(f: (Json, Int) => A): List[A] = j.list.toList.zipWithIndex.map((x, i) => f(x, i))
   private def cellOf(j: Json): Cell = Cell(j("row").int, j("col").int)
   private def tag(j: Json): String = j("t").string
+  private def namedTy(path: String, name: String): Ty = Ty.named.getOrElse(name, bad(s"$path: '$name' is not a type of data"))
+  /** a value of its type from the physical text, or the error at its place */
+  private def atom(path: String, ty: Ty, text: String): Val = Ty.read(ty, text).fold(e => bad(s"$path: $e"), identity)
   private def big(j: Json): BigInt = j.render.trim match
     case s if s.matches("-?\\d+") => BigInt(s)
     case s => bad(s"'$s' is not a whole number")
@@ -130,6 +138,7 @@ object ModelJson:
       case "Count" => AskKind.Count
       case "Index" => AskKind.Index(k("from").int)
       case "Choice" => AskKind.Choice(k("options").list.toList.map(_.string))
+      case "Typed" => AskKind.Typed(namedTy("ask.kind.type", k("type").string))
       case t => bad(s"ask.kind: unknown variant $t"))
 
   /** a model's JSON text to a `Problem`; an error says where */
@@ -186,12 +195,15 @@ object ModelJson:
           case t => bad(s"constraints: unknown $t")), a, us)
       case "assignment" => Assignment(j("people").list.toList.map(_.string), j("items").list.toList.map(_.string),
         list(j("facts"))((f, _) => Holds(f("person").string, f("item").string, f("holds").boolean)), a, us)
-      case "subnet" => Subnet(j("address").string, j("prefix").int, a, us)
+      case "subnet" => Subnet(atom("address", Ty.Ip, j("address").string) match { case Val.VIp(x) => x; case _ => 0L }, j("prefix").int, a, us)
       case "modpow" => ModPow(big(j("base")), big(j("exponent")), big(j("modulus")), a, us)
-      case "table" => Table(list(j("columns"))((c, _) => Column(c("name").string, c("numeric").boolean)),
-        list(j("rows"))((r, _) => r.list.toList.map(_.string)), a, us)
+      case "table" =>
+        val cols = list(j("columns"))((c, i) => Column(c("name").string, namedTy(s"columns[$i].type", c("type").string)))
+        Table(cols, list(j("rows"))((r, i) => r.list.toList.zipWithIndex.map((v, k) =>
+          atom(s"rows[$i][$k]", cols.lift(k).fold(Ty.Text)(_.ty), v.string))), a, us)
       case "other" => Other(
         list(j("facts"))((f, i) => Fact(f("name").string,
-          f.field("value").filter(_ != Json.Null).map(v => quantity(s"facts[$i].value", v)), f("words").string)),
+          f.field("value").filter(_ != Json.Null).map(v => atom(s"facts[$i].value", namedTy(s"facts[$i].type", f("type").string), v.string)),
+          f("words").string)),
         list(j("links"))((l, _) => Link(l("from").string, l("to").string, l("relation").string)), a, us)
       case c => bad(s"class: unknown problem class $c")
