@@ -27,6 +27,7 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   private def sol(j: Json): Option[Val] = j match
     case Json.Num(n) => Some(if n.isWhole then Val.VInt(n.toBigInt) else Val.dec(n))
+    case Json.Str(t) if t.trim.isEmpty => None   // no answer is no hypothesis (loop39h loops-L2 "answered" "")
     case Json.Str(t) => okay.calc.Rational.parse(t.trim).map(r => if r.d == 1 then Val.VInt(r.n) else Val.VDec(r))
       .orElse(Some(Val.names(t.split(",").toList.map(_.trim))))
     case Json.Arr(xs) => Some(Val.names(xs.toList.collect { case Json.Str(t) => t }))

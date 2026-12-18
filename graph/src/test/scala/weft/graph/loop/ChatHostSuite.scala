@@ -68,3 +68,9 @@ class ChatHostSuite extends munit.FunSuite:
       case o => fail(o.toString)
     assert(checked.contains("rows[0][0]") && checked.contains("ask") && !checked.contains("columns"), checked)
     assert(!checked.contains("nowhere"), checked)                          // not a place of the model: left out
+
+  test("an empty answer is no hypothesis"):
+    val table = ModelJson.decode("""{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[1]],""" +
+      """"ask":{"what":"the sum of n","kind":{"t":"Count"}},"unused":[]}""").fold(e => fail(e), identity)
+    val host = new ChatHost((_, _, _) => ("""{"answers":[{"reason":"?","value":"","uses":[]}]}""", 1))
+    assertEquals(host.hypothesise(table), Nil)
