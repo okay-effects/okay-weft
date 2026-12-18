@@ -109,6 +109,8 @@ lazy val graph = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.P
       "io.github.okay-effects" %%% "okay-datalog" % "0.1.0", munit.value))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
+  // the loop's dates (Ty.Date) on Scala Native: java.time ported
+  .nativeSettings(libraryDependencies += "io.github.cquiroz" %%% "scala-java-time" % "2.6.0")
 
 /** THE AGENT'S DOOR to the graph: MCP tools over stdio (`weft graph mcp`), on okay-mcp */
 lazy val graphMcp = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("graph-mcp"))
