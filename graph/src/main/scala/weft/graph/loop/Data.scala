@@ -21,9 +21,13 @@ enum Ty:
   case Record(fields: scala.List[(String, Ty)])
   /** a sum with data: the object names its case under `key`, then holds the case's fields */
   case Variant(key: String, cases: scala.List[(String, Ty.Record)])
+  /** a fixed number of values, each of its own type (a JSON array of that length): a table's row */
+  case Tuple(items: scala.List[Ty])
+  /** a FIELD's type made from the values of the fields before it in its record (a dependent type, Dependent.scala) */
+  case Dep(family: Family)
 
   def atomic: Boolean = this match
-    case Many(_) | Optional(_) | Record(_) | Variant(_, _) => false
+    case Many(_) | Optional(_) | Record(_) | Variant(_, _) | Tuple(_) | Dep(_) => false
     case _ => true
   def name: String = this match
     case Qty(Some(_)) => "Qty"
@@ -31,6 +35,8 @@ enum Ty:
     case Optional(i) => s"Optional[${i.name}]"
     case Record(_) => "Record"
     case Variant(_, _) => "Variant"
+    case Tuple(is) => is.map(_.name).mkString("Tuple[", ",", "]")
+    case Dep(_) => "Dep"
     case other => other.toString
 
 object Ty:

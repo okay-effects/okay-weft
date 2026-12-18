@@ -109,9 +109,10 @@ The tree is edited and transformed by one set of tools, written once for every c
   `bottomUpAt` (the rule sees the path), `rewrite` (rules to a fixed point, with a bound on the rounds).
 - **typed**: `Typing.check(ty, v)` gives every place where a value is not of its type, with its path; `Typing.at` the type
   of a place (the value picks a variant's case); `Typing.edit/patch` refuse an edit that leaves its place not of the
-  type, and a delete of an optional field empties it. The check is LOCAL, of the place the edit touched: what was there
-  and is untouched is not checked again, since a type can be dependent (a table's cells are typed by its columns) and
-  the Scala reading back (`Typed.fromVal`) is the check of the whole. `Typing.putText` reads a physical form by the
+  type, and a delete of an optional field empties it (of a required field, it is refused). The edits of a patch are made
+  in order, then the WHOLE result is checked once against the type: a type can be dependent (§3.5: a table's cells are
+  typed by its columns), so changing a column's type refutes the cells that no longer fit, and changing it together
+  with the cells, in one patch, is accepted. `Typing.putText` reads a physical form by the
   type of its place (`parts[1].value` = `"250 ohm"`). `Typing.patchOf/putTextOf/rewriteOf/diffOf` do the same to a
   Scala value through its `Typed` (a model is edited, then read back as its class, then solved).
 
@@ -158,6 +159,32 @@ A model edits a model of a task through the same tools, in a small language (`lo
     hypothesis that names none is checked against the whole model.
 - A grammar reaches a decoder in the process (`SchemaMode`). The gateway takes grammars by name, so a model behind it
   writes the patch by the template and the strict reading refuses what is not a patch of this model.
+
+### 3.5 Dependent types (a type computed from a value)
+
+Some types are known only from a value: a table's cells are typed by its columns (`"ty": "Qty"` makes that column's cells
+quantities). A dependent type is ONE NEW CASE of the tree, self-contained, that the rest of the type system does not
+see until it is resolved (`loop/Dependent.scala`):
+
+- `Ty.Dep(family)` is the type of a FIELD, computed from the fields BEFORE it in its record (a Σ record: a dependent
+  pair, fields in order). `Family` is data, not a function, so it can be checked, shown and sent: `Fixed(ty)`,
+  `Named(at)` (the type whose name is the value at `at`: an enum or a text, `Ty.named`), `Each(over, item)` (a tuple,
+  one item per element of the list at `over`, each typed by `item` relative to that element), `ManyOf(item)`,
+  `OptionalOf(item)`. A table's rows: `Dep(ManyOf(Each(columns, Named(ty))))`.
+- `Ty.Tuple(items)` is a list of a fixed size with a type per item (the resolved row).
+- `Dep.resolve(fields, value)` turns a record's fields into plain ones against the value, and EVERY interpretation
+  resolves first, then does what it does to plain types: `Typing.check`, `Typing.at`, `Wire.toJson/fromJson` (a record
+  is read field by field, so a later field is read by the earlier ones), `Doc.describe` (the family in words).
+  Nothing else knows `Dep`: a type without it works as before, and `Typed` derivations do not change.
+- `Dep.wellFormed` refuses a family that reads a field that does not come before it.
+- The GRAMMAR binds (`G.Bind`, the monad's bind on grammars): the text of the fields before a dependent one is read as
+  their values, the family resolved on them, and the grammar goes on with the resolved type. So a cell of a `Qty`
+  column can only be written as a quantity, and a patch's `put` of a cell has the cell's own type.
+- `Table.fromVal` reads a cell written as text by its column's type; a typed cell is kept.
+
+The tests (`DependentSuite`): cells read by their column's type; the grammar binds rows to columns; `Typing.at`,
+`putText`, a column changed with its cells in one patch, a patch's grammar and its shown places (`rows[0][0] = 1 (Int)`);
+`wellFormed` and `resolve`.
 
 ## 4. Validating the model (the first step, always)
 

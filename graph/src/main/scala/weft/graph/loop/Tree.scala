@@ -266,13 +266,16 @@ object Typing:
     case Ty.Record(fs) => Ty.Record(fs.map((k, t) => k -> normal(t)))
     case Ty.Variant(key, cs) =>
       Ty.Variant(key, cs.map((n, r) => n -> Ty.Record(r.fields.map((k, t) => k -> normal(t)))))
+    case Ty.Tuple(ts) => Ty.Tuple(ts.map(normal))
     case atom => atom
 
-  /** what makes a type no type: a field or a case named twice */
+  /** what makes a type no type: a field or a case named twice; a dependent field that reads a field after it */
   def wellFormed(ty: Ty): List[String] = ty match
     case Ty.Optional(i) => wellFormed(i)
     case Ty.Many(i) => wellFormed(i)
-    case Ty.Record(fs) => twice(fs.map(_._1), "field") ++ fs.flatMap(f => wellFormed(f._2).map(e => s"${f._1}: $e"))
+    case Ty.Tuple(ts) => ts.flatMap(wellFormed)
+    case Ty.Record(fs) => twice(fs.map(_._1), "field") ++ Dep.wellFormed(fs) ++
+        fs.flatMap(f => wellFormed(f._2).map(e => s"${f._1}: $e"))
     case Ty.Variant(_, cs) => twice(cs.map(_._1), "case") ++ cs.flatMap(c => wellFormed(c._2).map(e => s"${c._1}: $e"))
     case _ => Nil
 
@@ -286,6 +289,9 @@ object Typing:
     def no(what: String) = List(s"${if here.isRoot then "the value" else here.show}: $what")
     (ty, v) match
       case (Ty.Many(i), VList(xs)) => xs.zipWithIndex.flatMap((x, n) => go(i, x, here(n)))
+      case (Ty.Tuple(ts), VList(xs)) =>
+        if ts.size != xs.size then no(s"${xs.size} items, the tuple has ${ts.size}")
+        else ts.zip(xs).zipWithIndex.flatMap { case ((t, x), n) => go(t, x, here(n)) }
       case (Ty.Optional(_), VOpt(None)) => Nil
       case (Ty.Optional(i), VOpt(Some(x))) => go(i, x, here)
       case (Ty.Record(fs), VRec(vs)) => fields(fs, vs, here)
@@ -298,7 +304,11 @@ object Typing:
       case (a, x) if a.atomic && Val.tyOf(x) == a => Nil
       case (a, x) => no(s"expected ${a.name}, found ${Tree.kind(x)}")
 
-  private def fields(fs: List[(String, Ty)], vs: List[(String, Val)], here: Path): List[String] =
+  private def fields(fs0: List[(String, Ty)], vs: List[(String, Val)], here: Path): List[String] =
+    Dep.resolve(fs0, VRec(vs)).fold(e => List(s"${if here.isRoot then "the value" else here.show}: $e"), fs =>
+      resolved(fs, vs, here))
+
+  private def resolved(fs: List[(String, Ty)], vs: List[(String, Val)], here: Path): List[String] =
     val missing = fs.collect {
       case (k, t) if !vs.exists(_._1 == k) && !t.isInstanceOf[Ty.Optional] => s"${(here / k).show}: missing" }
     val extra = vs.collect { case (k, _) if !fs.exists(_._1 == k) => s"${(here / k).show}: no such field" }
@@ -314,9 +324,14 @@ object Typing:
       case (Ty.Many(i), (s @ Step.Index(n)) :: more) => x match
         case VList(xs) => go(i, xs.lift(n).getOrElse(VOpt(None)), more, Path(here.steps :+ s))
         case _ => go(i, VOpt(None), more, Path(here.steps :+ s))
-      case (Ty.Record(fs), (s @ Step.Field(k)) :: more) => fs.find(_._1 == k) match
-        case Some((_, ft)) => go(ft, Tree.get(x, Path(List(s))).getOrElse(VOpt(None)), more, here / k)
-        case None => Left(s"${(here / k).show}: no such field")
+      case (Ty.Tuple(ts), (s @ Step.Index(n)) :: more) => ts.lift(n) match
+        case Some(it) => go(it, x match { case VList(xs) => xs.lift(n).getOrElse(VOpt(None)); case _ => VOpt(None) },
+          more, Path(here.steps :+ s))
+        case None => Left(s"${Path(here.steps :+ s).show}: the tuple has ${ts.size} items")
+      case (Ty.Record(fs0), (s @ Step.Field(k)) :: more) =>
+        Dep.resolve(fs0, x).toOption.getOrElse(fs0).find(_._1 == k) match
+          case Some((_, ft)) => go(ft, Tree.get(x, Path(List(s))).getOrElse(VOpt(None)), more, here / k)
+          case None => Left(s"${(here / k).show}: no such field")
       case (Ty.Variant(_, cs), (s @ Step.Field(k)) :: more) => x match
         case VCase(tag, _) => cs.find(_._1 == tag).toRight(s"$here: no case '$tag'").flatMap(c => go(c._2, x match
             case VCase(_, vs) => VRec(vs)
@@ -326,36 +341,26 @@ object Typing:
     go(normal(ty), Tree.normal(v), p.steps, Path.root)
 
   /** an edit, refused when its result is not a value of the type; deleting an optional field empties it instead */
-  def edit(ty0: Ty, v0: Val, e: Edit): Either[String, Val] =
+  def edit(ty: Ty, v: Val, e: Edit): Either[String, Val] = patch(ty, v, List(e))
+
+  /** THE EDITS MADE IN ORDER, THEN THE RESULT CHECKED WHOLE against the type: a patch is one change (a column's type
+   * and its cells changed together is a good patch, though neither alone is), and the places of its edits may move
+   * as it is made (a remove before them). An edit at an optional's place puts the value inside it; a delete of an
+   * optional field empties it, of a required one is refused. */
+  def patch(ty0: Ty, v0: Val, es: List[Edit]): Either[String, Val] =
     val (ty, v) = (normal(ty0), Tree.normal(v0))
-    val e2 = e match
-      case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) &&
-          at(ty, v, p).exists(_.isInstanceOf[Ty.Optional]) => Edit.Put(p, VOpt(None))
-      case Edit.Put(p, x) => at(ty, v, p) match
-        case Right(Ty.Optional(_)) if !x.isInstanceOf[VOpt] => Edit.Put(p, VOpt(Some(x)))
-        case _ => e
-      case Edit.Insert(p, x) => at(ty, v, p) match
-        case Right(Ty.Optional(_)) if !x.isInstanceOf[VOpt] => Edit.Insert(p, VOpt(Some(x)))
-        case _ => e
-      case other => other
-    // a required field is known before it goes
-    val required = e2 match
-      case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) => at(ty, v, p).toOption.toList
-      case _ => Nil
-    Tree.apply(v, e2).flatMap { r =>
-      // THE CHECK IS LOCAL: only the place the edit touched; what was there before and is untouched is not checked
-      // again (a type can be dependent, a table's cells by its columns: the Scala reading back checks that, `back`)
-      val bad = e2 match
-        case Edit.Put(p, _) => place(ty, r, p)
-        case Edit.Insert(p, _) => place(ty, r, p)
-        case Edit.Delete(p) => required.collect { case t if !t.isInstanceOf[Ty.Optional] => s"${p.show}: missing" }
-      if bad.isEmpty then Right(r) else Left(s"$e: ${bad.mkString("; ")}") }
-
-  private def place(ty: Ty, v: Val, p: Path): List[String] =
-    at(ty, v, p).fold(List(_), t => Tree.get(v, p).fold(List(_), x => go(t, x, p)))
-
-  def patch(ty: Ty, v: Val, es: List[Edit]): Either[String, Val] =
-    es.foldLeft[Either[String, Val]](Right(v))((acc, e) => acc.flatMap(edit(ty, _, e)))
+    es.foldLeft[Either[String, Val]](Right(v)) { (acc, e) => acc.flatMap { cur =>
+      def optionalAt(p: Path) = at(ty, cur, p).exists(_.isInstanceOf[Ty.Optional])
+      val made = e match
+        case Edit.Delete(p) if p.last.exists(_.isInstanceOf[Step.Field]) =>
+          if optionalAt(p) then Right(Edit.Put(p, VOpt(None))) else Left(s"${p.show}: missing")
+        case Edit.Put(p, x) if !x.isInstanceOf[VOpt] && optionalAt(p) => Right(Edit.Put(p, VOpt(Some(x))))
+        case Edit.Insert(p, x) if !x.isInstanceOf[VOpt] && optionalAt(p) => Right(Edit.Insert(p, VOpt(Some(x))))
+        case other => Right(other)
+      made.flatMap(Tree.apply(cur, _)).left.map(m => s"$e: $m") } }
+      .flatMap { r =>
+        val bad = check(ty, r)
+        if bad.isEmpty then Right(r) else Left(s"${es.mkString(", ")}: ${bad.mkString("; ")}") }
 
   /** put an atomic value given in its PHYSICAL form, read by the type of its place: `parts[1].value` = "2.2 kohm" */
   def putText(ty: Ty, v: Val, p: Path, text: String): Either[String, Val] =

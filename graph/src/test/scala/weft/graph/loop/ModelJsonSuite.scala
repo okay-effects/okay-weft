@@ -24,6 +24,10 @@ class ModelJsonSuite extends munit.FunSuite:
     samples.foreach { p =>
       val text = ModelJson.encode(p).render
       assertEquals(ModelJson.decode(text).map(_.toString), Right(p.toString), text)
+      // a value of its type, whole, and its text under its grammar
+      assertEquals(Typing.check(Problem.typed.ty, Problem.typed.toVal(p)), Nil, text)
+      val end = text.foldLeft(G.of(Problem.typed.ty))((g, c) => if g == G.Fail then G.Fail else g.d(c))
+      assert(end != G.Fail && end.nullable, s"the grammar refuses $text")
     }
 
   test("the encoding of every class is a text of the grammar"):

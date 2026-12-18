@@ -159,13 +159,16 @@ final case class Column(name: String, ty: Ty = Ty.Text):
   def numeric: Boolean = ty match { case Ty.Int | Ty.Frac | Ty.Pct | Ty.Dec | Ty.Qty(_) => true; case _ => false }
 final case class Table(columns: List[Column], rows: List[List[Val]], ask: Ask, unused: List[Unused] = Nil) extends Problem
 
-/** a table's cells are written as text and READ by their column's type (a cell is a value of its column's type) */
+/** A TABLE IS A DEPENDENT TYPE (specs/loop.md §3.5): its rows are typed by its columns — each row a tuple, one cell per
+ * column, each of the type its column names (`Family.Each`). So a cell is checked, edited, put in a patch and written
+ * under a grammar by its column's type; a cell written as text is still read by it. */
 object Table:
   given Typed[Table] = new Typed[Table]:
     private val cols = Typed.of[List[Column]]
     private val askT = Typed.of[Ask]
     private val unusedT = Typed.of[List[Unused]]
-    lazy val ty = Ty.Record(List("columns" -> cols.ty, "rows" -> Ty.Many(Ty.Many(Ty.Text)), "ask" -> askT.ty, "unused" -> unusedT.ty))
+    val rowsTy: Ty = Ty.Dep(Family.ManyOf(Family.Each(Path.root / "columns", Family.Named(Path.root / "ty"))))
+    lazy val ty = Ty.Record(List("columns" -> cols.ty, "rows" -> rowsTy, "ask" -> askT.ty, "unused" -> unusedT.ty))
     def toVal(t: Table) = Val.VRec(List("columns" -> cols.toVal(t.columns), "rows" -> Val.VList(t.rows.map(Val.VList(_))),
       "ask" -> askT.toVal(t.ask), "unused" -> unusedT.toVal(t.unused)))
     def fromVal(v: Val, path: String) = v match
@@ -175,8 +178,10 @@ object Table:
         val rows = f("rows") match
           case Val.VList(rs) => rs.zipWithIndex.map { (r, i) => r match
             case Val.VList(cells) => cells.zipWithIndex.map { (c, k) =>
-              val text = c match { case Val.VText(t) => t; case other => other.show }
-              Ty.read(columns.lift(k).fold(Ty.Text)(_.ty), text).fold(e => throw Bad(s"rows[$i][$k]: $e"), identity) }
+              val ty = columns.lift(k).fold(Ty.Text)(_.ty)
+              c match
+                case Val.VText(t) if ty != Ty.Text => Ty.read(ty, t).fold(e => throw Bad(s"rows[$i][$k]: $e"), identity)
+                case typed => typed }
             case other => throw Bad(s"rows[$i]: expected a list of cells") }
           case _ => throw Bad("rows: expected a list")
         Table(columns, rows, askT.fromVal(f("ask"), "ask"), unusedT.fromVal(f("unused"), "unused"))

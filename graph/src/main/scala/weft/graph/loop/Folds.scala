@@ -21,10 +21,15 @@ object Wire:
     case (Ty.Dec, Val.VDec(r)) => Json.Num(r.toBigDecimal)
     case (Ty.Many(i), Val.VList(xs)) => Json.Arr(xs.map(toJson(i, _)).toVector)
     case (Ty.Optional(i), Val.VOpt(x)) => x.fold(Json.Null: Json)(toJson(i, _))
-    case (Ty.Record(fs), Val.VRec(vs)) => Json.Obj(fs.map((k, t) => k -> toJson(t, vs.find(_._1 == k).map(_._2).getOrElse(Val.VOpt(None)))).toVector)
+    case (Ty.Record(fs0), Val.VRec(vs)) =>
+      val fs = Dep.resolve(fs0, v).fold(e => bad(e), identity)
+      Json.Obj(fs.map((k, t) => k -> toJson(t, vs.find(_._1 == k).map(_._2).getOrElse(Val.VOpt(None)))).toVector)
     case (Ty.Variant(key, cs), Val.VCase(tag, vs)) =>
       val r = cs.find(_._1 == tag).map(_._2).getOrElse(bad(s"no case '$tag'"))
-      Json.Obj((key -> str(tag)) +: r.fields.map((k, t) => k -> toJson(t, vs.find(_._1 == k).map(_._2).getOrElse(Val.VOpt(None)))).toVector)
+      val fs = Dep.resolve(r.fields, v).fold(e => bad(e), identity)
+      val body = fs.map((k, t) => k -> toJson(t, vs.find(_._1 == k).map(_._2).getOrElse(Val.VOpt(None))))
+      Json.Obj((key -> str(tag)) +: body.toVector)
+    case (Ty.Tuple(ts), Val.VList(xs)) => Json.Arr(ts.zip(xs).map(toJson).toVector)
     case _ => str(v.show)
 
   def fromJson(ty: Ty, j: Json, path: String): Val =
@@ -45,6 +50,11 @@ object Wire:
         case other => bad(s"$path: expected a list, found ${Json.kind(other)}")
       case Ty.Optional(i) => j match { case Json.Null => Val.VOpt(None); case _ => Val.VOpt(Some(fromJson(i, j, path))) }
       case Ty.Record(fs) => Val.VRec(fieldsOf(fs, j, path))
+      case Ty.Tuple(ts) => j match
+        case Json.Arr(xs) if xs.size == ts.size =>
+          Val.VList(ts.zip(xs).zipWithIndex.map { case ((t, x), n) => fromJson(t, x, s"$path[$n]") })
+        case Json.Arr(xs) => bad(s"$path: ${xs.size} items, the tuple has ${ts.size}")
+        case other => bad(s"$path: expected a list, found ${Json.kind(other)}")
       case Ty.Variant(key, cs) =>
         val tag = j.field(key).collect { case Json.Str(s) => s }.getOrElse(bad(s"${at(key)}: missing, the case is named here"))
         val r = cs.find(_._1 == tag).map(_._2).getOrElse(bad(s"${at(key)}: '$tag' is none of ${cs.map(_._1).mkString(", ")}"))
@@ -53,14 +63,19 @@ object Wire:
 
   private def atomic(ty: Ty, text: String, path: String): Val = Ty.read(ty, text).fold(e => bad(s"$path: $e"), identity)
 
+  /** a record's fields in order; a field of a dependent type is read by the type its family gives on the fields
+   * read before it */
   private def fieldsOf(fs: List[(String, Ty)], j: Json, path: String): List[(String, Val)] =
-    fs.map { (k, t) =>
+    fs.foldLeft(List.empty[(String, Val)]) { case (done, (k, t0)) =>
       val at = if path.isEmpty then k else s"$path.$k"
-      j.field(k) match
+      val t = t0 match
+        case Ty.Dep(f) => f.resolve(Val.VRec(done)).fold(e => bad(s"$at: $e"), identity)
+        case other => other
+      done :+ (j.field(k) match
         case Some(x) => k -> fromJson(t, x, at)
         case None => t match
           case Ty.Optional(_) => k -> Val.VOpt(None)
-          case _ => bad(s"$at: missing") }
+          case _ => bad(s"$at: missing")) }
 
 /** THE TEMPLATE a writer follows when no grammar enforces the type */
 object Doc:
@@ -75,6 +90,8 @@ object Doc:
     case Ty.Record(fs) => "{" + fs.map((k, t) => "\"" + k + "\":" + describe(t)).mkString(",") + "}"
     case Ty.Variant(key, cs) => cs.map((n, r) =>
       "{\"" + key + "\":\"" + n + "\"" + r.fields.map((k, t) => ",\"" + k + "\":" + describe(t)).mkString + "}").mkString("\n")
+    case Ty.Tuple(ts) => ts.map(describe).mkString("[", ",", "]")
+    case Ty.Dep(f) => f.describe
     case a => "\"<" + a.name + ">\""
 
 /** WHAT THE PROSE MUST HAVE SAID: the numbers and names a value holds, by path, except the parts that are the model's own

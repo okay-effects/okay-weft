@@ -6,6 +6,8 @@ package weft.graph.loop
 class LoopClassesSuite extends munit.FunSuite:
   private def run(prose: String, json: String): Either[String, String] =
     ModelJson.decode(json).flatMap { p =>
+      // every model is a value of its type, whole (a patch to it is checked so: specs/loop.md §3.3)
+      assertEquals(Typing.check(Problem.typed.ty, Problem.typed.toVal(p)), Nil, json)
       val issues = Validate.check(p, prose)
       if issues.nonEmpty then Left(issues.mkString("; ")) else Solve(p).map(_.answer.toString) }
 

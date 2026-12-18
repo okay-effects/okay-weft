@@ -31,6 +31,15 @@ object G:
     def nullable = true
     def d(c: Char): G = seq(g.d(c), this)
 
+  /** BIND, the monad's bind for a grammar: the text `g` matches is kept, and where `g` may end, the grammar of what
+   * follows is made from that text, `k(text)` (a dependent type: a table's rows by its columns). Where `g` may end and
+   * also go on, both are followed: a derivative is a set of ways. */
+  final class Bind(g: G, acc: String, k: String => G) extends G:
+    private lazy val after: G = k(acc)
+    def nullable = g.nullable && after.nullable
+    def d(c: Char): G = alt(bind(g.d(c), acc + c, k), if g.nullable then after.d(c) else Fail)
+  def bind(g: G, acc: String, k: String => G): G = if g == Fail then Fail else Bind(g, acc, k)
+
   def seq(a: G, b: G): G = (a, b) match
     case (Fail, _) | (_, Fail) => Fail
     case (Eps, x) => x
@@ -50,6 +59,11 @@ object G:
   private val num = seq(int, alt(seq(Lit("."), digits), Eps))
   // a string: no quote, backslash or control character
   private val str = seqs(List(Lit("\""), Rep(Cls(c => c != '"' && c != '\\' && c >= ' ')), Lit("\"")))
+  // a quantity: a number, then its unit (letters, digits, / ^ * · ° % µ Ω -), a space between or not; a plain number
+  // is a quantity of no unit (an amount of money)
+  private val unitChar = Cls(c => c.isLetterOrDigit || "/^*·°%µΩ-".contains(c))
+  private lazy val qty =
+    q(seq(num, alt(Eps, seq(alt(Lit(" "), Eps), seq(Cls(c => c.isLetter || "°%µΩ".contains(c)), Rep(unitChar))))))
 
   private def q(g: G): G = seqs(List(Lit("\""), g, Lit("\"")))
   private val octet = seq(digit, seq(alt(digit, Eps), alt(digit, Eps)))
@@ -67,15 +81,39 @@ object G:
     case Ty.Ip => q(ip)
     case Ty.Cidr => q(seqs(List(ip, Lit("/"), d2)))
     case Ty.Date => q(alt(seqs(List(d4, Lit("-"), d2, Lit("-"), d2)), seqs(List(d2, Lit("."), d2, Lit("."), d4))))
-    case Ty.Text | Ty.Qty(_) => str   // free text, read afterwards (a quantity by okay-calc)
+    case Ty.Text => str
+    case Ty.Qty(_) => qty   // a number and its unit (read afterwards by okay-calc)
     case Ty.Enum(os) => alts(os.map(o => Lit("\"" + o + "\"")))
     case Ty.Many(i) =>
       val g = of(i)
       seqs(List(Lit("["), alt(Lit("]"), seqs(List(g, Rep(seq(Lit(","), g)), Lit("]"))))))
     case Ty.Optional(i) => alt(Lit("null"), of(i))
-    case Ty.Record(fs) => seqs(List(Lit("{"), fields(fs, first = true), Lit("}")))
+    case Ty.Record(fs) => record("{", fs, first = true, Nil)
     case Ty.Variant(key, cs) =>
-      alts(cs.map((name, r) => seqs(List(Lit("{\"" + key + "\":\"" + name + "\""), fields(r.fields, first = false), Lit("}")))))
+      alts(cs.map((name, r) => record("{\"" + key + "\":\"" + name + "\"", r.fields, first = false, Nil)))
+    case Ty.Tuple(ts) =>
+      if ts.isEmpty then Lit("[]")
+      else
+        val items = ts.zipWithIndex.flatMap((t, i) => List(Lit(if i == 0 then "" else ","), of(t)))
+        seqs(Lit("[") :: items ::: List(Lit("]")))
+    case Ty.Dep(_) => Fail   // a dependent type is a field's, read in its record (`record`)
+
+  /** a record's fields, `open` written before them; a field of a dependent type (`Ty.Dep`) is BOUND: the text of the
+   * fields before it is read as their values (`done`, the values of earlier chunks), its family resolved on them, and
+   * the grammar goes on with the resolved type */
+  private def record(open: String, fs: List[(String, Ty)], first: Boolean, done: List[(String, Val)]): G =
+    val (plain, dep) = fs.span(f => !f._2.isInstanceOf[Ty.Dep])
+    dep match
+      case (k, Ty.Dep(fam)) :: more =>
+        bind(seq(Lit(open), fields(plain, first)), "", text =>
+          val body = text.stripPrefix("{").stripPrefix(",")
+          val json = okay.effects.json.Json.fromText("{" + body + "}")
+          scala.util.Try(Wire.fromJson(Ty.Record(plain), json, "")).toOption
+            .collect { case Val.VRec(vs) => done ++ vs }
+            .flatMap(all => fam.resolve(Val.VRec(all)).toOption
+              .map(t => record("", (k, t) :: more, first && plain.isEmpty, all)))
+            .getOrElse(Fail))
+      case _ => seqs(List(Lit(open), fields(plain, first), Lit("}")))
 
   private def fields(fs: List[(String, Ty)], first: Boolean): G =
     seqs(fs.zipWithIndex.map { case ((k, t), i) =>
