@@ -205,6 +205,29 @@ Every ask of the loop (`ChatHost`) says the types its reply may be of:
 
 A gateway that knows no `schema` ignores it and the strict reading stays the check (`LOOP_GRAMMAR=0`: asked with none).
 
+### 3.7 Onto okay-simple's shapes (the plan; step 1 done)
+
+The one tree is not ours alone: okay-simple's `shape` module (`okay.effects.shape`) already is a typed schema of a value as
+data — `Shape[P]` (decoder, encoder, form, JSON Schema, `fold` by a `ShapeAlgebra`), erased to `Schema`, derived from case
+classes (`Shape.derived`, `derivedBy(key)`, `enumeration`). It lacked what the loop needs; those were added THERE (the right
+level), not here:
+
+| the loop's | okay-simple's | state |
+|---|---|---|
+| `Ty.Bool/Int/Dec/Text/Enum/Many/Optional/Record/Variant` | `Shape`/`Schema` Bool, Integer, Number, Text, Choice, Many, Optional, Record, OneOf(key) | OneOf key added (a98bbd1+) |
+| atomic types with a physical form and a logical value (`Frac`, `Pct`, `Ip`, `Cidr`, `Date`, `Qty`) | `Shape.Scalar(kind, Form, parse, show)`, `Form` = the text's shape as data | added; `Ty.form` is the loop's one definition, the grammar a fold of it (dfce42c) |
+| `Typed[A]` by `Mirror` | `Shape.derived`, `derivedBy("class")`, `enumeration` | added; swap pending |
+| `Wire`, `Doc`, JSON Schema of a type | `Shape.decode/encode`, `JsonSchema` | swap pending (needs the two rows below) |
+| `Ty.Tuple` | a fixed-length list of different shapes | NOT in okay-simple yet |
+| `Ty.Dep(family)`, `Family` (3.5) | a record field whose shape is computed from the fields before it, the family as data | NOT in okay-simple yet |
+| `Path`, `Tree`, `Patch` (3.3, 3.4) | paths, get/put/insert/delete, diff, patch over `Json` + `Schema` | NOT in okay-simple yet; belongs there (any shape-described value is editable) |
+
+What stays in weft: the grammar fold (`G`, a derivative walk, over `Schema`/`Form`), the mentions fold (what the prose must
+have said), the solvers and the validator. Order: (1) Tuple and the dependent field in okay-simple, with the families as data;
+(2) a bridge `Ty -> Schema` so `Wire`/`Doc` are dropped; (3) `Typed` -> `Shape.derived`; (4) paths/edits/patch over `Json`+`Schema`
+in okay-simple, `Tree.scala` thin. Each step lands with the tests green; whoever edits `Ty`/`Tree` meanwhile: say so in the
+room first, the bridge is the place to keep both in step.
+
 ## 4. Validating the model (the first step, always)
 
 A validated model is the only input of the hypotheses. Three checks, each exact (no model in them):
