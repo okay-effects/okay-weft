@@ -235,7 +235,9 @@ A validated model is the only input of the hypotheses. Three checks, each exact 
 1. **Typed** — the text parses as a `Problem` under the grammar (a value of the sealed type, well-typed).
 2. **Complete against the prose** — every number and every name in the problem text is a field of the model or is listed in
    `unused` (with the words that say why); nothing in the model is absent from the text (no invented value); the `ask` is
-   present. (The numbers of the prose are found by a lexer, not a model.)
+   present. (The numbers of the prose are found by a lexer, not a model.) A NAME the writer gives (a fact's or an
+   item's `name`, a link's ends, a part's nodes) is a label, not a fact of the prose, so it is not asked of it; its
+   value is. A name that IS the prose's (a species' formula, a parent's genotype) is asked.
 3. **Consistent** — units and dimensions agree (`okay-calc`); a quantity has one place; the graph has no loose end, no
    unreachable node; ranges are non-empty; counts are integers.
 

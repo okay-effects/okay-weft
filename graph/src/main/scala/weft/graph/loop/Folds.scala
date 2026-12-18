@@ -102,6 +102,10 @@ object Mentions:
 
   def of(v: Val): List[Mention] = go(v, "")
 
+  /** a field the prose need not say: the model's own words, and a NAME as text — the label the writer gives a fact or
+   * an item ("source voltage", "R1"), mostly not in the prose; the values are what must be (specs/loop.md §4) */
+  private def free(f: (String, Val)): Boolean = meta(f._1) || (f._1 == "name" && f._2.isInstanceOf[Val.VText])
+
   private def go(v: Val, path: String): List[Mention] =
     def at(k: String) = if path.isEmpty then k else s"$path.$k"
     v match
@@ -113,5 +117,5 @@ object Mentions:
         val size = if xs.nonEmpty && xs.forall(_.isInstanceOf[Val.VText]) then List(Mention.Number(s"$path.size", xs.size.toString)) else Nil
         size ++ xs.zipWithIndex.flatMap((x, i) => go(x, s"$path[$i]"))
       case Val.VOpt(x) => x.toList.flatMap(go(_, path))
-      case Val.VRec(fs) => fs.filterNot(f => meta(f._1)).flatMap((k, x) => go(x, at(k)))
-      case Val.VCase(_, fs) => fs.filterNot(f => meta(f._1)).flatMap((k, x) => go(x, at(k)))
+      case Val.VRec(fs) => fs.filterNot(free).flatMap((k, x) => go(x, at(k)))
+      case Val.VCase(_, fs) => fs.filterNot(free).flatMap((k, x) => go(x, at(k)))

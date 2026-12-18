@@ -66,3 +66,14 @@ class ValidateSuite extends munit.FunSuite:
     assertEquals(Validate.check(ok, prose), Nil)
     val wrong = ok.copy(address = Addr(Ip4.parse("10.253.49.107").get))
     assert(Validate.check(wrong, prose).exists(_.message.contains("10.253.49.106")) && Validate.check(wrong, prose).exists(_.message.contains("107")))
+
+  test("a name the writer gives a fact or an item is not asked of the prose; its value is, and a species' formula is"):
+    val prose = "A 12 V battery drives a lamp. What is the voltage?"
+    val other = Other(List(Fact("source voltage", Some(Val.VQty(q("12 V"))), "12 V battery"),
+      Fact("lamp", None, "a lamp")), List(Link("source voltage", "lamp", "drives")), Ask("the voltage", AskKind.Index(0)))
+    assertEquals(Validate.complete(other, prose).filter(_.message.contains("name")), Nil)
+    // a value the prose never states is still refuted
+    val invented = other.copy(facts = Fact("source voltage", Some(Val.VQty(q("13 V"))), "13 V") :: other.facts.tail)
+    assert(Validate.complete(invented, prose).exists(_.message.contains("13")))
+    val r = Reaction(List(Species("N2", q("28 g/mol"), 1, Side.Reactant)), Nil, None, ask)
+    assert(Validate.complete(r, "Burn 4 g of H2.").exists(_.message.contains("'N2'")))

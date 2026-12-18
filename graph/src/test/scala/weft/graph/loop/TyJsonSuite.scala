@@ -63,9 +63,9 @@ class TyJsonSuite extends munit.FunSuite:
 
   test("the loop's asks name the types of their replies; the writer's retry may be a patch or a model"):
     var seen = List.empty[List[Ty]]
-    val good = """{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[1]],""" +
+    val good = """{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[17]],""" +
       """"ask":{"what":"the sum of n","kind":{"t":"Count"}},"unused":[]}"""
-    // the prose states no number, so the model is read and refuted: the retry may be a patch to it, or a model
+    // the model holds 17, the prose never states it: read and refuted: the retry may be a patch to it, or a model
     val host = new ChatHost((_, _, _, shape) => { seen = seen :+ shape; (good, 1) }, 1800)
     Modeller.buildTyped("a table", host.writeTyped)
     val p = ModelJson.decode(good).fold(e => fail(e), identity)
@@ -74,5 +74,5 @@ class TyJsonSuite extends munit.FunSuite:
     assertEquals(seen(1), List(PatchLang.ty(t.ty, t.toVal(p)), t.ty))
     // a hypothesis's `uses` are the model's places
     val g = G.of(ChatHost.answers(p))
-    assert(accepts(g, """{"answers":[{"value":"1","reason":"one row","uses":["rows[0][0]"]}]}"""))
+    assert(accepts(g, """{"answers":[{"value":"17","reason":"one row","uses":["rows[0][0]"]}]}"""))
     assert(!accepts(g, """{"answers":[{"value":"1","reason":"one row","uses":["rows[5]"]}]}"""))

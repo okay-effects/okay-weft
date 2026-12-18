@@ -72,7 +72,10 @@ enum Side:
 final case class Reagent(species: String, amount: Q, purity: Double = 1.0)
 
 final case class Reaction(species: List[Species], reagents: List[Reagent], yieldFraction: Option[Double], ask: Ask,
-    unused: List[Unused] = Nil) extends Problem
+    unused: List[Unused] = Nil) extends Problem:
+  // a species' name is no label: it is the formula the prose writes ("O2"), so it must be there
+  override def mentions: List[Mention] =
+    super.mentions ++ species.zipWithIndex.map((s, i) => Mention.Name(s"species[$i].name", s.name))
 
 // ---- a circuit: parts between nodes (a graph; not always series-parallel) -------------------------------------------
 
@@ -196,6 +199,9 @@ final case class Link(from: String, to: String, relation: String)
  * needs it is a signal for a new class (specs/loop.md §3) */
 final case class Other(facts: List[Fact], links: List[Link], ask: Ask, unused: List[Unused] = Nil) extends Problem:
   override def graph: Option[Graph] = Some(Graph(facts.map(_.name).toSet, links.map(l => (l.from, l.to, l.relation))))
+  // a link's ends are the facts' names, labels the writer gave: the prose need not say them either
+  override def mentions: List[Mention] = super.mentions.filterNot(m => m.kind == MentionKind.Name &&
+    m.path.startsWith("links[") && (m.path.endsWith(".from") || m.path.endsWith(".to")))
 
 // ---- an assignment: people to items one to one, facts "X is (not) the Y" --------------------------------------------
 
