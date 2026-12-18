@@ -1,37 +1,70 @@
 ---
 name: weft
-description: Run, inspect, develop and safely change language models with the Weft language (okay-weft). Use when the task is to choose or serve a model, read or write a model script, type-check, trace, compare, version or roll back a model, or to run a model without Python.
+description: Run, inspect and use language models with the Weft language (okay-weft) - choose or serve a local model, run one prompt, or hand a hard problem to the inference graph (a planner model, small models and exact tools, over a command or an MCP door). Use when the task is to run a model without Python, to serve a local model through an OpenAI-compatible API, to solve a problem with small local models and exact arithmetic, or to read a model script.
 ---
 
 # Weft
 
-Weft is a small language for running language models. Models, kernels and backends are effects and
-handlers; everything is reached through the `weft` command or the MCP server `weft serve`.
+Weft is a small language for running language models. Models, kernels and backends are effects and handlers; everything
+is reached through the `weft` command (and, for the inference graph, an MCP server).
 
-## Use
+Build once with `sbt app/compile`; then the launcher `bin/weft` (it caches the classpath). Work inside the okay-weft
+checkout, or set `WEFT_ROOT` to it.
 
-Build once with `sbt app/compile`; then the launcher `bin/weft` (it caches the classpath).
+## What works today
 
-- `weft models` lists the runnable models of the local HuggingFace cache (4-bit Qwen3, Qwen2, Qwen3.5, Qwen3.6 MoE).
+### Run and serve a model
+
+- `weft models` lists the runnable models of the local HuggingFace cache (4-bit Qwen3, Qwen2, Qwen3.5, Qwen3.6 MoE, Qwen4).
 - `weft run <model> <prompt> [--max N] [--no-think]` answers one prompt.
-- `weft serve <model> [--port N]` starts an OpenAI-compatible server (`/v1/models`, `/v1/chat/completions`,
-  streaming, tool calls, `temperature`/`top_p`/`top_k`/`seed`). Do not start a second one if it already runs.
+- `weft serve <model> [--port N]` starts an OpenAI-compatible server (`/v1/models`, `/v1/chat/completions`, streaming, tool
+  calls, `temperature`/`top_p`/`top_k`/`seed`). It is plain HTTP: there is NO MCP on this port. Do not start a second one if it
+  already runs. Behind the okay-mlx gateway the same models are named `weft/<repo>`.
 - `weft chat <model>` is the interactive shell: `/models`, `/use`, `/clear`, `/think`, `/temp`, `/tokens`, `/help`.
-- `weft bench` compares speed with mlx-scala.
+- `weft bench` compares speed with mlx-scala. `weft families` lists the model families.
+- `weft skill install [dir]` links this skill into an agent's skills directory (default `~/.agents/skills`);
+  `weft skill status` says whether it is in place.
 
-Planned, not implemented yet: `/fork`, `/check`, `/run`, `/trace`, `/compare`, `/promote`, `/rollback`, `/history`
-(the Workshop below) and the MCP door.
+### The inference graph: hand over a problem (command or MCP)
 
-## Change a model safely
+A problem is split into small steps (nodes) that small local models and exact tools carry out, level by level, with bounded
+contexts. Only short structured results come back; the whole reasoning of every node stays on disk
+(`~/.cache/weft/graphs/<run>/`) until you ask for it. Use it when a problem needs exact arithmetic, counting or a
+simulation that a model would slip on, or when you want small local models to do the reading and a machine to do the sums.
+It needs a running model endpoint (an okay-mlx gateway or `weft serve`); `ORCH_*` environment variables tune it (see SPEC §17).
 
-1. `fork` the model into a draft. Never edit the alias the agent itself runs on.
-2. `edit`, then `check` (types, shapes, laws) and `run` in the sandbox; use `trace` to debug.
-3. `compare` against the reference or the current version.
-4. `propose` makes an immutable version; `promote` switches the alias only after the gate passes.
-   Ask the user before promoting anything that adds native code.
-5. `rollback` returns an alias to an earlier version.
+Command line: `weft graph solve "<problem>"`, `weft graph plan "<problem>"` (the plan only, JSON), `weft graph run <plan.json>`,
+`weft graph show <run>`, `weft graph runs`; `--planner <endpoint> <model>` and `--exec <endpoint> <model>` choose the models,
+`--tokens N` the budget.
+
+MCP (stdio): register `bin/weft graph mcp` as an MCP server, for example
+`{"command": "/path/to/okay-weft/bin/weft", "args": ["graph", "mcp"]}`. Tools:
+
+- `graph_info` - how the graph works, the plan's JSON format, the rules the engine keeps. Read it once before writing a plan.
+- `graph_solve {problem, tokens?, wait_seconds?}` - the local planner model writes a plan, the engine runs it. Returns the
+  answer, tokens, each node's result - or a run id when it takes longer than `wait_seconds` (then `graph_status`).
+- `graph_plan {problem}` - only the plan the planner would write; read it, change it, run it with `graph_run`.
+- `graph_run {plan, problem, tokens?, wait_seconds?}` - run a plan YOU wrote (you are the orchestrator). Node kinds: derive,
+  check, merge, assume, answer (exactly one answer node, last). `how`: `model` (a small model does the goal), `calc` (the goal
+  is an exact arithmetic expression over the deps, written `$id`), `vote` (majority or median of the deps), `pick`. A plan of
+  only `calc` and `pick` nodes needs no model at all and is exact (rational arithmetic).
+- `graph_status {run}`, `graph_recall {run, node}` (the whole reasoning of one node, when a result is doubtful),
+  `graph_runs`.
+
+How to use it well: let the model read the problem and choose the formula, let `calc` do ALL the arithmetic; a node that is
+`Refuted` or `Failed` is looked into with `graph_recall` before the answer is trusted.
+
+## Not built yet (do not promise these to the user)
+
+- A Workshop: `fork`, `check`, `run` in a sandbox, `trace`, `compare`, `propose`, `promote`, `rollback` of a model
+  (design in README "Agents are part of the language"; plan in `specs/agent-door.md`).
+- An MCP door on `weft serve`, and MCP tools for running or listing models (today: only the graph door above, plus the
+  okay-mlx gateway's own `/mcp` with `status`, `lessons_*`, `workshop_create`, `workshop_jobs`).
+- The typed "loop" (a model of the task as data, hypotheses, checks, analysis; `specs/loop.md`) is in development in
+  `graph/.../loop/`; it is not on the MCP door yet.
 
 ## Rules
 
-- Draft work stays in the sandbox; never promote to fix a failing check.
+- Draft work stays in the sandbox; never promote to fix a failing check (when the Workshop exists).
 - A remote script may only use effects; do not add `extern` declarations on its behalf.
+- Never start a model server beside a running one for the same model: ask the gateway (`/admin/status`) first.

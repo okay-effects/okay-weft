@@ -79,7 +79,7 @@ scalar.
 4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to graphs.
 5. **Model library**: Llama, Qwen, Mistral, Gemma, DeepSeek-MoE, Mamba, each in tens of lines.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
-7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases, `weft serve` (OpenAI API + MCP).
+7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases (design; the Workshop is not built, see `specs/agent-door.md`), `weft serve` (OpenAI API) and the MCP door of the inference graph (`weft graph mcp`, built).
 8. **`weft` shell**: the minimal reference agent, an interactive shell whose commands are effects.
 9. **Resources and symbolic part**: `Store`, `Cache`, `Budget`, placement policy; `Logic`, `Solve`, `Constrain`.
 
@@ -89,7 +89,7 @@ Weft defines, in the same way (effects and handlers), everything an agent needs,
 on any model and can build models in Weft itself.
 
 **Weft as a model server.** `weft serve` exposes the installed models through standard doors: an
-OpenAI-compatible HTTP API and MCP. Any agent (okay-agent, opencode, Claude Code, your own) connects
+OpenAI-compatible HTTP API (MCP: today only the inference graph's door, `weft graph mcp`; the model and Workshop tools are the design below). Any agent (okay-agent, opencode, Claude Code, your own) connects
 to it, lists the models, picks one, and works. An agent written in Weft uses the same effects
 directly:
 
@@ -130,7 +130,7 @@ back, and the whole history of aliases and diffs is an append-only log.
 **The language is readable by agents.** Programs, graphs, effects and handlers are data, so an agent
 can read the standard library, type-check an edit, ask for the shape of a tensor, or explain a
 failing law without a separate toolchain. The compiler, the checker and the test runner are
-themselves effects (`Check`, `Run`), served over the same MCP door.
+themselves effects (`Check`, `Run`), served over the same MCP door (design, not built).
 
 ## `weft`: the standard minimal agent and shell
 
@@ -197,7 +197,8 @@ agent), plus the MCP door:
 - Installing the skill is linking one folder into the agent's skills directory
   (`~/.agents/skills/weft`); the skill tells the agent how to use the `weft` command and the MCP
   tools, and how to change a model safely.
-- An agent that supports MCP but not skills gets the same tools by pointing at `weft serve`.
+- An agent that supports MCP but not skills points at `weft graph mcp` for the inference graph (built); MCP tools for
+  running models and the Workshop are not built (`specs/agent-door.md`), and `weft serve` speaks only the OpenAI API.
 - An agent that supports neither can still use the OpenAI-compatible door as a plain model.
 - The `weft` command works without any agent at all; the skill is only instructions, not code.
 
@@ -265,8 +266,8 @@ Draft 0 of [SPEC.md](SPEC.md) is implemented as far as a real model on real hard
 - Neighbours (SPEC §14): `inlay/` runs okay-inlay programs on any Weft backend; `llm/` is a model run by Weft as an
   okay-llm backend.
 
-Not yet: Qwen3.5/3.6 and Qwen4, unquantized models, the Workshop (versions, promote, rollback), policies (`Decide`),
-persistent caches on disk, the C ABI and kernels beyond MLX, the MCP door.
+Not yet: unquantized models, the Workshop (versions, promote, rollback), policies (`Decide`),
+persistent caches on disk, the C ABI and kernels beyond MLX, the Workshop's MCP tools (the graph's door exists: `weft graph mcp`).
 
 ## JVM and native
 

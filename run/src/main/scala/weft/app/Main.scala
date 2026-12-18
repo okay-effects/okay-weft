@@ -71,13 +71,14 @@ object Main:
     case "serve" :: rest => Serve.main(rest.toArray)
     case "create" :: rest => Create.main(rest.toArray)
     case "chat" :: rest => Shell.main(rest.toArray)
+    case "skill" :: rest => SkillInstall.main(rest.toArray)
     case "run" :: model :: rest =>
       val max = flag(rest, "--max").map(_.toInt).getOrElse(256)
       val think = !rest.contains("--no-think")
       val prompt = rest.filterNot(a => a.startsWith("--") || flag(rest, "--max").contains(a)).mkString(" ")
       generate(resolve(model), prompt, max, think)
     case _ =>
-      System.err.println("usage: weft run <model> <prompt...> [--max N] [--no-think]\n       weft models")
+      System.err.println("usage: weft run <model> <prompt...> [--max N] [--no-think]\n       weft models\n       weft skill install")
       sys.exit(2)
 
   private def flag(args: List[String], name: String): Option[String] =
