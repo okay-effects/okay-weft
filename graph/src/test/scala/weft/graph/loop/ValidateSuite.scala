@@ -77,3 +77,9 @@ class ValidateSuite extends munit.FunSuite:
     assert(Validate.complete(invented, prose).exists(_.message.contains("13")))
     val r = Reaction(List(Species("N2", q("28 g/mol"), 1, Side.Reactant)), Nil, None, ask)
     assert(Validate.complete(r, "Burn 4 g of H2.").exists(_.message.contains("'N2'")))
+
+  test("the answer's tolerance the prose states is held by the ask"):
+    val prose = "A simply supported beam of length 3 m carries a point load of 1000 N at mid-span. Rectangular section " +
+      "20 mm wide, 40 mm high, E = 70 GPa. Maximum deflection in mm? Answer with the number (2% tolerance)."
+    val b = Beam(q("3 m"), q("1000 N"), q("20 mm"), q("40 mm"), q("70 GPa"), Ask("deflection", AskKind.Quantity("mm", 0.02)))
+    assertEquals(Validate.complete(b, prose), Nil)

@@ -115,7 +115,13 @@ object Validate:
     val lower = prose.toLowerCase
 
     val heldMonths = heldScans.filter(_._1.path.toLowerCase.contains("month")).flatMap(_._2.nums).toSet
-    def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
+    // the answer's tolerance the ask holds ("2% tolerance" as relTolerance 0.02): the prose's number is in the model
+    // (loop39r beam-L1 was refused for it, though `ask` held it)
+    val asked: Set[BigDecimal] = p.ask.kind match
+      case AskKind.Quantity(_, t) => Set(norm(BigDecimal(t)), norm(BigDecimal(t) * 100))
+      case _ => Set.empty
+    def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || asked(norm(n)) ||
+      heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
     val missing = inProse.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
