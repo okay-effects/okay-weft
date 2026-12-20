@@ -389,7 +389,7 @@ object Solve:
       case P.S(s) => Right(Val.VText(s))
       case P.NoneV => Left("the program's answer is None")
       case other => Right(Val.VText(other.toString))
-    P.run(p.python).left.map("the program fails: " + _).flatMap(d => value(d.value).map(a =>
+    P.run(p.source).left.map("the program fails: " + _).flatMap(d => value(d.value).map(a =>
       Solution(a, List(s"the program ran exactly; answer = ${a.show}") ++
         Option(d.printed.trim).filter(_.nonEmpty).map(o => s"it printed: ${o.take(200)}"))))
 

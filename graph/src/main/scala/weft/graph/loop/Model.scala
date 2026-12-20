@@ -260,11 +260,27 @@ final case class Genetics(parent1: String, parent2: String, phenotype: List[Trai
 // ---- a program the task states: what it prints, how often a statement runs -----------------------------------------
 
 /** THE PROGRAM THE TASK STATES, written in Weft's exact Python subset (`Prog`: integers of any size, `//` for integer
- * division, `for`, `while`, `if`): it sets `answer` to what the task asks (the value printed; a counter of a statement's
- * runs). Its numbers are the prose's, so a program that holds the answer itself (`answer = 45`) is refuted; running it
- * is the exact solver. A trace and a loop count are one class: the program is the model. */
-final case class Program(python: String, ask: Ask, unused: List[Unused] = Nil) extends Problem:
-  override def mentions: List[Mention] = List(Mention.Number("python", python))
+ * division, `for`, `while`, `if`), ONE LINE AN ITEM, indented with spaces (a program written as one string came on one
+ * line, its loop and its `answer` inside a comment: loop39p): it sets `answer` to what the task asks (the value
+ * printed; a counter of a statement's runs). Its numbers are the prose's, read from the CODE, comments left out (a
+ * comment may say 2^8 or "24 inclusive"), so a program that holds the answer itself (`answer = 45`) is refuted; running
+ * it is the exact solver. A trace and a loop count are one class: the program is the model. */
+final case class Program(python: List[String], ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  def source: String = python.mkString("\n")
+  /** the code without its comments (a `#` outside a string to the line's end) */
+  def code: String = python.map(Program.uncomment).mkString("\n")
+  override def mentions: List[Mention] = List(Mention.Number("python", code))
+
+object Program:
+  def uncomment(line: String): String =
+    var quote: Char = 0; var i = 0
+    while i < line.length do
+      val c = line(i)
+      if quote != 0 then { if c == '\\' then i += 1 else if c == quote then quote = 0 }
+      else if c == '"' || c == '\'' then quote = c
+      else if c == '#' then return line.substring(0, i).stripTrailing
+      i += 1
+    line
 
 object Problem:
   /** the type of a model of a task: a sum of the classes, each named by `class` (`{"class":"hashing",...}`) */

@@ -45,7 +45,7 @@ final case class Loan(principal: Q, schedule: List[RateSpan], payments: List[Pay
 final case class Table(rows: List[Row], ask: Ask)               // data analysis
 final case class Hashing(size: Int, keys: List[Int], rule: ProbeRule, ask: Ask)
 final case class Counting(length: Int, alphabet: Range, constraints: List[Constraint], ask: Ask)
-final case class Program(python: String, ask: Ask)          // a program the task states, in Weft's exact Python subset
+final case class Program(python: List[String], ask: Ask)    // a program the task states, one line an item, in Prog
 final case class Other(facts: List[Fact], relations: Graph[Fact], ask: Ask)   // the escape: a typed graph of stated facts
 ```
 
@@ -54,7 +54,8 @@ final case class Other(facts: List[Fact], relations: Graph[Fact], ask: Ask)   //
 - A model is also a GRAPH: its parts are nodes or edges with named ends (a circuit's parts connect nodes; a schedule's
   tasks are ordered by `precedes`). A validator walks the graph.
 - `Program` is a task that STATES a program (a trace: what it prints; a loop count: how often a statement runs): the
-  model is the program, written in `Prog` (exact integers, `//` for integer division) setting `answer`; running it is the
+  model is the program, written in `Prog` one line an item (a single string came on one line, the loop inside a
+  comment), setting `answer`; its numbers are read from the code, comments left out; running it is the
   exact solver. Its numbers are the prose's (a program holding the answer itself, `answer = 45`, is refuted); a program
   that does not parse or never sets `answer` is inconsistent.
 - `Other` exists so no task is refused for want of a class; a task that needs it is a signal for a new class.
