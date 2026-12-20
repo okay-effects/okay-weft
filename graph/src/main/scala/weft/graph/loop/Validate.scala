@@ -212,6 +212,9 @@ object Validate:
     case _: Beam => Nil
     case p: Projectile =>
       ensure(p.angleDegrees >= 0 && p.angleDegrees <= 90, "angleDegrees", "an angle above the horizontal is 0..90")
+    case p: Program =>
+      weft.graph.Prog.parse(p.python).left.toOption.toList.map(e => Issue(Inconsistent, "python", s"does not parse: $e")) ++
+        ensure(raw"\banswer\s*=".r.findFirstIn(p.python).nonEmpty, "python", "the program never sets `answer`")
     case m: MemoryHierarchy =>
       ensure(m.levels.nonEmpty, "levels", "at least one cache level") ++ m.levels.zipWithIndex.flatMap((l, i) =>
         ensure(l.hitRate >= 0 && l.hitRate <= 1, s"levels[$i].hitRate", "a hit rate is a fraction (0.95 for 95%)"))

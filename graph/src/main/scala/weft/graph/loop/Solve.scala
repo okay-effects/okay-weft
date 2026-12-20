@@ -41,6 +41,7 @@ object Solve:
     case p: Projectile => projectile(p)
     case m: MemoryHierarchy => memory(m)
     case g: Genetics => genetics(g)
+    case p: Program => program(p)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
   // ---- hashing ------------------------------------------------------------------------------------------------------
@@ -376,6 +377,21 @@ object Solve:
     Right(Solution(num(amat, m.ask), List(s"AMAT = t1 + miss1 (t2 + miss2 (... + memory)) = $amat s")))
 
   // ---- genetics -----------------------------------------------------------------------------------------------------
+
+  /** the program run exactly (`Prog`, within its step budget): `answer` is the answer, what it printed the evidence */
+  private def program(p: Program): Either[String, Solution] =
+    import weft.graph.Prog as P
+    def value(v: P.V): Either[String, Val] = v match
+      case P.I(n) => Right(Val.VInt(n))
+      case P.Q(n, d) => Right(Val.VFrac(okay.calc.Rational(n, d)))
+      case P.F(x) => Right(Val.dec(BigDecimal(x)))
+      case P.B(b) => Right(Val.VBool(b))
+      case P.S(s) => Right(Val.VText(s))
+      case P.NoneV => Left("the program's answer is None")
+      case other => Right(Val.VText(other.toString))
+    P.run(p.python).left.map("the program fails: " + _).flatMap(d => value(d.value).map(a =>
+      Solution(a, List(s"the program ran exactly; answer = ${a.show}") ++
+        Option(d.printed.trim).filter(_.nonEmpty).map(o => s"it printed: ${o.take(200)}"))))
 
   /** per gene the chance of the phenotype from the two parents' alleles (independent genes, complete dominance), their
    * product for one child, then a binomial over the offspring: exactly `count`, or at least */

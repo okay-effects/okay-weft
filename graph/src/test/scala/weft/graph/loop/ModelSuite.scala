@@ -51,6 +51,7 @@ class ModelSuite extends munit.FunSuite:
       Projectile(q("1 m/s"), 30, q("0 m"), q("9.81 m/s^2"), Ask("x", AskKind.Count)),
       MemoryHierarchy(Nil, q("80 ns"), Ask("x", AskKind.Count)),
       Genetics("Aa", "Aa", Nil, 1, 1, false, Ask("x", AskKind.Count)), Table(Nil, Nil, Ask("x", AskKind.Count)),
+      Program("answer = 1", Ask("x", AskKind.Count)),
       Other(Nil, Nil, Ask("x", AskKind.Count)))
     assertEquals(ms.map(_.classId).sorted, Problem.classes.sorted)
   }

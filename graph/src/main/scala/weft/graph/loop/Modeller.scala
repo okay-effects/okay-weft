@@ -29,6 +29,9 @@ object Modeller:
       "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks. " +
       "Write each value in the form of its type: a fraction as 9/16 (or a decimal), a percent with %, an address with " +
       "dots (10.0.0.1), a date as yyyy-mm-dd, a quantity with its unit (12 V); an amount of money is a plain number. " +
+      "A task that states a program (what it prints, how often a statement runs) is a \"program\": \"python\" is that " +
+      "program in Python, step by step as the task says it (// for integer division), setting answer to what is asked " +
+      "(a counter for how often a statement runs); never the answer itself. " +
       "Classes: " + Problem.classes.mkString(", ") + ". Use \"other\" only when no class fits."
 
   /** the tries: a model the validator refutes is told back as it is now (its canonical JSON), with the errors at its

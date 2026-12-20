@@ -257,6 +257,15 @@ final case class Genetics(parent1: String, parent2: String, phenotype: List[Trai
     Mention.Number("offspring", offspring.toString), Mention.Number("count", count.toString),
     Mention.Number("parents", "2"))   // a cross has two parents: "Two AaBb parents" says it, "a cross of" does not
 
+// ---- a program the task states: what it prints, how often a statement runs -----------------------------------------
+
+/** THE PROGRAM THE TASK STATES, written in Weft's exact Python subset (`Prog`: integers of any size, `//` for integer
+ * division, `for`, `while`, `if`): it sets `answer` to what the task asks (the value printed; a counter of a statement's
+ * runs). Its numbers are the prose's, so a program that holds the answer itself (`answer = 45`) is refuted; running it
+ * is the exact solver. A trace and a loop count are one class: the program is the model. */
+final case class Program(python: String, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  override def mentions: List[Mention] = List(Mention.Number("python", python))
+
 object Problem:
   /** the type of a model of a task: a sum of the classes, each named by `class` (`{"class":"hashing",...}`) */
   given typed: Typed[Problem] = Typed.deriveSum[Problem]("class", Typed.kebab)
