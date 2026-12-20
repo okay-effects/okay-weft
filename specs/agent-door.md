@@ -46,7 +46,9 @@ decide before writing. Done when: an MCP-only client lists models and gets a rep
 ### 3.2 The Workshop (fork, edit, check, run, trace, compare, propose, promote, rollback) - step 1 BUILT 2026-12-20
 `run/.../app/Workshop.scala`: content-addressed versions, aliases folded from an append-only `log.jsonl`, rollback as an event, a `Gate` hook (default open). Step 2 BUILT 2026-12-20: `Draft.scala` (a draft is a recipe as data: derive / patch / program; `check` validates without making
 anything; `run` makes the model under `local/draft-<version>`, asks it in a budgeted child process, removes it) and
-`Sandbox.scala` (a process with a time limit that kills the tree, a heap limit, an output cap). Steps 3-5 below are not built.
+`Sandbox.scala` (a process with a time limit that kills the tree, a heap limit, an output cap). Step 3 BUILT: `Compare.scala` (a suite is data; per-case pass, regressions, gains, `noWorse`). Step 4 BUILT: `Workshop.Policy`
+(chosen by the server's owner): `Standard` lets `live` take only a version whose last compare is no worse, a `program` also needs an
+owner's approval (the agent cannot approve); rollback is never gated. Step 5 (MCP tools over all this) is not built.
 Needed because: this is the point of "agents are part of the language" - an agent that can change the model it uses without
 being able to break it. Today the only way to change a model is `weft create` (derive/program/patch) from a command line, and
 okay-mlx's `workshop_create` starts such a job; there is no draft that can fail safely, no content-addressed version, no alias,

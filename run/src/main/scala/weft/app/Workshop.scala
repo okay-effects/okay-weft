@@ -18,7 +18,7 @@ import java.security.MessageDigest
  *
  * A gate decides whether an alias may move (step 4: okay-guard for new native code); here it is a function of
  * (name, from, to), and the default lets everything through. */
-final class Workshop(val root: Path, gate: Workshop.Gate = Workshop.Open):
+final class Workshop(val root: Path, policy: Workshop.Policy = Workshop.Open):
   private val versions = root.resolve("versions")
   private val logFile = root.resolve("log.jsonl")
   Files.createDirectories(versions)
@@ -55,7 +55,7 @@ final class Workshop(val root: Path, gate: Workshop.Gate = Workshop.Open):
     else if !has(id) then Left(s"unknown version `$id`")
     else
       val from = alias(name)
-      gate(name, from, id).flatMap { _ =>
+      policy.gate(this, name, from, id).flatMap { _ =>
         append("alias", by, why, "name" -> name, "id" -> id, "from" -> from.getOrElse("")); Right(()) }
 
   /** the alias back to the version it had before its last move; the move back is an event too */
@@ -63,9 +63,26 @@ final class Workshop(val root: Path, gate: Workshop.Gate = Workshop.Open):
     fold.flatMap { (_, history) => history.get(name).flatMap(_.dropRight(1).lastOption) } match
       case None => Left(s"`$name` has nothing to go back to")
       case Some(prev) =>
+        // no gate: the way back is to a version that was live, and a way back that can be refused is no way back
         val from = alias(name)
-        gate(name, from, prev).map { _ =>
-          append("rollback", by, why, "name" -> name, "id" -> prev, "from" -> from.getOrElse("")); prev }
+        append("rollback", by, why, "name" -> name, "id" -> prev, "from" -> from.getOrElse("")); Right(prev)
+
+  /** the numbers of a compare for a version (`Compare.Diff.toJson`), kept in the log: what a gate reads */
+  def report(id: String, by: String, noWorse: Boolean, summary: String): Either[String, Unit] =
+    if !has(id) then Left(s"unknown version `$id`")
+    else { append("report", by, summary, "id" -> id, "noWorse" -> noWorse.toString); Right(()) }
+
+  /** an approval of a version by someone the policy lets approve (the agent that made the draft is not one of them) */
+  def approve(id: String, by: String, why: String): Either[String, Unit] =
+    if !has(id) then Left(s"unknown version `$id`")
+    else if !policy.mayApprove(by) then Left(s"`$by` may not approve")
+    else { append("approve", by, why, "id" -> id); Right(()) }
+
+  /** the last report of a version: did it come out no worse than its reference? */
+  def lastReport(id: String): Option[Boolean] =
+    log.reverseIterator.find(e => e("kind").string == "report" && e("id").string == id).map(_("noWorse").string == "true")
+
+  def approved(id: String): Boolean = log.exists(e => e("kind").string == "approve" && e("id").string == id)
 
   /** the whole log, oldest first */
   def log: Vector[Json] =
@@ -89,9 +106,29 @@ final class Workshop(val root: Path, gate: Workshop.Gate = Workshop.Open):
     Files.writeString(logFile, line.render + "\n", UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
 
 object Workshop:
-  /** may `name` move from a version (or nowhere) to another? Left says why not */
-  type Gate = (String, Option[String], String) => Either[String, Unit]
-  val Open: Gate = (_, _, _) => Right(())
+  /** who decides what may move: `gate` says whether `name` may move from a version (or nowhere) to another (Left says why
+   * not), `mayApprove` who may approve a version. The agent never chooses its policy: the server's owner does. */
+  trait Policy:
+    def gate(w: Workshop, name: String, from: Option[String], to: String): Either[String, Unit]
+    def mayApprove(by: String): Boolean
+  object Open extends Policy:
+    def gate(w: Workshop, name: String, from: Option[String], to: String): Either[String, Unit] = Right(())
+    def mayApprove(by: String): Boolean = true
+
+  /** THE STANDARD POLICY: a protected alias (`live`) takes only a version whose last compare came out no worse than its
+   * reference, and a `program` (code that runs inside the process) also needs an owner's approval; other aliases are free,
+   * they are where drafts are kept */
+  final class Standard(owners: Set[String], protectedAliases: Set[String] = Set("live")) extends Policy:
+    def mayApprove(by: String): Boolean = owners(by)
+    def gate(w: Workshop, name: String, from: Option[String], to: String): Either[String, Unit] =
+      if !protectedAliases(name) then Right(())
+      else
+        val program = w.read(to).exists(t => scala.util.Try(okay.effects.json.Json.fromText(t)("kind").string).toOption.contains("program"))
+        w.lastReport(to) match
+          case None => Left(s"`$name` takes a version with a compare against its reference: none for `$to`")
+          case Some(false) => Left(s"the last compare of `$to` is worse than its reference")
+          case Some(true) if program && !w.approved(to) => Left(s"`$to` is a program (code): an owner's approval is needed")
+          case Some(true) => Right(())
 
   def root: Path = sys.env.get("WEFT_WORKSHOP_DIR").map(Path.of(_))
     .getOrElse(Path.of(sys.props("user.home"), ".cache", "weft", "workshop"))

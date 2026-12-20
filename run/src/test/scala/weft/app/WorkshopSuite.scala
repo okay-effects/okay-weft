@@ -3,7 +3,7 @@ package weft.app
 import java.nio.file.Files
 
 class WorkshopSuite extends munit.FunSuite:
-  private def shop(gate: Workshop.Gate = Workshop.Open) = new Workshop(Files.createTempDirectory("workshop"), gate)
+  private def shop(policy: Workshop.Policy = Workshop.Open) = new Workshop(Files.createTempDirectory("workshop"), policy)
 
   test("a version is its content: the same text is the same version, a draft leaves the live one alone") {
     val w = shop()
@@ -33,7 +33,9 @@ class WorkshopSuite extends munit.FunSuite:
   }
 
   test("unknown versions, bad names and a refusing gate change nothing") {
-    val closed: Workshop.Gate = (n, _, _) => if n == "live" then Left("owner approval needed") else Right(())
+    val closed = new Workshop.Policy:
+      def gate(w: Workshop, n: String, from: Option[String], to: String) = if n == "live" then Left("owner approval needed") else Right(())
+      def mayApprove(by: String) = false
     val w = shop(closed)
     val a = w.commit("a", None, "x").toOption.get
     assertEquals(w.commit("c", Some("0123456789abcdef"), "x"), Left("unknown parent version `0123456789abcdef`"))
@@ -50,4 +52,25 @@ class WorkshopSuite extends munit.FunSuite:
     val a = new Workshop(dir).commit("a", None, "x").toOption.get
     new Workshop(dir).point("live", a, "x", "")
     assertEquals(new Workshop(dir).alias("live"), Some(a))
+  }
+
+  test("the standard policy: live needs a compare no worse than the reference, a program also an owner's approval") {
+    val w = shop(new Workshop.Standard(Set("owner")))
+    val plain = w.commit("""{"kind":"patch","from":"x"}""", None, "agent").toOption.get
+    val code = w.commit("""{"kind":"program","from":"x"}""", None, "agent").toOption.get
+    assert(w.point("draft", plain, "agent", "keep").isRight, "a free alias takes anything")
+    assert(w.point("live", plain, "agent", "now").left.exists(_.contains("none for")))
+    w.report(plain, "agent", false, "1/3 vs 2/3")
+    assert(w.point("live", plain, "agent", "now").left.exists(_.contains("worse")))
+    w.report(plain, "agent", true, "3/3 vs 2/3")
+    assertEquals(w.point("live", plain, "agent", "passes"), Right(()))
+    w.report(code, "agent", true, "3/3 vs 2/3")
+    assert(w.point("live", code, "agent", "code").left.exists(_.contains("approval")))
+    assertEquals(w.approve(code, "agent", "I approve myself"), Left("`agent` may not approve"))
+    assertEquals(w.approve(code, "owner", "read it"), Right(()))
+    assertEquals(w.point("live", code, "agent", "code"), Right(()))
+    assertEquals(w.rollback("live", "owner", "slow"), Right(plain))
+    assertEquals(w.alias("live"), Some(plain))
+    assertEquals(w.log.map(_("kind").string).toList.filterNot(_ == "commit"),
+      List("alias", "report", "report", "alias", "report", "approve", "alias", "rollback"))
   }
