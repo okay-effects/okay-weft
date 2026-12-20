@@ -116,3 +116,13 @@ class WorkshopSuite extends munit.FunSuite:
     assert(Files.exists(hub.resolve(s"models--local--ws-$a")) && Files.exists(hub.resolve(s"models--local--ws-$c")))
     assert(Files.exists(hub.resolve("models--mlx-community--other")))
   }
+
+class Sha256Suite extends munit.FunSuite:
+  test("the same as the JDK's SHA-256, on short, block-edge and long inputs, and the known vector") {
+    def jdk(b: Array[Byte]) = java.security.MessageDigest.getInstance("SHA-256").digest(b).toSeq
+    for n <- Seq(0, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 1000, 5000) do
+      val b = Array.tabulate[Byte](n)(i => (i * 31 + n).toByte)
+      assertEquals(Sha256.digest(b).toSeq, jdk(b), s"length $n")
+    assertEquals(Sha256.digest("abc".getBytes("UTF-8")).map(x => f"${x & 0xff}%02x").mkString,
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  }

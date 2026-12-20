@@ -4,7 +4,6 @@ import okay.effects.json.Json
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, StandardOpenOption}
-import java.security.MessageDigest
 
 /** THE WORKSHOP'S STORE (README "Agents are part of the language", `specs/agent-door.md` 3.2, step 1): versions of a model's
  * source, names that point at one version, and a log nobody rewrites.
@@ -142,4 +141,4 @@ object Workshop:
   def modelOf(id: String): String = s"local/ws-$id"
 
   def digest(content: String): String =
-    MessageDigest.getInstance("SHA-256").digest(content.getBytes(UTF_8)).take(8).map(b => f"${b & 0xff}%02x").mkString
+    Sha256.digest(content.getBytes(UTF_8)).take(8).map(b => f"${b & 0xff}%02x").mkString
