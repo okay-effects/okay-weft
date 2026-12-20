@@ -72,6 +72,7 @@ object Main:
     case "create" :: rest => Create.main(rest.toArray)
     case "chat" :: rest => Shell.main(rest.toArray)
     case "skill" :: rest => SkillInstall.main(rest.toArray)
+    case "workshop" :: rest => WorkshopDoor.main(rest.toArray)
     case "run" :: model :: rest =>
       val max = flag(rest, "--max").map(_.toInt).getOrElse(256)
       val think = !rest.contains("--no-think")

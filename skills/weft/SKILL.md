@@ -54,10 +54,17 @@ MCP (stdio): register `bin/weft graph mcp` as an MCP server, for example
 How to use it well: let the model read the problem and choose the formula, let `calc` do ALL the arithmetic; a node that is
 `Refuted` or `Failed` is looked into with `graph_recall` before the answer is trusted.
 
+## The Workshop (`bin/weft workshop mcp`, stdio)
+
+Change a model without being able to break the live one. A draft is the recipe of a model as JSON (derive / patch / program); tools:
+`workshop_info` (read first), `workshop_check`, `workshop_commit` (a version = its content's hash), `workshop_run` (one question, in a child
+process with a time and heap budget), `workshop_compare` (draft vs a reference model on a suite; numbers are logged),
+`workshop_promote` (an alias moves only if the owner's gate allows: `live` needs a no-worse compare, a `program` also the owner's
+approval), `workshop_rollback`, `workshop_aliases`, `workshop_log`. You cannot approve and cannot choose the policy: the owner does,
+with `weft workshop approve <version>` and `WEFT_WORKSHOP_OWNERS`. Keep drafts under free aliases such as `try-1`.
+
 ## Not built yet (do not promise these to the user)
 
-- A Workshop: `fork`, `check`, `run` in a sandbox, `trace`, `compare`, `propose`, `promote`, `rollback` of a model
-  (design in README "Agents are part of the language"; plan in `specs/agent-door.md`).
 - An MCP door on `weft serve`. Models are listed and run through the okay-mlx gateway's `/mcp` (`models`, `model_run`,
   beside `status`, `lessons_*`, `workshop_create`, `workshop_jobs`); the graph door above is Weft's own.
 - The typed "loop" (a model of the task as data, hypotheses, checks, analysis; `specs/loop.md`) is in development in

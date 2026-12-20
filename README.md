@@ -79,7 +79,7 @@ scalar.
 4. **DSL** (Scala 3): blocks, repeated layers, parametrized architectures, compiled to graphs.
 5. **Model library**: Llama, Qwen, Mistral, Gemma, DeepSeek-MoE, Mamba, each in tens of lines.
 6. **Remote scripts**: a script plus weights (safetensors/GGUF) fetched by hash.
-7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases (design; the Workshop is not built, see `specs/agent-door.md`), `weft serve` (OpenAI API) and the MCP door of the inference graph (`weft graph mcp`, built).
+7. **Agent layer**: `Model`, `Workshop`, `Check` effects, versions and aliases (the Workshop is built as `weft workshop mcp`: versions, aliases, a log, drafts in a sandbox, compare, a gate; `Model`/`Check` as language effects are still design; see `specs/agent-door.md`), `weft serve` (OpenAI API) and the MCP door of the inference graph (`weft graph mcp`, built).
 8. **`weft` shell**: the minimal reference agent, an interactive shell whose commands are effects.
 9. **Resources and symbolic part**: `Store`, `Cache`, `Budget`, placement policy; `Logic`, `Solve`, `Constrain`.
 
@@ -89,7 +89,7 @@ Weft defines, in the same way (effects and handlers), everything an agent needs,
 on any model and can build models in Weft itself.
 
 **Weft as a model server.** `weft serve` exposes the installed models through standard doors: an
-OpenAI-compatible HTTP API (MCP: today only the inference graph's door, `weft graph mcp`; the model and Workshop tools are the design below). Any agent (okay-agent, opencode, Claude Code, your own) connects
+OpenAI-compatible HTTP API (MCP: the inference graph's door `weft graph mcp` and the Workshop's `weft workshop mcp`; model tools live in the okay-mlx gateway). Any agent (okay-agent, opencode, Claude Code, your own) connects
 to it, lists the models, picks one, and works. An agent written in Weft uses the same effects
 directly:
 
