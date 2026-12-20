@@ -61,8 +61,12 @@ object Validate:
   /** money has no dimension for okay-calc: the words a task uses for it are a plain amount */
   private val money = Set("dollar", "dollars", "usd", "$", "euro", "euros", "eur", "pln", "zloty", "zlotys", "zł", "gbp", "pound", "pounds",
     "coin", "coins", "rub", "uah", "currency", "units")
+  /** money said with a word before or after it is money too: "today's money", "real dollars", "dollars of 2020" */
+  private def isMoney(unit: String): Boolean =
+    val words = unit.trim.toLowerCase.split("[^a-z$zł]+").filter(_.nonEmpty)
+    words.nonEmpty && (words.exists(money) || words.contains("money"))
   private def dimOf(unit: String): Option[Dim] =
-    if money(unit.trim.toLowerCase) then Some(Dim.none) else Q.parse("1 " + unit).map(_.dim)
+    if isMoney(unit) then Some(Dim.none) else Q.parse("1 " + unit).map(_.dim)
   private lazy val molar = Dim.mass / Dim.amount
   private lazy val ohm = dimOf("ohm").get
   private lazy val volt = dimOf("V").get

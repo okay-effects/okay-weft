@@ -78,6 +78,12 @@ class ValidateSuite extends munit.FunSuite:
     val r = Reaction(List(Species("N2", q("28 g/mol"), 1, Side.Reactant)), Nil, None, ask)
     assert(Validate.complete(r, "Burn 4 g of H2.").exists(_.message.contains("'N2'")))
 
+  test("units a task writes as words are known: years, cm2, today's money; an unknown one is still refused"):
+    def unitIssue(u: String) = Validate.typed(Hashing(7, List(1), ProbeRule.Linear(1), 7, Ask("x", AskKind.Quantity(u, 0.01))))
+      .exists(_.path == "ask.kind.unit")
+    for u <- List("years", "cm2", "today's money", "real dollars", "N/cm2", "days") do assert(!unitIssue(u), u)
+    assert(unitIssue("furlongs"))
+
   test("the answer's tolerance the prose states is held by the ask"):
     val prose = "A simply supported beam of length 3 m carries a point load of 1000 N at mid-span. Rectangular section " +
       "20 mm wide, 40 mm high, E = 70 GPa. Maximum deflection in mm? Answer with the number (2% tolerance)."
