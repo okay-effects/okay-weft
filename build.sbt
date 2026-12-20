@@ -103,8 +103,8 @@ lazy val graph = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.P
       "okay-calc" at "https://okay-effects.github.io/okay-calc/maven"),
     resolvers += "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
     libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
-      // shapes: types as data (Form, Scalar, Schema) — 0.1.2-SNAPSHOT from ivy-local until okay-simple releases it
-      "io.github.okay-effects" %%% "okay-effects-shape" % "0.1.2-SNAPSHOT",
+      // shapes: types as data (Form, Scalar, Schema), okay-simple 0.1.1 on Pages
+      "io.github.okay-effects" %%% "okay-effects-shape" % "0.1.1",
       "io.github.okay-effects" %%% "okay-calc" % "0.1.0",
       "io.github.okay-effects" %%% "okay-datalog" % "0.1.0", munit.value))
   .jvmSettings(jvmNative)
