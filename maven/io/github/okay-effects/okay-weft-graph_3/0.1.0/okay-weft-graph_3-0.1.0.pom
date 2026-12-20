@@ -53,7 +53,7 @@
         <dependency>
             <groupId>io.github.okay-effects</groupId>
             <artifactId>okay-effects-shape_3</artifactId>
-            <version>0.1.2-SNAPSHOT</version>
+            <version>0.1.1</version>
         </dependency>
         <dependency>
             <groupId>io.github.okay-effects</groupId>
