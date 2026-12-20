@@ -45,7 +45,11 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
         .filter(u => weft.graph.loop.Path.parse(u).flatMap(Tree.get(v, _)).isRight)
       if uses.isEmpty then List("*") else ("ask" :: uses).distinct
     json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
-      a.field("value").flatMap(sol).map(x =>
+      // a value of the type asked is read by it (Wire); free text as before
+      val typed = ChatHost.valueTy(p)
+      def read(j: Json): Option[Val] =
+        if typed == Ty.Text then sol(j) else scala.util.Try(Wire.fromJson(typed, j, "")).toOption.orElse(sol(j))
+      a.field("value").flatMap(read).map(x =>
         Hypothesis(s"h${i + 1}", about(a), s"the answer is $x: ${a.field("reason").fold("")(_.string)}", Some(x))) }
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
@@ -99,8 +103,15 @@ object ChatHost:
    * model's places), a check's verdict, the analysis of refutations, an amendment that finds no fault */
   def answers(p: Problem): Ty =
     val places = Tree.nodes(Problem.typed.toVal(p)).map(_._1).filterNot(_.isRoot).map(_.show).distinct
-    Record(List("answers" -> Many(Record(List("reason" -> Text, "value" -> Text,
+    Record(List("answers" -> Many(Record(List("reason" -> Text, "value" -> valueTy(p),
       "uses" -> Many(if places.isEmpty then Text else Enum(places)))))))
+  /** the type of an answer: the one asked (`Typed`, a count, a choice), else text (a quantity with its unit, a list) -
+   * so under a grammar a value is written in its type (loop39q genetics-L3 wrote ":dec 0.0563" as text) */
+  def valueTy(p: Problem): Ty = p.ask.kind match
+    case AskKind.Typed(t) if t.atomic => t
+    case AskKind.Count | AskKind.Index(_) => Int
+    case AskKind.Choice(os) if os.nonEmpty => Enum(os)
+    case _ => Text
   val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))
   val analysis: Ty = Record(List("summary" -> Text, "causes" -> Many(Text)))
   val noFault: Ty = Record(List("fault" -> Bool))

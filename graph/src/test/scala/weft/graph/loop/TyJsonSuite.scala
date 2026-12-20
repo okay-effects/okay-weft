@@ -74,10 +74,19 @@ class TyJsonSuite extends munit.FunSuite:
     assertEquals(seen(1), List(PatchLang.ty(t.ty, t.toVal(p)), t.ty))
     // a hypothesis's `uses` are the model's places
     val g = G.of(ChatHost.answers(p))
-    assert(accepts(g, """{"answers":[{"reason":"one row","value":"17","uses":["rows[0][0]"]}]}"""))
-    assert(!accepts(g, """{"answers":[{"reason":"one row","value":"1","uses":["rows[5]"]}]}"""))
+    assert(accepts(g, """{"answers":[{"reason":"one row","value":17,"uses":["rows[0][0]"]}]}"""))
+    assert(!accepts(g, """{"answers":[{"reason":"one row","value":1,"uses":["rows[5]"]}]}"""))
 
   test("a text may carry an escaped quote, so a reason can quote the task; a bare one ends it"):
     val g = G.of(ChatHost.verdict)
     assert(accepts(g, """{"because":"the task says \"twice\"\nso 4","holds":true,"witness":""}"""))
     assert(!accepts(g, """{"because":"a \q","holds":true,"witness":""}"""))
+
+  test("a hypothesis's value is of the type asked: a decimal cannot be written as text"):
+    val p = ModelJson.decode("""{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[17]],""" +
+      """"ask":{"what":"the mean","kind":{"t":"Typed","ty":"Dec"}},"unused":[]}""").fold(e => fail(e), identity)
+    val g = G.of(ChatHost.answers(p))
+    assert(accepts(g, """{"answers":[{"reason":"one row","value":0.0563,"uses":[]}]}"""))
+    assert(!accepts(g, """{"answers":[{"reason":"one row","value":":dec 0.0563","uses":[]}]}"""))
+    val host = new ChatHost((_, _, _) => ("""{"answers":[{"reason":"r","value":0.0563,"uses":[]}]}""", 1))
+    assertEquals(host.hypothesise(p).flatMap(_.expects), List(Val.VDec(okay.calc.Rational.parse("0.0563").get)))

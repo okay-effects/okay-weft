@@ -19,6 +19,9 @@ object Solve:
     case (Ty.Int, Some(r)) => Left(s"the answer ${v.show} is not a whole number")
     case (Ty.Text, _) => Right(Val.VText(v.show))
     case (t, _) if Val.tyOf(v) == t => Right(v)
+    // an address asked as a block: the solver knows which address the question names (a broadcast), its type wins
+    // (loop39q subnet-L2/L3: "Cidr" asked, so the exact answer was refused and a model's guess taken)
+    case (Ty.Cidr, _) if v.isInstanceOf[Val.VIp] => Right(v)
     case (t, _) => Left(s"the answer ${v.show} is not ${t.name}")
 
   def apply(p: Problem): Either[String, Solution] = solve(p).flatMap(sol => p.ask.kind match
