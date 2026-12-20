@@ -238,6 +238,25 @@ object Validate:
         g.phenotype.zipWithIndex.flatMap((t, i) =>
           ensure(t.gene.length == 1 && g.parent1.toLowerCase.contains(t.gene.toLowerCase), s"phenotype[$i].gene",
             s"'${t.gene}' is not a gene letter of the parents"))
+    case n: Npv =>
+      ensure(n.flows.nonEmpty, "flows", "at least one flow") ++ ensure(n.rate > -1 && n.rate < 10, "rate", "a rate is a fraction (0.05 for 5%)")
+    case r: RealValue =>
+      ensure(r.years >= 0, "years", "the years are not negative") ++ ensure(r.nominalRate > -1 && r.nominalRate < 10, "nominalRate", "a rate is a fraction (0.05 for 5%)") ++
+        ensure(r.inflation > -1 && r.inflation < 10, "inflation", "a rate is a fraction (0.05 for 5%)")
+    case g: Growth =>
+      ensure(g.start > 0 && g.end > 0, "start", "start and end are positive") ++ ensure(g.years > 0, "years", "the years are positive")
+    case e: Eoq =>
+      ensure(e.demand > 0 && e.orderCost > 0 && e.holdingCost > 0, "demand", "demand and the costs are positive")
+    case b: Breakeven =>
+      ensure(b.price > b.variableCost, "price", "the price is above the variable cost") ++
+        ensure(b.taxRate >= 0 && b.taxRate < 1, "taxRate", "a tax rate is a fraction (0.2 for 20%)")
+    case e: Elasticity =>
+      ensure(e.oldPrice > 0 && e.newPrice >= 0, "oldPrice", "prices are positive") ++ ensure(e.quantity >= 0, "quantity", "a quantity is not negative")
+    case s: Stats =>
+      ensure(s.values.nonEmpty, "values", "at least one value")
+    case e: Equilibrium =>
+      ensure(e.demandSlope + e.supplySlope != 0, "demandSlope", "demand and supply are not parallel") ++
+        ensure(e.demandSlope >= 0 && e.supplySlope >= 0, "demandSlope", "slopes are written positive: Q = a - bP, Q = c + dP")
     case t: Table =>
       t.rows.zipWithIndex.flatMap((r, i) => ensure(r.size == t.columns.size, s"rows[$i]", s"${r.size} cells for ${t.columns.size} columns"))
     case o: Other =>

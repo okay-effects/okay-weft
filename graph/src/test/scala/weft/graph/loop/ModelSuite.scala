@@ -58,4 +58,6 @@ class ModelSuite extends munit.FunSuite:
       Stats(List(1.0), Ask("x", AskKind.Count)), Equilibrium(1, 1, 1, 1, 0, Ask("x", AskKind.Count)),
       Other(Nil, Nil, Ask("x", AskKind.Count)))
     assertEquals(ms.map(_.classId).sorted, Problem.classes.sorted)
+    // every class has a consistency check and a solver entry: none may throw (a MatchError ended a whole run, fin24)
+    ms.foreach { m => Validate.consistent(m); Solve(m) }
   }
