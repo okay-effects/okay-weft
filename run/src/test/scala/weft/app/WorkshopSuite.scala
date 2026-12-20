@@ -74,3 +74,16 @@ class WorkshopSuite extends munit.FunSuite:
     assertEquals(w.log.map(_("kind").string).toList.filterNot(_ == "commit"),
       List("alias", "report", "report", "alias", "report", "approve", "alias", "rollback"))
   }
+
+  test("an alias moves only after the version's model is made: a model that cannot be made leaves the alias where it was") {
+    var made = Vector.empty[String]
+    val w = new Workshop(Files.createTempDirectory("workshop"), Workshop.Open, (id, text) =>
+      if text.contains("bad") then Left("cannot make it") else { made :+= id; Right(()) })
+    val a = w.commit("good", None, "x").toOption.get
+    val b = w.commit("bad", None, "x").toOption.get
+    assertEquals(w.point("live", a, "x", ""), Right(()))
+    assertEquals(w.point("live", b, "x", ""), Left("cannot make it"))
+    assertEquals(w.alias("live"), Some(a))
+    assertEquals(made, Vector(a))
+    assertEquals(Workshop.modelOf(a), s"local/ws-$a")
+  }

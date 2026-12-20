@@ -18,7 +18,8 @@ import java.security.MessageDigest
  *
  * A gate decides whether an alias may move (step 4: okay-guard for new native code); here it is a function of
  * (name, from, to), and the default lets everything through. */
-final class Workshop(val root: Path, policy: Workshop.Policy = Workshop.Open):
+final class Workshop(val root: Path, policy: Workshop.Policy = Workshop.Open,
+                     materialize: (String, String) => Either[String, Unit] = (_, _) => Right(())):
   private val versions = root.resolve("versions")
   private val logFile = root.resolve("log.jsonl")
   Files.createDirectories(versions)
@@ -55,8 +56,9 @@ final class Workshop(val root: Path, policy: Workshop.Policy = Workshop.Open):
     else if !has(id) then Left(s"unknown version `$id`")
     else
       val from = alias(name)
-      policy.gate(this, name, from, id).flatMap { _ =>
-        append("alias", by, why, "name" -> name, "id" -> id, "from" -> from.getOrElse("")); Right(()) }
+      // the gate first, then the model the version stands for is made (a gateway serving the alias finds it there), then the move
+      policy.gate(this, name, from, id).flatMap(_ => materialize(id, read(id).getOrElse(""))).map { _ =>
+        append("alias", by, why, "name" -> name, "id" -> id, "from" -> from.getOrElse("")) }
 
   /** the alias back to the version it had before its last move; the move back is an event too */
   def rollback(name: String, by: String, why: String): Either[String, String] =
@@ -132,6 +134,9 @@ object Workshop:
 
   def root: Path = sys.env.get("WEFT_WORKSHOP_DIR").map(Path.of(_))
     .getOrElse(Path.of(sys.props("user.home"), ".cache", "weft", "workshop"))
+
+  /** the model a version is served as, once an alias points at it: `local/ws-<version>` (`weft/local/ws-<version>` on the gateway) */
+  def modelOf(id: String): String = s"local/ws-$id"
 
   def digest(content: String): String =
     MessageDigest.getInstance("SHA-256").digest(content.getBytes(UTF_8)).take(8).map(b => f"${b & 0xff}%02x").mkString

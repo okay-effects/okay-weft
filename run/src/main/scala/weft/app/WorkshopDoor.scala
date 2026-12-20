@@ -19,7 +19,7 @@ object WorkshopDoor:
   def policy: Workshop.Policy =
     new Workshop.Standard(sys.env.get("WEFT_WORKSHOP_OWNERS").map(_.split(',').map(_.trim).filter(_.nonEmpty).toSet).getOrElse(Set("owner")))
 
-  def shop: Workshop = new Workshop(Workshop.root, policy)
+  def shop: Workshop = new Workshop(Workshop.root, policy, Draft.keep)
 
   private def string(name: String, about: String) = name -> Json.obj("type" -> Json.Str("string"), "description" -> Json.Str(about))
   private def integer(name: String, about: String) = name -> Json.obj("type" -> Json.Str("integer"), "description" -> Json.Str(about))

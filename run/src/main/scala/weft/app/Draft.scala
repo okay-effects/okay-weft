@@ -57,25 +57,32 @@ object Draft:
     javaBin +: (Seq("--enable-native-access=ALL-UNNAMED", "-Xss16m") ++ lib ++ Seq(s"-Xmx${b.heapMb}m", "-cp",
       sys.props("java.class.path"), "weft.app.Main", "run", model, prompt, "--max", b.maxTokens.toString, "--no-think"))
 
-  /** the draft as a model for the length of `use`, in its own name; removed after it on any ending. Left: why it is not made */
-  def withModel[A](text: String, version: String)(use: String => A): Either[String, A] =
+  /** the draft made into the model `local/<name>`; Left: why not */
+  def make(text: String, name: String): Either[String, Unit] =
     val report = check(text)
     if !report.ok then Left(report.errors.mkString("; "))
-    else
-      val name = modelName(version)
-      val made = attempt {
-        val j = Json.fromText(text)
-        val from = j("from").string
-        j("kind").string match
-          case "derive" => Create.derive(name, from, j("layers").string)
-          case "patch" =>
-            val template = j.field("template").map { t =>
-              val f = Files.createTempFile("template", ".jinja"); Files.writeString(f, t.string); f }
-            Create.patch(name, from, j.field("patch").map(_.render).getOrElse("{}"), template)
-          case _ =>
-            val f = Files.createTempFile("Program", ".scala"); Files.writeString(f, j("source").string)
-            Create.program(name, from, f) }
-      made.map { _ => try use(s"local/$name") finally remove(name) }
+    else attempt {
+      val j = Json.fromText(text)
+      val from = j("from").string
+      j("kind").string match
+        case "derive" => Create.derive(name, from, j("layers").string)
+        case "patch" =>
+          val template = j.field("template").map { t =>
+            val f = Files.createTempFile("template", ".jinja"); Files.writeString(f, t.string); f }
+          Create.patch(name, from, j.field("patch").map(_.render).getOrElse("{}"), template)
+        case _ =>
+          val f = Files.createTempFile("Program", ".scala"); Files.writeString(f, j("source").string)
+          Create.program(name, from, f) }
+
+  /** the draft as a model for the length of `use`, in its own name; removed after it on any ending */
+  def withModel[A](text: String, version: String)(use: String => A): Either[String, A] =
+    val name = modelName(version)
+    make(text, name).map { _ => try use(s"local/$name") finally remove(name) }
+
+  /** a version made a model that stays (`Workshop.modelOf`), so that an alias can be served: once, whoever promotes it */
+  def keep(version: String, text: String): Either[String, Unit] =
+    val name = s"ws-$version"
+    if Files.exists(Create.target(name).resolve("config.json")) then Right(()) else make(text, name)
 
   /** the draft asked once, in its own process */
   def run(text: String, version: String, prompt: String, b: Budget = Budget(),
