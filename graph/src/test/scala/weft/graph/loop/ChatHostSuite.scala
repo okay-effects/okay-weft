@@ -74,3 +74,14 @@ class ChatHostSuite extends munit.FunSuite:
       """"ask":{"what":"the sum of n","kind":{"t":"Count"}},"unused":[]}""").fold(e => fail(e), identity)
     val host = new ChatHost((_, _, _) => ("""{"answers":[{"reason":"?","value":"","uses":[]}]}""", 1))
     assertEquals(host.hypothesise(table), Nil)
+    for v <- List("[]", "\" , \"") do
+      val h = new ChatHost((_, _, _) => (s"""{"answers":[{"reason":"?","value":$v,"uses":[]}]}""", 1))
+      assertEquals(h.hypothesise(table), Nil, v)
+
+  test("a quantity asked is answered as a number in the unit asked"):
+    val other = ModelJson.decode("""{"class":"other","facts":[],"links":[],""" +
+      """"ask":{"what":"how far, in m","kind":{"t":"Quantity","unit":"m","relTolerance":0.01}},"unused":[]}""")
+      .fold(e => fail(e), identity)
+    assertEquals(ChatHost.valueTy(other), Ty.Dec)
+    val host = new ChatHost((_, _, _) => ("""{"answers":[{"reason":"15 m/s for 2.5 s","value":37.5,"uses":[]}]}""", 1))
+    assertEquals(host.hypothesise(other).flatMap(_.expects).map(_.show), List("37.5"))

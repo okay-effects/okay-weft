@@ -25,12 +25,15 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     say(system + "\nThe JSON is one of these shapes:\n" + ModelJson.template,
       prose + (if history.nonEmpty then "\n" + history else ""), budget, shape)
 
+  /** names, the empty ones left out; none at all is no answer */
+  private def names(xs: List[String]): Option[Val] =
+    Some(xs.map(_.trim).filter(_.nonEmpty)).filter(_.nonEmpty).map(Val.names)
   private def sol(j: Json): Option[Val] = j match
     case Json.Num(n) => Some(if n.isWhole then Val.VInt(n.toBigInt) else Val.dec(n))
     case Json.Str(t) if t.trim.isEmpty => None   // no answer is no hypothesis (loop39h loops-L2 "answered" "")
     case Json.Str(t) => okay.calc.Rational.parse(t.trim).map(r => if r.d == 1 then Val.VInt(r.n) else Val.VDec(r))
-      .orElse(Some(Val.names(t.split(",").toList.map(_.trim))))
-    case Json.Arr(xs) => Some(Val.names(xs.toList.collect { case Json.Str(t) => t }))
+      .orElse(names(t.split(",").toList))
+    case Json.Arr(xs) => names(xs.toList.collect { case Json.Str(t) => t })
     case _ => None
 
   def hypothesise(p: Problem): List[Hypothesis] =
@@ -49,7 +52,8 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
       val typed = ChatHost.valueTy(p)
       def read(j: Json): Option[Val] =
         if typed == Ty.Text then sol(j) else scala.util.Try(Wire.fromJson(typed, j, "")).toOption.orElse(sol(j))
-      a.field("value").flatMap(read).map(x =>
+      // a value that shows as nothing is no answer (s12b speed-L1 was "answered" with "" after a check that held)
+      a.field("value").flatMap(read).filter(_.show.trim.nonEmpty).map(x =>
         Hypothesis(s"h${i + 1}", about(a), s"the answer is $x: ${a.field("reason").fold("")(_.string)}", Some(x))) }
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
@@ -110,6 +114,8 @@ object ChatHost:
   def valueTy(p: Problem): Ty = p.ask.kind match
     case AskKind.Typed(t) if t.atomic => t
     case AskKind.Count | AskKind.Index(_) => Int
+    // a quantity is answered as its number in the unit asked (s12b speed-L1: free text left the value empty)
+    case AskKind.Quantity(_, _) => Dec
     case AskKind.Choice(os) if os.nonEmpty => Enum(os)
     case _ => Text
   val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))
