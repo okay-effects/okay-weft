@@ -24,7 +24,11 @@ object Solve:
     case (Ty.Cidr, _) if v.isInstanceOf[Val.VIp] => Right(v)
     case (t, _) => Left(s"the answer ${v.show} is not ${t.name}")
 
-  def apply(p: Problem): Either[String, Solution] = solve(p).flatMap(sol => p.ask.kind match
+  /** a solver that cannot compute (an empty model, a number out of range) refuses; it never throws */
+  private def safely(p: Problem): Either[String, Solution] =
+    try solve(p) catch case e: RuntimeException => Left(s"the model has no answer: ${e.getClass.getSimpleName}: ${e.getMessage}")
+
+  def apply(p: Problem): Either[String, Solution] = safely(p).flatMap(sol => p.ask.kind match
     case AskKind.Typed(ty) => coerce(ty, sol.answer).map(a => sol.copy(answer = a))
     case _ => Right(sol))
 
