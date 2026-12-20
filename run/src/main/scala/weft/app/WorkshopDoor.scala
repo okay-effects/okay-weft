@@ -125,4 +125,8 @@ object WorkshopDoor:
     case "rollback" :: name :: why =>
       val who = sys.env.get("WEFT_WORKSHOP_OWNER").getOrElse("owner")
       shop.rollback(name, who, why.mkString(" ")).fold(m => { System.err.println(m); sys.exit(1) }, v => println(s"$name -> $v"))
-    case _ => System.err.println("usage: weft workshop mcp | aliases | log | approve <version> [why] | rollback <alias> [why]"); sys.exit(2)
+    case "gc" :: rest =>
+      val hours = rest.sliding(2).collectFirst { case List("--hours", n) => n.toLong }.getOrElse(24L)
+      val gone = Draft.collect(shop, hours, dry = rest.contains("--dry"))
+      println((if rest.contains("--dry") then "would remove" else "removed") + s" ${gone.size}: ${gone.mkString(" ")}")
+    case _ => System.err.println("usage: weft workshop mcp | aliases | log | approve <version> [why] | rollback <alias> [why] | gc [--hours N] [--dry]"); sys.exit(2)

@@ -3,6 +3,7 @@ package weft.app
 import okay.effects.json.Json
 
 import java.nio.file.{Files, Path}
+import scala.jdk.CollectionConverters.*
 
 /** A DRAFT (Workshop step 2): the recipe of a model as data, the text a Workshop version holds. Three kinds, the three of
  * `weft create`:
@@ -88,6 +89,26 @@ object Draft:
   def run(text: String, version: String, prompt: String, b: Budget = Budget(),
           launch: (Seq[String], Long) => Sandbox.Outcome = (c, ms) => Sandbox.run(c, ms)): Either[String, Sandbox.Outcome] =
     withModel(text, version)(model => launch(command(model, prompt, b), b.seconds * 1000L))
+
+  /** THE GARBAGE OF PROMOTIONS: the models `local/ws-<version>` no alias can reach any more (no history of an alias holds the
+   * version) and nobody made or used for `graceHours` (a gateway's session keeps its version up to 6 hours, a running
+   * process holds its files open). Returns the versions removed (or, with `dry`, the ones that would be). */
+  def collect(w: Workshop, graceHours: Long = 24, dry: Boolean = false, hub: Path = _root_.mlx.llm.Models.hubCache): Vector[String] =
+    val keep = w.reachable
+    val limit = System.currentTimeMillis() - graceHours * 3600 * 1000
+    val prefix = "models--local--ws-"
+    if !Files.isDirectory(hub) then Vector.empty
+    else
+      val dirs = Files.list(hub)
+      try dirs.iterator.asScala.toVector.filter(d => d.getFileName.toString.startsWith(prefix)).flatMap { d =>
+        val id = d.getFileName.toString.stripPrefix(prefix)
+        if keep(id) || Files.getLastModifiedTime(d).toMillis > limit then None
+        else { if !dry then rmTree(d); Some(id) } }.sorted
+      finally dirs.close()
+
+  private def rmTree(q: Path): Unit =
+    if Files.isDirectory(q) && !Files.isSymbolicLink(q) then Files.list(q).forEach(rmTree)
+    Files.deleteIfExists(q)
 
   /** the draft's model directory goes; the files it linked belong to its source and stay */
   def remove(name: String): Unit =

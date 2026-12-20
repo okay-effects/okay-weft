@@ -47,6 +47,9 @@ final class Workshop(val root: Path, policy: Workshop.Policy = Workshop.Open,
   /** where the alias points now */
   def alias(name: String): Option[String] = aliases.get(name)
 
+  /** the versions a rollback can still reach: every version in the history of an alias (the current ones included) */
+  def reachable: Set[String] = fold.map((_, history) => history.values.flatten.toSet).getOrElse(Set.empty)
+
   /** every alias and its version, folded from the log */
   def aliases: Map[String, String] = fold.map { (cur, _) => cur }.getOrElse(Map.empty)
 

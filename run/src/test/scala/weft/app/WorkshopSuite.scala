@@ -87,3 +87,32 @@ class WorkshopSuite extends munit.FunSuite:
     assertEquals(made, Vector(a))
     assertEquals(Workshop.modelOf(a), s"local/ws-$a")
   }
+
+  test("reachable: every version in an alias's history; a version rolled back from still is (it was live)") {
+    val w = shop()
+    val v = (1 to 4).map(i => w.commit(s"m$i", None, "x").toOption.get)
+    w.point("live", v(0), "o", ""); w.point("live", v(1), "o", ""); w.point("try", v(2), "o", "")
+    assertEquals(w.reachable, Set(v(0), v(1), v(2)))
+    w.rollback("live", "o", "")
+    assertEquals(w.reachable, Set(v(0), v(2)), "after a rollback the version left is no longer in the history")
+  }
+
+  test("collect: models of versions no alias reaches go after the grace time; reachable and young ones stay") {
+    val w = shop()
+    val a = w.commit("a", None, "x").toOption.get; val b = w.commit("b", None, "x").toOption.get
+    val c = w.commit("c", None, "x").toOption.get
+    w.point("live", a, "o", "")
+    val hub = Files.createTempDirectory("hub")
+    def model(id: String, ageHours: Long) =
+      val d = Files.createDirectories(hub.resolve(s"models--local--ws-$id/snapshots/main"))
+      Files.writeString(d.resolve("config.json"), "{}")
+      Files.setLastModifiedTime(hub.resolve(s"models--local--ws-$id"), java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - ageHours * 3600 * 1000))
+    model(a, 100); model(b, 100); model(c, 1)
+    Files.createDirectories(hub.resolve("models--mlx-community--other"))
+    assertEquals(Draft.collect(w, 24, dry = true, hub = hub), Vector(b))
+    assert(Files.exists(hub.resolve(s"models--local--ws-$b")), "a dry run removes nothing")
+    assertEquals(Draft.collect(w, 24, hub = hub), Vector(b))
+    assert(!Files.exists(hub.resolve(s"models--local--ws-$b")))
+    assert(Files.exists(hub.resolve(s"models--local--ws-$a")) && Files.exists(hub.resolve(s"models--local--ws-$c")))
+    assert(Files.exists(hub.resolve("models--mlx-community--other")))
+  }
