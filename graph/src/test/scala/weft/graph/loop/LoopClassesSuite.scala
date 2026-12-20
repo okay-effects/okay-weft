@@ -107,7 +107,7 @@ class LoopClassesSuite extends munit.FunSuite:
         "access time " +
       "in ns? Answer with the number (1% tolerance)."
     val json3 = """{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},""" +
-      """{"name":"L2","hitRate":0.6,"time":"12 ns"},{"name":"L3","hitRate":0.9,"time":"30 ns"}],"memory":"80 ns",""" +
+      """{"name":"L2","hitRate":0.6,"time":"12 ns"},{"name":"L3","hitRate":0.9,"time":"30 ns"}],"memoryTime":"80 ns",""" +
       askQ("average memory access time", "ns").replace("2%", "1%") + "}"
     close(run(prose3, json3), 2.36)
     val prose1 = "A memory hierarchy: an L1 cache (hit rate 0.9000, 2 ns) then main memory (80 ns). A miss goes on " +
@@ -116,7 +116,7 @@ class LoopClassesSuite extends munit.FunSuite:
         "the " +
       "number (1% tolerance)."
     close(run(prose1, """{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.9,"time":"2 ns"}],""" +
-      """"memory":"80 ns",""" + askQ("average memory access time", "ns").replace("2%", "1%") + "}"), 10.0)
+      """"memoryTime":"80 ns",""" + askQ("average memory access time", "ns").replace("2%", "1%") + "}"), 10.0)
 
   test("genetics: exactly k of n AaBb x AaBb offspring dominant for both traits"):
     def cross(n: Int, k: Int) =

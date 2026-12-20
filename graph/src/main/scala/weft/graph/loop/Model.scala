@@ -241,10 +241,10 @@ final case class Projectile(speed: Q, angleDegrees: Double, height: Q, gravity: 
 
 final case class Level(name: String, hitRate: Double, time: Q)
 
-final case class MemoryHierarchy(levels: List[Level], memory: Q, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+final case class MemoryHierarchy(levels: List[Level], memoryTime: Q, ask: Ask, unused: List[Unused] = Nil) extends Problem:
   override def mentions: List[Mention] = levels.zipWithIndex.flatMap((l, i) =>
     List(Mention.Number(s"levels[$i].hitRate", l.hitRate.toString), Mention.Number(s"levels[$i].time", l.time.text))) :+
-    Mention.Number("memory", memory.text)
+    Mention.Number("memoryTime", memoryTime.text)
 
 // ---- Mendelian genetics: two parents, independent genes, n offspring, k with a phenotype -------------------------
 

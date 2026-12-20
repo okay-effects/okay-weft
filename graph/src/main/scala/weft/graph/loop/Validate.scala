@@ -102,7 +102,7 @@ object Validate:
         want("height", p.height, Dim.length, "a height (m)") ++
         want("gravity", p.gravity, Dim.length / (Dim.time * Dim.time), "an acceleration (m/s^2)")
       case m: MemoryHierarchy =>
-        (m.levels.zipWithIndex.map((l, i) => s"levels[$i].time" -> l.time) :+ ("memory" -> m.memory))
+        (m.levels.zipWithIndex.map((l, i) => s"levels[$i].time" -> l.time) :+ ("memoryTime" -> m.memoryTime))
           .flatMap((n, q) => want(n, q, Dim.time, "a time (ns)"))
       case _ => Nil)
 

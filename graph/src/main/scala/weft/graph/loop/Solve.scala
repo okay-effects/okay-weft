@@ -489,7 +489,7 @@ object Solve:
   private def memory(m: MemoryHierarchy): Either[String, Solution] =
     if m.levels.isEmpty then return left("no cache level")
     if m.levels.exists(l => l.hitRate < 0 || l.hitRate > 1) then return left("a hit rate is not a fraction")
-    val amat = m.levels.foldRight(si(m.memory))((l, below) => si(l.time) + BigDecimal(1 - l.hitRate) * below)
+    val amat = m.levels.foldRight(si(m.memoryTime))((l, below) => si(l.time) + BigDecimal(1 - l.hitRate) * below)
     Right(Solution(num(amat, m.ask), List(s"AMAT = t1 + miss1 (t2 + miss2 (... + memory)) = $amat s")))
 
   // ---- genetics -----------------------------------------------------------------------------------------------------
