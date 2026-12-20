@@ -39,12 +39,12 @@ object Create:
       case _ => sys.error("usage: weft create derive <name> --from <repo> --layers <spec> | " +
         "weft create program <name> --from <repo> --source <File.scala> | weft create patch <name> --from <repo> [--json '{...}'] [--template <chat_template.jinja>]")
 
-  private def target(name: String): Path =
+  private[app] def target(name: String): Path =
     require(nameOk.matches(name), s"a name of letters, digits, . _ - (not $name)")
     Models.hubCache.resolve(s"models--local--$name").resolve("snapshots").resolve("main")
 
   /** the new model's directory with the source's files linked, and the source's config.json text */
-  private def start(name: String, from: String, decoderOnly: Boolean = true): (Path, String) =
+  private[app] def start(name: String, from: String, decoderOnly: Boolean = true): (Path, String) =
     val dst = target(name)
     val src = Main.resolve(from)
     val config = Files.readString(src.resolve("config.json"))
@@ -58,7 +58,7 @@ object Create:
       if f.getFileName.toString != "config.json" then Files.createSymbolicLink(dst.resolve(f.getFileName), f.toRealPath()) }
     (dst, config)
 
-  private def withKey(config: String, key: String, value: String): String =
+  private[app] def withKey(config: String, key: String, value: String): String =
     config.replaceFirst("\\{", s"{\n  \"$key\": $value,")
 
   def layerMap(spec: String, layers: Int): Vector[Int] =
@@ -114,12 +114,16 @@ object Create:
       rm(dst.getParent.getParent)
       throw e
 
-  def program(name: String, from: String, source: Path): Unit =
-    val text = Files.readString(source)
+  /** the class a program's source defines; an error in words when it reaches out or has none (nothing is compiled) */
+  def programClass(text: String): String =
     refused.find(text.contains).foreach(w => sys.error(s"the source says `$w`: a program asks effects, it does not reach out"))
-    val cls = "(?m)^\\s*(?:final\\s+)?class\\s+(\\w+)\\s*\\(\\s*\\w+\\s*:\\s*String\\s*\\)\\s+extends\\s+(?:weft\\.models\\.)?LmFamily"
+    "(?m)^\\s*(?:final\\s+)?class\\s+(\\w+)\\s*\\(\\s*\\w+\\s*:\\s*String\\s*\\)\\s+extends\\s+(?:weft\\.models\\.)?LmFamily"
       .r.findFirstMatchIn(text).map(_.group(1))
       .getOrElse(sys.error("the source needs `class <Name>(config: String) extends LmFamily`"))
+
+  def program(name: String, from: String, source: Path): Unit =
+    val text = Files.readString(source)
+    val cls = programClass(text)
     val (dst, config) = start(name, from)
     try
       Files.copy(source, dst.resolve("Program.scala"), StandardCopyOption.REPLACE_EXISTING)

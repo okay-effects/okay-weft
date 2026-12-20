@@ -1,0 +1,88 @@
+package weft.app
+
+import okay.effects.json.Json
+
+import java.nio.file.{Files, Path}
+
+/** A DRAFT (Workshop step 2): the recipe of a model as data, the text a Workshop version holds. Three kinds, the three of
+ * `weft create`:
+ *
+ *   {"kind":"derive","from":"<repo>","layers":"pairs"}
+ *   {"kind":"patch","from":"<repo>","patch":{"add_eos":[3]},"template":"<chat template text, optional>"}
+ *   {"kind":"program","from":"<repo>","source":"class X(config: String) extends weft.models.LmFamily ..."}
+ *
+ * `check` says what is wrong with a draft without making a model or touching a live one; `run` makes the draft a model
+ * under a name of its own (`local/draft-<version>`), asks it in a budgeted child process, and removes it again. */
+object Draft:
+  final case class Report(errors: List[String]):
+    def ok: Boolean = errors.isEmpty
+
+  private def attempt[A](f: => A): Either[String, A] =
+    try Right(f) catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+
+  def check(text: String): Report =
+    val parsed = attempt(Json.fromText(text))
+    parsed match
+      case Left(e) => Report(List(s"not JSON: $e"))
+      case Right(j) =>
+        val checked = for
+          kind <- attempt(j("kind").string)
+          from <- attempt(j("from").string)
+          dir <- attempt(Main.resolve(from))
+          _ <- kind match
+            case "derive" => attempt {
+              val layers = Json.fromText(Files.readString(dir.resolve("config.json")))("num_hidden_layers").int
+              Create.layerMap(j("layers").string, layers) }
+            case "patch" => attempt {
+              val config = Files.readString(dir.resolve("config.json"))
+              val p = j("patch")
+              val parsedPatch = weft.models.Patch.parse(p)
+              require(!parsedPatch.isEmpty || j.field("template").isDefined, "a patch says something: `patch` or `template`")
+              weft.models.LmFamily.parse(if parsedPatch.isEmpty then config else Create.withKey(config, "okay_patch", p.render)) }
+            case "program" => attempt(Create.programClass(j("source").string))
+            case k => Left(s"unknown kind `$k` (derive, patch, program)")
+        yield ()
+        Report(checked.left.toOption.toList)
+
+  /** a model's name for a draft: the version's id, so the same draft is the same model and two drafts never meet */
+  def modelName(version: String): String = s"draft-$version"
+
+  /** the budget of a run: seconds of time, megabytes of heap, tokens of reply */
+  final case class Budget(seconds: Int = 120, heapMb: Int = 2048, maxTokens: Int = 128)
+
+  /** what the child runs: this process's Java with native access and the MLX library it was given, its own heap, Weft's `run` */
+  def command(model: String, prompt: String, b: Budget): Seq[String] =
+    val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
+    val lib = sys.props.get("okm.lib").map(l => s"-Dokm.lib=$l").toSeq
+    javaBin +: (Seq("--enable-native-access=ALL-UNNAMED", "-Xss16m") ++ lib ++ Seq(s"-Xmx${b.heapMb}m", "-cp",
+      sys.props("java.class.path"), "weft.app.Main", "run", model, prompt, "--max", b.maxTokens.toString, "--no-think"))
+
+  /** the draft asked once, in its own process; the model it needs is made for the run and removed after it, on any ending */
+  def run(text: String, version: String, prompt: String, b: Budget = Budget(),
+          launch: (Seq[String], Long) => Sandbox.Outcome = (c, ms) => Sandbox.run(c, ms)): Either[String, Sandbox.Outcome] =
+    val report = check(text)
+    if !report.ok then Left(report.errors.mkString("; "))
+    else
+      val name = modelName(version)
+      val made = attempt {
+        val j = Json.fromText(text)
+        val from = j("from").string
+        j("kind").string match
+          case "derive" => Create.derive(name, from, j("layers").string)
+          case "patch" =>
+            val template = j.field("template").map { t =>
+              val f = Files.createTempFile("template", ".jinja"); Files.writeString(f, t.string); f }
+            Create.patch(name, from, j.field("patch").map(_.render).getOrElse("{}"), template)
+          case _ =>
+            val f = Files.createTempFile("Program", ".scala"); Files.writeString(f, j("source").string)
+            Create.program(name, from, f) }
+      made.map { _ =>
+        try launch(command(s"local/$name", prompt, b), b.seconds * 1000L) finally remove(name) }
+
+  /** the draft's model directory goes; the files it linked belong to its source and stay */
+  def remove(name: String): Unit =
+    def rm(q: Path): Unit =
+      if Files.isDirectory(q) && !Files.isSymbolicLink(q) then Files.list(q).forEach(rm)
+      Files.deleteIfExists(q)
+    val dir = Create.target(name).getParent.getParent
+    if Files.exists(dir) then rm(dir)
