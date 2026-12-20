@@ -119,3 +119,12 @@ class ProgSuite extends munit.FunSuite:
     println(f"[brute 6^8] ${(System.nanoTime() - t0) / 1e9}%.1f s: ${r.map(d => Prog.show(d._1) + " steps " + d._3)}")
     assertEquals(r.map(d => Prog.show(d._1)), Right("6806"))
   }
+
+  test("grouping as a model writes it: a method as a key, defaultdict, Counter (tq1 groupby: every query failed)") {
+    val rows = "rows = [('S', 3), ('N', 5), ('S', 4), ('E', 1)]\n"
+    assertEquals(val_(rows + "t = {}\nfor g, a in rows:\n    t[g] = t.get(g, 0) + a\nanswer = max(t, key=t.get)"), "S")
+    assertEquals(val_(rows + "from collections import defaultdict\nt = defaultdict(int)\nfor g, a in rows:\n    t[g] += a\nanswer = t['S']"), "7")
+    assertEquals(val_(rows + "import collections\nt = collections.defaultdict(list)\nfor g, a in rows:\n    t[g].append(a)\nanswer = len(t)"), "3")
+    assertEquals(val_(rows + "from collections import Counter\nc = Counter(g for g, _ in rows)\nanswer = c.most_common(1)[0][0]"), "S")
+    assertEquals(val_("from collections import Counter\nc = Counter()\nc['x'] += 2\nanswer = c['x'] + c['y']"), "2")
+  }

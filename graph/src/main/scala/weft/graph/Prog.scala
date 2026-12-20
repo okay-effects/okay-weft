@@ -616,7 +616,8 @@ object Prog:
       case Module(m) => lib.all.getOrElse(n, throw Error(s"$m has no `$n`"))
       case Q(a, b) if n == "numerator" => I(a)
       case Q(a, b) if n == "denominator" => I(b)
-      case x => throw Error(s"${typeName(x)} has no attribute `$n`")
+      // a method named, not called (`max(t, key=t.get)`): the bound method is the value
+      case x => lib.bound(x, n).getOrElse(throw Error(s"${typeName(x)} has no attribute `$n`"))
 
     /** a method of a value: a function bound to it (a list's `append` returns the new list, and the name it was called on is assigned) */
     private def method(obj: V, n: String, target: Expr, env: Env): V = obj match
@@ -652,7 +653,8 @@ object Prog:
     private def index(a: V, i: V): V = a match
       case L(xs, _) => xs(norm(i, xs.length))
       case S(s) => S(s(norm(i, s.length)).toString)
-      case D(m) => m.getOrElse(i, throw Error(s"key $i not found"))
+      // a defaultdict / Counter is a map with a default (Map.withDefault): its missing key gives the default
+      case D(m) => try m(i) catch case _: NoSuchElementException => throw Error(s"key $i not found")
       case x => throw Error(s"${typeName(x)} cannot be indexed")
 
     private def slice(a: V, lo: Option[V], hi: Option[V], st: Option[V]): V =

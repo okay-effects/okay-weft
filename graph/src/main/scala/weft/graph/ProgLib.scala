@@ -133,7 +133,11 @@ final class Lib(m: Machine):
 
   val all: Map[String, V] = Map(
     "math" -> Module("math"), "itertools" -> Module("itertools"), "functools" -> Module("functools"),
-    "fractions" -> Module("fractions"), "statistics" -> Module("statistics"),
+    "fractions" -> Module("fractions"), "statistics" -> Module("statistics"), "collections" -> Module("collections"),
+    // collections: a dict with a default made by the factory (`defaultdict(int)`), a count of each item (`Counter`)
+    b("defaultdict")(a => D(a.headOption.fold(Map.empty[V, V])(f => Map.empty[V, V].withDefault(_ => m.apply(f, Nil))))),
+    b("Counter")(a => D((if a.isEmpty then Map.empty[V, V] else seq(a.head).groupBy(identity).map((k, v) => k -> (I(v.length): V)))
+      .withDefaultValue(I(0)))),
     b("print")(a0 => { val (a, o) = kws(a0); m.out += a.map(Prog.show).mkString(o.get("sep").map(Prog.show).getOrElse(" ")); NoneV }),
     b("len")(a => a.head match
       case L(x, _) => I(x.length); case S(s) => I(s.length); case D(d) => I(d.size); case St(s) => I(s.size)
@@ -152,11 +156,11 @@ final class Lib(m: Machine):
     b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case x => I(int(x).abs) }),
     b("__fmt")(a => S(format(a.head, a(1) match { case S(t) => t; case _ => "" }))), b("format")(a => S(format(a.head, a.lift(1).map { case S(t) => t; case _ => "" }.getOrElse("")))), b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
     b("pow")(a => if a.length == 3 then I(int(a.head).modPow(int(a(1)), int(a(2)))) else m.binary("**", a.head, a(1))),
-    b("int")(a => a.head match
+    b("int")(a => if a.isEmpty then I(0) else a.head match
       case S(s) => (if a.length > 1 then scala.util.Try(BigInt(s.trim, int(a(1)).toInt)) else scala.util.Try(BigInt(s.trim))).toOption.map(I(_)).getOrElse(err(s"invalid int `$s`"))
       case F(f) => I(BigDecimal(f).toBigInt); case Q(n, d) => I(n / d); case x => I(int(x))),
-    b("float")(a => a.head match { case S(s) => F(s.trim.toDouble); case x => F(dbl(x)) }),
-    b("str")(a => S(Prog.show(a.head))), b("bool")(a => B(m.truthy(a.head))),
+    b("float")(a => if a.isEmpty then F(0) else a.head match { case S(s) => F(s.trim.toDouble); case x => F(dbl(x)) }),
+    b("str")(a => S(a.headOption.fold("")(Prog.show))), b("bool")(a => B(m.truthy(a.head))),
     b("list")(a => if a.isEmpty then L(Vector.empty) else lst(seq(a.head))),
     b("tuple")(a => if a.isEmpty then L(Vector.empty, true) else L(seq(a.head), true)),
     b("set")(a => St(if a.isEmpty then Set.empty else seq(a.head).toSet)),
@@ -218,6 +222,8 @@ final class Lib(m: Machine):
         case "get" => f(a => d.getOrElse(a.head, a.lift(1).getOrElse(NoneV)))
         case "keys" => f(_ => lst(d.keys)); case "values" => f(_ => lst(d.values))
         case "items" => f(_ => lst(d.map((k, v) => L(Vector(k, v), true)))); case "copy" => f(_ => x)
+        case "most_common" => f(a => { val s = d.toVector.sortWith((p, q) => order(p._2, q._2) > 0).map((k, v) => L(Vector(k, v), true))
+          lst(a.headOption.fold(s)(k => s.take(int(k).toInt))) })
         case _ => None
       case St(s) => n match
         case "union" => f(a => St(s ++ seq(a.head))); case "intersection" => f(a => St(s.intersect(seq(a.head).toSet)))
