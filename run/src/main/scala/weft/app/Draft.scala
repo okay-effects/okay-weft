@@ -51,12 +51,21 @@ object Draft:
   /** the budget of a run: seconds of time, megabytes of heap, tokens of reply */
   final case class Budget(seconds: Int = 120, heapMb: Int = 2048, maxTokens: Int = 128)
 
-  /** what the child runs: this process's Java with native access and the MLX library it was given, its own heap, Weft's `run` */
+  /** a `weft` launcher to run the child with, set by a host that is not a JVM with Weft's classpath (the okay-mlx gateway is a
+   * native binary): the child is then `<launcher> run <model> <prompt> ..`, its heap limited through JAVA_TOOL_OPTIONS */
+  @volatile var launcher: Option[Seq[String]] = None
+
+  /** what the child runs: this process's Java with native access and the MLX library it was given, its own heap, Weft's `run`;
+   * or the launcher a host gave */
   def command(model: String, prompt: String, b: Budget): Seq[String] =
-    val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
-    val lib = sys.props.get("okm.lib").map(l => s"-Dokm.lib=$l").toSeq
-    javaBin +: (Seq("--enable-native-access=ALL-UNNAMED", "-Xss16m") ++ lib ++ Seq(s"-Xmx${b.heapMb}m", "-cp",
-      sys.props("java.class.path"), "weft.app.Main", "run", model, prompt, "--max", b.maxTokens.toString, "--no-think"))
+    val tail = Seq("run", model, prompt, "--max", b.maxTokens.toString, "--no-think")
+    launcher match
+      case Some(l) => Seq("env", s"JAVA_TOOL_OPTIONS=-Xmx${b.heapMb}m") ++ l ++ tail
+      case None =>
+        val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
+        val lib = sys.props.get("okm.lib").map(l => s"-Dokm.lib=$l").toSeq
+        javaBin +: (Seq("--enable-native-access=ALL-UNNAMED", "-Xss16m") ++ lib ++ Seq(s"-Xmx${b.heapMb}m", "-cp",
+          sys.props("java.class.path"), "weft.app.Main") ++ tail)
 
   /** the draft made into the model `local/<name>`; Left: why not */
   def make(text: String, name: String): Either[String, Unit] =

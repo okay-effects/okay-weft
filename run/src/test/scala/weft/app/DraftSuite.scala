@@ -116,3 +116,15 @@ class CompareSuite extends munit.FunSuite:
     assert(Compare.compare("""{"kind":"derive","from":"/no/such","layers":"pairs"}""", "0000000000000000", "ref/model", suite,
       launch = (_, _) => fail("must not launch")).isLeft)
   }
+
+class LauncherSuite extends munit.FunSuite:
+  test("a host's launcher runs the child, its heap given through JAVA_TOOL_OPTIONS; without one, this JVM") {
+    val b = Draft.Budget(5, 512, 7)
+    try
+      Draft.launcher = Some(Seq("/opt/weft/bin/weft"))
+      assertEquals(Draft.command("local/m", "hi", b),
+        Seq("env", "JAVA_TOOL_OPTIONS=-Xmx512m", "/opt/weft/bin/weft", "run", "local/m", "hi", "--max", "7", "--no-think"))
+    finally Draft.launcher = None
+    val own = Draft.command("local/m", "hi", b)
+    assert(own.head.endsWith("java") && own.contains("-Xmx512m") && own.takeRight(6).head == "run", own.toString)
+  }
