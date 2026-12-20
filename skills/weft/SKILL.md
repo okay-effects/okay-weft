@@ -58,8 +58,8 @@ How to use it well: let the model read the problem and choose the formula, let `
 
 - A Workshop: `fork`, `check`, `run` in a sandbox, `trace`, `compare`, `propose`, `promote`, `rollback` of a model
   (design in README "Agents are part of the language"; plan in `specs/agent-door.md`).
-- An MCP door on `weft serve`, and MCP tools for running or listing models (today: only the graph door above, plus the
-  okay-mlx gateway's own `/mcp` with `status`, `lessons_*`, `workshop_create`, `workshop_jobs`).
+- An MCP door on `weft serve`. Models are listed and run through the okay-mlx gateway's `/mcp` (`models`, `model_run`,
+  beside `status`, `lessons_*`, `workshop_create`, `workshop_jobs`); the graph door above is Weft's own.
 - The typed "loop" (a model of the task as data, hypotheses, checks, analysis; `specs/loop.md`) is in development in
   `graph/.../loop/`; it is not on the MCP door yet.
 
