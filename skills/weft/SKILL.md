@@ -61,7 +61,7 @@ Change a model without being able to break the live one. A draft is the recipe o
 process with a time and heap budget), `workshop_compare` (draft vs a reference model on a suite; numbers are logged),
 `workshop_promote` (an alias moves only if the owner's gate allows: `live` needs a no-worse compare, a `program` also the owner's
 approval), `workshop_rollback`, `workshop_aliases`, `workshop_log`. You cannot approve and cannot choose the policy: the owner does,
-with `weft workshop approve <version>` and `WEFT_WORKSHOP_OWNERS`. Keep drafts under free aliases such as `try-1`.
+with `weft workshop approve <version>` and `WEFT_WORKSHOP_OWNERS`. Keep drafts under free aliases such as `try-1`. A promoted alias is a model name on the okay-mlx gateway: `weft/@try-1` (a session keeps the version it began with; a new session gets the new target).
 
 ## Not built yet (do not promise these to the user)
 
