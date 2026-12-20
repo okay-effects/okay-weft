@@ -36,14 +36,15 @@ list/run models through MCP. The model does not "work in Weft" as a language it 
 
 ## 3. Not built, and why each is needed
 
-### 3.1 MCP tools for models (`weft serve` or a door beside the graph's)
+### 3.1 MCP tools for models - BUILT 2026-12-18 in the okay-mlx gateway (`models`, `model_run`, `/mcp`)
 Needed because: an agent that has MCP but no shell (a desktop assistant, a sandboxed agent) cannot use `weft run`. With
 `models_list` and `model_run` it could delegate cheap sub-tasks (summaries, extraction, a second opinion) to a local model and
 keep its own context small. Design question first: okay-mlx already owns serving and has an MCP endpoint, so these tools
 belong THERE (proxied to the Weft process) or in `graph-mcp` as a second door - not as a third server. One server per concern:
 decide before writing. Done when: an MCP-only client lists models and gets a reply from one, with a token budget in the call.
 
-### 3.2 The Workshop (fork, edit, check, run, trace, compare, propose, promote, rollback)
+### 3.2 The Workshop (fork, edit, check, run, trace, compare, propose, promote, rollback) - step 1 BUILT 2026-12-20
+`run/.../app/Workshop.scala`: content-addressed versions, aliases folded from an append-only `log.jsonl`, rollback as an event, a `Gate` hook (default open). Steps 2-5 below are not built.
 Needed because: this is the point of "agents are part of the language" - an agent that can change the model it uses without
 being able to break it. Today the only way to change a model is `weft create` (derive/program/patch) from a command line, and
 okay-mlx's `workshop_create` starts such a job; there is no draft that can fail safely, no content-addressed version, no alias,
@@ -65,7 +66,7 @@ The graph door's `graph_solve` uses a planner model that writes a plan. `specs/l
 against `agentic` on both sets (loop L5), exposing it as tools would freeze an unproven shape. Keep the graph tools' names
 and arguments stable; add `loop_*` only after L5, as an addition.
 
-### 3.5 Reconnecting runs, and a live smoke of the door
+### 3.5 Reconnecting runs, and a smoke of the door - BUILT (`Fork.guarded`; `OpsSuite` drives `Ops.solve`/`Ops.plan` against a stand-in endpoint)
 Reconnection of a run to a gone fork is built (`Fork.guarded`, probed with `kill -9`). Not built: a smoke script that starts
 a stub OpenAI endpoint and drives `graph_solve`/`graph_plan` through the door, so the door is tested end to end without a model.
 
