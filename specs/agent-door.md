@@ -100,3 +100,7 @@ measurement owned by another line of work; 3.5 is cheap and should come first be
 - **Memory** decides whether a fork can start at all: with Qwen4 resident and another session's 4B on :8093 the gateway
   answers `507 no room` and the run waits. The adaptive-memory and parallel-agents lines are the ones that change this.
 - **mlx-scala**: `Port.check` (the lazy grammar mask) is in `feature/qwen4`; the orchestra's speed depends on it.
+
+## 6. The Workshop on the gateway's /mcp (2026-12-20)
+
+The nine `workshop_*` tools are also on the okay-mlx gateway's `/mcp` (`WorkshopPort`, over Weft's transport-free `WorkshopTools`), so an agent with MCP and no shell uses one server for models, lessons and the Workshop. Checked live on :8091 and promoted to :8090: commit, run (a draft asked in a child process through the native `weft` launcher, 1 s), compare (2/2 against the reference, noWorse), promote (a free alias and `live`, the gate passing a no-worse patch). Limits: a `program` draft does not compile there (no JVM classpath in a native gateway); the child's heap limit is through JAVA_TOOL_OPTIONS and does not bind the native launcher; SHA-256 is plain Scala (`Sha256`) because Scala Native has no MessageDigest. The live test left the alias `live` pointing at the test version a0a154c64b243c59 in ~/.cache/weft/workshop (the log is append-only).
