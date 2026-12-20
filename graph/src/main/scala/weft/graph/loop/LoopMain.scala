@@ -52,7 +52,10 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
       val python = a.field("python").map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
       val reading = a.field("reading").fold("")(_.string)
-      TableQuery.run(t, python).toOption.filter(_.show.trim.nonEmpty).map(x =>
+      val ran = TableQuery.run(t, python)
+      // a query that fails is no hypothesis; why is said on the run's log, so the language can grow to what is written
+      ran.left.foreach(e => System.err.println(s"[query] $e\n" + python.map("    | " + _).mkString("\n")))
+      ran.toOption.filter(_.show.trim.nonEmpty).map(x =>
         Hypothesis(s"h${i + 1}", List("ask", "columns", "rows"),
           s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
             python.mkString("\n"), Some(x))) }
