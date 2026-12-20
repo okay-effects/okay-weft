@@ -31,7 +31,7 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(num(s), Right("4"))
 
   test("loan: no interest, a payment each month"):
-    assertEquals(num(Loan(q("1200"), List(RateSpan(1, 0.0)), q("100"), Nil, 6, ask)), Right("600"))
+    assertEquals(num(Loan(q("1200"), List(RateSpan(1, 0.0)), q("100"), Nil, 6, ask.copy(what = "the balance after month 6"))), Right("600"))
 
   test("reaction: 2 H2 + O2 -> 2 H2O, 4 g H2 and 8 g O2: H2 is limiting"):
     val r = Reaction(List(Species("H2", q("2 g/mol"), 2, Side.Reactant), Species("O2", q("32 g/mol"), 1, Side.Reactant),
@@ -87,3 +87,20 @@ class SolveTypedCountSuite extends munit.FunSuite:
       Says("D", Statement.IsKnight("B", knight = true)), Says("D", Statement.IsKnight("C", knight = true))),
       Ask("How many of them are knaves?", AskKind.Typed(Ty.Int)))
     assertEquals(Solve(k).map(_.answer.show), Right("1"))
+
+class SolveGuardsSuite extends munit.FunSuite:
+  private def q(s: String) = Q.parse(s).get
+  private def loan(ask: String, unused: List[Unused] = Nil) =
+    Loan(q("5000"), List(RateSpan(1, 0.09)), q("0"), Nil, 4, Ask(ask, AskKind.Quantity("currency", 0.01)), unused)
+
+  test("a loan answers a balance, not a purchasing power or a net present value (held-out seed s12)"):
+    assert(Solve(loan("Real purchasing power after 4 years in today's money")).isLeft)
+    assert(Solve(loan("Net present value of the project")).isLeft)
+    assert(Solve(loan("What is the balance right after the payment of month 4?")).isRight)
+
+  test("a percent of the task dropped as unused is refused; one dropped for the answer's tolerance is fine"):
+    val prose = "A deposit of 5000 earns 9% a year; inflation is 4% a year. 1% tolerance."
+    val dropped = Validate.check(loan("balance", List(Unused("inflation is 4% a year", "handled outside the model"))), prose)
+    assert(dropped.exists(_.message.contains("stated figure")), dropped.toString)
+    val tol = Validate.check(loan("balance", List(Unused("1% tolerance", "the tolerance of the answer"))), prose)
+    assert(!tol.exists(_.message.contains("stated figure")), tol.toString)

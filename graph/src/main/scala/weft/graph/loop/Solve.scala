@@ -155,6 +155,10 @@ object Solve:
   // ---- loan ---------------------------------------------------------------------------------------------------------
 
   private def loan(l: Loan): Either[String, Solution] =
+    // this solver gives a balance: a question about anything else (a net present value, a real value) is another class
+    val low = l.ask.what.toLowerCase
+    if !raw"\b(balance|owe|owed|outstanding|remaining|debt|left)\b".r.findFirstIn(low).isDefined then
+      return left(s"the question '${l.ask.what}' is not the balance of a loan: this class does not answer it")
     var bal = l.principal.quantity.value.toBigDecimal
     val pay = l.monthlyPayment.quantity.value.toBigDecimal
     var facts = List(s"interest each month = balance * annualRate / 12, then the payment; a one-off is taken before the payment unless it is after the regular one")

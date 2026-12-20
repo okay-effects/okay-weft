@@ -131,8 +131,12 @@ object Validate:
       Issue(Incomplete, m.path, s"the model holds ${k.dropWhile(_ != ':').drop(1)}, the prose never states it")))
     val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase)).map(m =>
       Issue(Incomplete, m.path, s"the name '${m.text}' is not in the prose"))
+    // a percent the prose states may be dropped for the answer's tolerance or format, not as a figure of the task itself
+    val tolerance = List("toleran", "precis", "significant", "digit", "format", "round", "error", "accura")
+    val dropped = p.unused.filter(u => u.text.contains("%") && !tolerance.exists(w => u.why.toLowerCase.contains(w)))
+      .map(u => Issue(Incomplete, "unused", s"'${u.text}' is a stated figure of the task, dropped: the model has no place for it, so it cannot answer this task"))
     val vague = p.unused.filter(_.why.trim.length < 4).map(u => Issue(Incomplete, "unused", s"'${u.text}' is dropped without a reason"))
-    missing ++ opaqueMissing ++ invented ++ opaqueInvented ++ names ++ vague
+    missing ++ opaqueMissing ++ invented ++ opaqueInvented ++ names ++ vague ++ dropped
 
   // ---- consistent -------------------------------------------------------------------------------------------------
 
