@@ -17,6 +17,9 @@ class ClosedFormsSuite extends munit.FunSuite:
     near(v(Growth(120, 168.31, 5, ask("What is the compound annual growth rate, in percent?"))), 7.000482185607293)
     near(v(Growth(800, 1216.7, 3, ask("What is the total absolute increase over the period?"))), 416.7)
     near(v(Growth(120, 140.38, 4, ask("how many years does it take to DOUBLE?"))), 17.675417232609423)
+  test("a rate asked as a percent value is 0.07 for 7%, not 700% (cagr-L1-s12-1)"):
+    val r = Solve(Growth(120, 168.31, 5, Ask("compound annual growth rate, in percent", AskKind.Typed(Ty.Pct))))
+    near(r.fold(e => fail(e), _.answer.toDouble.get), 0.07000482185607293)
   test("eoq: the quantity and the minimum total cost"):
     near(v(Eoq(1200, 100, 1.5, ask("The economic order quantity (units)?"))), 400)
     near(v(Eoq(2400, 25, 2, ask("The minimum total yearly cost of ordering plus holding?"))), 489.8979485566356)

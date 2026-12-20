@@ -348,6 +348,12 @@ object Solve:
   // ---- closed forms of business, economics and statistics ---------------------------------------------------------------
 
   private def dnum(d: Double, ask: Ask): Val = Val.dec(BigDecimal(d).round(new java.math.MathContext(9)))
+  /** a figure in percent (7.0 for 7%): as the number when the answer is asked as a number, as a percent value (0.07) when asked as `Pct` */
+  private def pct(d: Double, ask: Ask, why: String*): Either[String, Solution] =
+    if d.isNaN || d.isInfinite then left("the formula has no value for these numbers")
+    else ask.kind match
+      case AskKind.Typed(Ty.Pct) => Right(Solution(Val.VPct(okay.calc.Rational.of(BigDecimal(d / 100).round(new java.math.MathContext(9)))), why.toList))
+      case _ => Right(Solution(dnum(d, ask), why.toList))
   private def has(ask: Ask, words: String*): Boolean = words.exists(ask.what.toLowerCase.contains)
   private def one(d: Double, ask: Ask, why: String*): Either[String, Solution] =
     if d.isNaN || d.isInfinite then left("the formula has no value for these numbers") else Right(Solution(dnum(d, ask), why.toList))
@@ -365,7 +371,7 @@ object Solve:
     val real = nominal / Math.pow(1 + r.inflation, r.years)
     val realRate = (1 + r.nominalRate) / (1 + r.inflation) - 1
     if has(r.ask, "purchasing power", "today's money", "real value", "worth") then one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
-    else if has(r.ask, "real rate", "real interest") then one(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
+    else if has(r.ask, "real rate", "real interest") then pct(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
     else if has(r.ask, "nominal") then one(nominal, r.ask, s"nominal value after ${r.years} years = $nominal")
     else left(s"cannot tell what '${r.ask.what}' asks of a deposit")
 
@@ -374,8 +380,8 @@ object Solve:
     val rate = Math.pow(g.end / g.start, 1 / g.years) - 1
     if has(g.ask, "double", "doubl") then one(Math.log(2) / Math.log(1 + rate), g.ask, s"yearly rate $rate; years to double = ln 2 / ln(1 + rate)")
     else if has(g.ask, "absolute", "increase", "difference") then one(g.end - g.start, g.ask, s"end - start = ${g.end - g.start}")
-    else if has(g.ask, "total growth", "total percent") then one((g.end / g.start - 1) * 100, g.ask, "total growth in percent")
-    else if has(g.ask, "growth rate", "cagr", "rate") then one(rate * 100, g.ask, s"CAGR = (end/start)^(1/years) - 1 = $rate (asked in percent)")
+    else if has(g.ask, "total growth", "total percent") then pct((g.end / g.start - 1) * 100, g.ask, "total growth in percent")
+    else if has(g.ask, "growth rate", "cagr", "rate") then pct(rate * 100, g.ask, s"CAGR = (end/start)^(1/years) - 1 = $rate (asked in percent)")
     else left(s"cannot tell what '${g.ask.what}' asks of a growth")
 
   private def eoq(e: Eoq): Either[String, Solution] =
@@ -398,7 +404,7 @@ object Solve:
     val dp = (e.newPrice - e.oldPrice) / e.oldPrice
     val q1 = e.quantity * (1 + e.elasticity * dp)
     val rev = (e.newPrice * q1) / (e.oldPrice * e.quantity) - 1
-    if has(e.ask, "revenue") then one(rev * 100, e.ask, s"quantity $q1; revenue changes by ${rev * 100} percent")
+    if has(e.ask, "revenue") then pct(rev * 100, e.ask, s"quantity $q1; revenue changes by ${rev * 100} percent")
     else if has(e.ask, "quantity") then one(q1, e.ask, s"quantity = q0 (1 + elasticity * percent change of price) = $q1")
     else left(s"cannot tell what '${e.ask.what}' asks of a demand")
 
