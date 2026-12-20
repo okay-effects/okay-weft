@@ -44,6 +44,14 @@ object Solve:
     case p: Projectile => projectile(p)
     case m: MemoryHierarchy => memory(m)
     case g: Genetics => genetics(g)
+    case n: Npv => npv(n)
+    case r: RealValue => realValue(r)
+    case g: Growth => growth(g)
+    case e: Eoq => eoq(e)
+    case b: Breakeven => breakeven(b)
+    case e: Elasticity => elasticity(e)
+    case s: Stats => stats(s)
+    case e: Equilibrium => equilibrium(e)
     case p: Program => program(p)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
@@ -332,6 +340,97 @@ object Solve:
     case _ => si
   private def si(q: Q): BigDecimal = q.quantity.value.toBigDecimal
   private def num(v: BigDecimal, ask: Ask): Val = Val.dec(inAsk(v, ask).round(new java.math.MathContext(9)))
+
+  // ---- closed forms of business, economics and statistics ---------------------------------------------------------------
+
+  private def dnum(d: Double, ask: Ask): Val = Val.dec(BigDecimal(d).round(new java.math.MathContext(9)))
+  private def has(ask: Ask, words: String*): Boolean = words.exists(ask.what.toLowerCase.contains)
+  private def one(d: Double, ask: Ask, why: String*): Either[String, Solution] =
+    if d.isNaN || d.isInfinite then left("the formula has no value for these numbers") else Right(Solution(dnum(d, ask), why.toList))
+
+  private def npv(n: Npv): Either[String, Solution] =
+    if n.rate <= -1 then return left("a discount rate of -100% or less")
+    val pv = n.flows.zipWithIndex.map((f, i) => f / Math.pow(1 + n.rate, i + 1))
+    val value = -n.outlay + pv.sum
+    if has(n.ask, "net present", "npv") then one(value, n.ask, s"NPV = -outlay + sum of flow_t / (1 + r)^t = ${value}")
+    else if has(n.ask, "present value") then one(pv.sum, n.ask, s"present value of the flows = ${pv.sum}")
+    else left(s"cannot tell what '${n.ask.what}' asks of a project")
+
+  private def realValue(r: RealValue): Either[String, Solution] =
+    val nominal = r.principal * Math.pow(1 + r.nominalRate, r.years)
+    val real = nominal / Math.pow(1 + r.inflation, r.years)
+    val realRate = (1 + r.nominalRate) / (1 + r.inflation) - 1
+    if has(r.ask, "purchasing power", "today's money", "real value", "worth") then one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
+    else if has(r.ask, "real rate", "real interest") then one(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
+    else if has(r.ask, "nominal") then one(nominal, r.ask, s"nominal value after ${r.years} years = $nominal")
+    else left(s"cannot tell what '${r.ask.what}' asks of a deposit")
+
+  private def growth(g: Growth): Either[String, Solution] =
+    if g.start <= 0 || g.end <= 0 || g.years <= 0 then return left("start, end and years must be positive")
+    val rate = Math.pow(g.end / g.start, 1 / g.years) - 1
+    if has(g.ask, "double", "doubl") then one(Math.log(2) / Math.log(1 + rate), g.ask, s"yearly rate $rate; years to double = ln 2 / ln(1 + rate)")
+    else if has(g.ask, "absolute", "increase", "difference") then one(g.end - g.start, g.ask, s"end - start = ${g.end - g.start}")
+    else if has(g.ask, "total growth", "total percent") then one((g.end / g.start - 1) * 100, g.ask, "total growth in percent")
+    else if has(g.ask, "growth rate", "cagr", "rate") then one(rate * 100, g.ask, s"CAGR = (end/start)^(1/years) - 1 = $rate (asked in percent)")
+    else left(s"cannot tell what '${g.ask.what}' asks of a growth")
+
+  private def eoq(e: Eoq): Either[String, Solution] =
+    if e.demand <= 0 || e.orderCost <= 0 || e.holdingCost <= 0 then return left("demand and costs must be positive")
+    val q = Math.sqrt(2 * e.demand * e.orderCost / e.holdingCost)
+    val total = e.demand / q * e.orderCost + q / 2 * e.holdingCost
+    if has(e.ask, "total", "minimum", "cost") then one(total, e.ask, s"Q* = $q; ordering + holding at Q* = $total")
+    else if has(e.ask, "order quantity", "eoq", "units", "how many") then one(q, e.ask, s"Q* = sqrt(2 D S / H) = $q")
+    else left(s"cannot tell what '${e.ask.what}' asks of an order policy")
+
+  private def breakeven(b: Breakeven): Either[String, Solution] =
+    val margin = b.price - b.variableCost
+    if margin <= 0 then return left("the price does not cover the variable cost")
+    if b.taxRate < 0 || b.taxRate >= 1 then return left("a tax rate is a fraction below 1")
+    val pretax = b.targetProfit / (1 - b.taxRate)
+    one((b.fixedCosts + pretax) / margin, b.ask, s"units = (fixed + target / (1 - tax)) / (price - variable) = ${(b.fixedCosts + pretax) / margin}")
+
+  private def elasticity(e: Elasticity): Either[String, Solution] =
+    if e.oldPrice == 0 then return left("the old price is zero")
+    val dp = (e.newPrice - e.oldPrice) / e.oldPrice
+    val q1 = e.quantity * (1 + e.elasticity * dp)
+    val rev = (e.newPrice * q1) / (e.oldPrice * e.quantity) - 1
+    if has(e.ask, "revenue") then one(rev * 100, e.ask, s"quantity $q1; revenue changes by ${rev * 100} percent")
+    else if has(e.ask, "quantity") then one(q1, e.ask, s"quantity = q0 (1 + elasticity * percent change of price) = $q1")
+    else left(s"cannot tell what '${e.ask.what}' asks of a demand")
+
+  private def stats(s: Stats): Either[String, Solution] =
+    val xs = s.values.sorted; val n = xs.size
+    if n == 0 then return left("no values")
+    val mean = xs.sum / n
+    val median = if n % 2 == 1 then xs(n / 2) else (xs(n / 2 - 1) + xs(n / 2)) / 2
+    def variance(d: Int) = xs.map(x => (x - mean) * (x - mean)).sum / d
+    val low = s.ask.what.toLowerCase
+    val sample = low.contains("sample") || low.contains("n - 1") || low.contains("n-1")
+    val pop = low.contains("population")
+    def sd = if n < 2 && !pop then Double.NaN else Math.sqrt(variance(if pop then n else n - 1))
+    if low.contains("standard deviation") then one(sd, s.ask, s"mean $mean; ${if pop then "population" else "sample"} standard deviation $sd")
+    else if low.contains("variance") then one(if n < 2 && !pop then Double.NaN else variance(if pop then n else n - 1), s.ask, s"mean $mean")
+    else if low.contains("median") then one(median, s.ask, s"the middle of the sorted values $median")
+    else if low.contains("mean") || low.contains("average") then one(mean, s.ask, s"sum / n = $mean")
+    else if low.contains("range") then one(xs.last - xs.head, s.ask, "max - min")
+    else if low.contains("sum") || low.contains("total") then one(xs.sum, s.ask, "the sum")
+    else if low.contains("max") then one(xs.last, s.ask, "the largest")
+    else if low.contains("min") then one(xs.head, s.ask, "the smallest")
+    else left(s"cannot tell what '${s.ask.what}' asks of the values")
+
+  private def equilibrium(e: Equilibrium): Either[String, Solution] =
+    // buyers pay P + tax where P is the sellers' price: a - b (P + t) = c + d P
+    val denom = e.demandSlope + e.supplySlope
+    if denom == 0 then return left("demand and supply are parallel")
+    val sellers = (e.demandIntercept - e.demandSlope * e.tax - e.supplyIntercept) / denom
+    val buyers = sellers + e.tax
+    val qty = e.supplyIntercept + e.supplySlope * sellers
+    val low = e.ask.what.toLowerCase
+    if low.contains("quantity") then one(qty, e.ask, s"sellers receive $sellers, buyers pay $buyers, quantity $qty")
+    else if low.contains("price") && (low.contains("seller") || low.contains("receive")) then one(sellers, e.ask, s"sellers receive $sellers")
+    else if low.contains("price") then one(buyers, e.ask, s"buyers pay $buyers (sellers receive $sellers)")
+    else if low.contains("tax") && (low.contains("revenue") || low.contains("total")) then one(e.tax * qty, e.ask, s"tax revenue = tax * quantity")
+    else left(s"cannot tell what '${e.ask.what}' asks of a market")
 
   // ---- a beam -------------------------------------------------------------------------------------------------------
 

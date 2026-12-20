@@ -282,6 +282,41 @@ object Program:
       i += 1
     line
 
+// ---- closed forms of business, economics and statistics: each a few numbers and a formula the solver knows ------------------
+// Rates are fractions (a prose 10% is held as 0.1); money and counts are plain numbers.
+
+/** net present value: the outlay now, the flows at the ends of years 1..n, a yearly discount rate */
+final case class Npv(outlay: Double, flows: List[Double], rate: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem:
+  override def mentions: List[Mention] = Mention.Number("outlay", Val.dec(outlay).show) ::
+    Mention.Number("rate", Val.dec(rate).show) :: Mention.Number("years", flows.size.toString) ::
+    flows.zipWithIndex.map((f, i) => Mention.Number(s"flows[$i]", Val.dec(f).show))
+
+/** a deposit at a nominal yearly rate, inflation a yearly rate: the worth after `years` in today's money (or its real rate) */
+final case class RealValue(principal: Double, nominalRate: Double, inflation: Double, years: Int, ask: Ask,
+    unused: List[Unused] = Nil) extends Problem
+
+/** a quantity that grew from `start` to `end` over `years` at a constant yearly rate */
+final case class Growth(start: Double, end: Double, years: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem
+
+/** economic order quantity: yearly demand, the cost of an order, the holding cost of a unit a year */
+final case class Eoq(demand: Double, orderCost: Double, holdingCost: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem
+
+/** break-even: the units to reach a target profit (after a tax on profit, if any) */
+final case class Breakeven(price: Double, variableCost: Double, fixedCosts: Double, targetProfit: Double, taxRate: Double,
+    ask: Ask, unused: List[Unused] = Nil) extends Problem
+
+/** price elasticity of demand: the percent change of quantity is the elasticity times the percent change of price */
+final case class Elasticity(elasticity: Double, oldPrice: Double, newPrice: Double, quantity: Double, ask: Ask,
+    unused: List[Unused] = Nil) extends Problem
+
+/** numbers and a statistic of them (mean, median, standard deviation...) */
+final case class Stats(values: List[Double], ask: Ask, unused: List[Unused] = Nil) extends Problem
+
+/** a linear market: demand Q = a - bP (P the price buyers pay), supply Q = c + dP (P the price sellers receive); a per-unit tax
+ * `tax` paid by the buyers on top of the sellers' price (0 if none) */
+final case class Equilibrium(demandIntercept: Double, demandSlope: Double, supplyIntercept: Double, supplySlope: Double,
+    tax: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem
+
 object Problem:
   /** the type of a model of a task: a sum of the classes, each named by `class` (`{"class":"hashing",...}`) */
   given typed: Typed[Problem] = Typed.deriveSum[Problem]("class", Typed.kebab)
