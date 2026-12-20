@@ -274,6 +274,17 @@ what its check must produce.
 - How many: a few (default up to 4). For a task whose class has an EXACT SOLVER the hypothesis is the solver's one result
   (the checked answer); the model then only chooses the class and fills the fields (the cheap path: no cycle).
 
+### 5.2 A table is answered by a query
+
+A table has no solver of its own: what to compute is the question's. Its hypotheses are QUERIES — programs in Weft's
+`Prog` over the rows (`columns`, `rows` as tuples, `records` as dicts by column name), each setting `answer`, one per
+reading of the question (at most 3), the reading said in words first (`TableQuery`). Running a query is exact; a query
+that fails or never sets `answer` is no hypothesis. The check is told the number is the machine's and judges the
+READING only: does the query compute exactly what `ask` asks, every condition and grouping. So a misreading is code a
+check can see (s12b groupby-L3: a free answer summed C by region and took the largest, the question asked for C in the
+region with the largest total, and a model check agreed with the arithmetic). The answer is still a model check of the
+reading (weaker than a solver), stated so in its evidence.
+
 ## 6. Checks by subagents
 
 A check is a node that sees a SLICE: the model fields the hypothesis names (§17.1: an executor sees its goal, its

@@ -1,0 +1,43 @@
+package weft.graph.loop
+
+class TableQuerySuite extends munit.FunSuite:
+  // s12b groupby-L3: the total of C in the region with the largest total (of all products) is 293, South's
+  private val data = List(("South", "B", 83), ("East", "C", 118), ("South", "A", 50), ("South", "B", 180),
+    ("South", "A", 21), ("North", "A", 117), ("East", "B", 32), ("North", "B", 166), ("North", "C", 82), ("West", "B", 107),
+    ("South", "B", 85), ("North", "C", 32), ("West", "B", 133), ("South", "B", 169), ("West", "C", 198), ("South", "C", 149),
+    ("East", "A", 157), ("East", "C", 45), ("East", "C", 91), ("West", "B", 102), ("South", "C", 105), ("South", "C", 39),
+    ("East", "B", 56), ("North", "C", 107), ("West", "C", 185), ("East", "A", 159))
+  private val table = Table(List(Column("region"), Column("product"), Column("amount", Ty.Int)),
+    data.map((r, p, a) => List(Val.VText(r), Val.VText(p), Val.VInt(a))),
+    Ask("What is the total amount of product C in the region with the largest total?", AskKind.Typed(Ty.Int)))
+
+  private val right = List(
+    "totals = {}",
+    "for r in records:",
+    "    totals[r['region']] = totals.get(r['region'], 0) + r['amount']",
+    "top = max(totals, key=lambda k: totals[k])",
+    "answer = sum(a for (g, p, a) in rows if g == top and p == 'C')")
+  private val misread = List(
+    "c = {}",
+    "for g, p, a in rows:",
+    "    if p == 'C':",
+    "        c[g] = c.get(g, 0) + a",
+    "answer = max(c.values())")
+
+  test("a query over the rows runs exactly; the reading is the code's (groupby-L3: 293, the misreading 383)"):
+    assertEquals(TableQuery.run(table, right), Right(Val.VInt(293)))
+    assertEquals(TableQuery.run(table, misread), Right(Val.VInt(383)))
+
+  test("a query that never sets answer, or fails, is no answer"):
+    assert(TableQuery.run(table, List("x = len(rows)")).isLeft)
+    assert(TableQuery.run(table, List("answer = rows[99][0]")).isLeft)
+
+  test("a table's hypotheses are its queries, each with its reading and code in the claim"):
+    def lines(xs: List[String]) = xs.map(s => "\"" + s.replace("'", "\\u0027") + "\"").mkString("[", ",", "]")
+    val reply = s"""{"answers":[{"reading":"C in the region with the largest overall total","python":${lines(right)}},""" +
+      s"""{"reading":"the largest regional total of C","python":${lines(misread)}},""" +
+      """{"reading":"broken","python":["answer = nope"]}]}"""
+    val host = new ChatHost((_, _, _) => (reply, 1))
+    val hs = host.hypothesise(table)
+    assertEquals(hs.flatMap(_.expects), List(Val.VInt(293), Val.VInt(383)))
+    assert(hs.head.claim.contains("largest overall total") && hs.head.claim.contains("top = max"), hs.head.claim)

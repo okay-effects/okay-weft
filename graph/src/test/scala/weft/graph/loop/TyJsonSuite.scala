@@ -83,7 +83,7 @@ class TyJsonSuite extends munit.FunSuite:
     assert(!accepts(g, """{"because":"a \q","holds":true,"witness":""}"""))
 
   test("a hypothesis's value is of the type asked: a decimal cannot be written as text"):
-    val p = ModelJson.decode("""{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[17]],""" +
+    val p = ModelJson.decode("""{"class":"other","facts":[],"links":[],""" +
       """"ask":{"what":"the mean","kind":{"t":"Typed","ty":"Dec"}},"unused":[]}""").fold(e => fail(e), identity)
     val g = G.of(ChatHost.answers(p))
     assert(accepts(g, """{"answers":[{"reason":"one row","value":0.0563,"uses":[]}]}"""))

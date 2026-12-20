@@ -3,6 +3,9 @@ package weft.graph.loop
 class ChatHostSuite extends munit.FunSuite:
   private val table = Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))
   private val prose = "A table has a column n with rows 1 and 2. What is the sum?"
+  /** a class with no solver whose hypotheses are free answers (a table's are queries) */
+  private val other = Other(List(Fact("first", Some(Val.int(1)), "rows 1"), Fact("second", Some(Val.int(2)), "and 2")),
+    Nil, Ask("sum", AskKind.Count))
 
   private def scripted(replies: List[String]) =
     val it = replies.iterator
@@ -11,7 +14,7 @@ class ChatHostSuite extends munit.FunSuite:
   test("no solver: the model proposes, a second ask verifies a claim against the slice, the answer is a proved hypothesis"):
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"value":4,"reason":"guess"},{"value":3,"reason":"1+2"}]}""",
+      """{"answers":[{"reading":"guess","python":["answer = 4"]},{"reading":"the sum","python":["answer = sum(r[0] for r in rows)"]}]}""",
       """{"holds":false,"because":"1+2 is not 4","witness":"1+2=3"}""",
       """{"holds":true,"because":"1+2=3"}"""))
     val r = Loop.run("c1", prose, host, Store.memory)
@@ -25,11 +28,11 @@ class ChatHostSuite extends munit.FunSuite:
     val fixed = table.copy(ask = Ask("sum of n", AskKind.Count))
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"value":9,"reason":"x"}]}""",
+      """{"answers":[{"reading":"x","python":["answer = 9"]}]}""",
       """{"holds":false,"witness":"no"}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       ModelJson.encode(fixed).render,
-      """{"answers":[{"value":3,"reason":"1+2"}]}""",
+      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"]}]}""",
       """{"holds":true,"because":"1+2"}"""))
     val store = Store.memory
     val r = Loop.run("c2", prose, host, store)
@@ -37,18 +40,18 @@ class ChatHostSuite extends munit.FunSuite:
     assert(store.files("r".replace("r", "c2") + "/cycle-2/model.json").contains("amends: c2/cycle-1/analysis.json#the ask does not say sum of n"))
 
   test("a cause the model finds not real gives no amendment, and the loop exits with the analysis"):
-    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"value":9,"reason":"x"}]}""", """{"holds":false,"witness":"no"}""",
+    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"reading":"x","python":["answer = 9"]}]}""", """{"holds":false,"witness":"no"}""",
       """{"summary":"nothing found","causes":["maybe the unit"]}""", """{"fault":false}"""))
     assertEquals(Loop.run("c3", prose, host, Store.memory), Result.Exited("nothing found (no cause confirmed)", 1))
 
   test("the amendment as a patch: one place changed, the rest of the model kept; the second cycle is answered"):
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"value":9,"reason":"x"}]}""",
+      """{"answers":[{"reading":"x","python":["answer = 9"]}]}""",
       """{"holds":false,"witness":"no"}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       """{"put":[{"at":"ask.what","value":"sum of n"}]}""",
-      """{"answers":[{"value":3,"reason":"1+2"}]}""",
+      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"]}]}""",
       """{"holds":true,"because":"1+2"}"""))
     val store = Store.memory
     Loop.run("c4", prose, host, store) match
@@ -59,24 +62,22 @@ class ChatHostSuite extends munit.FunSuite:
   test("a hypothesis names the places it uses: its check sees those and the ask, not the whole model"):
     var checked = ""
     val replies = Iterator(
-      ModelJson.encode(table).render,
-      """{"answers":[{"value":3,"reason":"1+2","uses":["rows[0][0]","rows[1][0]","nowhere[3]"]}]}""",
+      ModelJson.encode(other).render,
+      """{"answers":[{"value":3,"reason":"1+2","uses":["facts[0].value","nowhere[3]"]}]}""",
       """{"holds":true,"because":"1+2"}""")
     val host = new ChatHost((_, u, _) => { val r = replies.next(); if r.contains("holds") then checked = u; (r, 10) })
     Loop.run("c5", prose, host, Store.memory) match
       case Result.Answered(v, _, 1) => assertEquals(v.toString, "3")
       case o => fail(o.toString)
-    assert(checked.contains("rows[0][0]") && checked.contains("ask") && !checked.contains("columns"), checked)
+    assert(checked.contains("facts[0]") && checked.contains("ask") && !checked.contains("facts[1]"), checked)
     assert(!checked.contains("nowhere"), checked)                          // not a place of the model: left out
 
   test("an empty answer is no hypothesis"):
-    val table = ModelJson.decode("""{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[1]],""" +
-      """"ask":{"what":"the sum of n","kind":{"t":"Count"}},"unused":[]}""").fold(e => fail(e), identity)
     val host = new ChatHost((_, _, _) => ("""{"answers":[{"reason":"?","value":"","uses":[]}]}""", 1))
-    assertEquals(host.hypothesise(table), Nil)
+    assertEquals(host.hypothesise(other), Nil)
     for v <- List("[]", "\" , \"") do
       val h = new ChatHost((_, _, _) => (s"""{"answers":[{"reason":"?","value":$v,"uses":[]}]}""", 1))
-      assertEquals(h.hypothesise(table), Nil, v)
+      assertEquals(h.hypothesise(other), Nil, v)
 
   test("a quantity asked is answered as a number in the unit asked"):
     val other = ModelJson.decode("""{"class":"other","facts":[],"links":[],""" +

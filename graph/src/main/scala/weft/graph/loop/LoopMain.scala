@@ -36,7 +36,28 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     case Json.Arr(xs) => names(xs.toList.collect { case Json.Str(t) => t })
     case _ => None
 
-  def hypothesise(p: Problem): List[Hypothesis] =
+  def hypothesise(p: Problem): List[Hypothesis] = p match
+    case t: Table => queries(t)
+    case _ => free(p)
+
+  /** a table's hypotheses are queries (TableQuery): programs over its rows, run exactly; one per reading of the question */
+  private def queries(t: Table): List[Hypothesis] =
+    val reply = say("You are given a TABLE as JSON (columns, rows) and what \"ask\" asks of it. Answer by QUERIES: Python " +
+      "programs over the table, each setting `answer`. A program is given `columns` (the names in order), `rows` (a list " +
+      "of tuples, one cell per column) and `records` (a list of dicts by column name); it uses no other data. Write the " +
+      "query for each way the question can be read (one if it reads one way, at most 3), the reading first. Reply with " +
+      "one JSON object: {\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line " +
+      "an item, no comments>\"]}]}.",
+      ModelJson.encode(t).render, shape = List(ChatHost.queries))
+    json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
+      val python = a.field("python").map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
+      val reading = a.field("reading").fold("")(_.string)
+      TableQuery.run(t, python).toOption.filter(_.show.trim.nonEmpty).map(x =>
+        Hypothesis(s"h${i + 1}", List("ask", "columns", "rows"),
+          s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
+            python.mkString("\n"), Some(x))) }
+
+  private def free(p: Problem): List[Hypothesis] =
     val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
       "computed from the model only. Reply with one JSON object: {\"answers\":[{\"reason\":\"<the working, first>\"," +
       "\"value\":<number or text>,\"uses\":[\"<the places of the model the answer is computed from, as parts[1].value>\"]}]}.",
@@ -57,7 +78,13 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
         Hypothesis(s"h${i + 1}", about(a), s"the answer is $x: ${a.field("reason").fold("")(_.string)}", Some(x))) }
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
-    val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. Reply with one JSON object: " +
+    val query = if h.claim.contains("the query computed it exactly") then
+      "The claim's number was computed by running its query, so do not redo the arithmetic: check that the query computes " +
+        "EXACTLY what \"ask\" asks — every condition and grouping the question states, in the question's order — and " +
+        "that its reading is the question's. "
+    else ""
+    val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. " + query +
+      "Reply with one JSON object: " +
       "{\"because\":\"<the working, first>\",\"holds\":true|false,\"witness\":\"...\"}.",
       "Claim: " + h.claim + "\nModel fields:\n" + slice.map((k, v) => s"$k: $v").mkString("\n"),
       shape = List(ChatHost.verdict))
@@ -118,6 +145,8 @@ object ChatHost:
     case AskKind.Quantity(_, _) => Dec
     case AskKind.Choice(os) if os.nonEmpty => Enum(os)
     case _ => Text
+  /** a table's hypotheses: a reading of the question and the query for it, one line an item */
+  val queries: Ty = Record(List("answers" -> Many(Record(List("reading" -> Text, "python" -> Many(Text))))))
   val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))
   val analysis: Ty = Record(List("summary" -> Text, "causes" -> Many(Text)))
   val noFault: Ty = Record(List("fault" -> Bool))
