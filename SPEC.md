@@ -508,6 +508,15 @@ proofs or models); the **meaning said back** to the user is produced from the pa
 printer, not by the model. The conformance kit (§9) has a place for each: reading accuracy on a fixed
 suite, engine answers against the reference handler, printer round trips.
 
+### 11.9 Organs: one contract for model plus solver
+
+Every form of "a model extended by a solver" in the family is one contract, specified in
+[specs/organs.md](specs/organs.md) (design, not built). An organ has an exact, model-independent core, and its fast
+handlers equal its reference by law. A small learned socket per host model brings the question into the core; it is
+the only uncertain part and is calibrated. The model reaches an organ at the shallowest boundary that works: text,
+choice, state read, state write, weights. The answer never goes through a write or through weights when an exact
+engine exists. Organs compose through handlers. A write into the residual is scaled by the residual's norm.
+
 ## 12. Policies
 
 Weft does **not** define a policy language. The family already has one: **okay-policy** (okay-proof's
