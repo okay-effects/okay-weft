@@ -57,9 +57,8 @@ object Draft:
     javaBin +: (Seq("--enable-native-access=ALL-UNNAMED", "-Xss16m") ++ lib ++ Seq(s"-Xmx${b.heapMb}m", "-cp",
       sys.props("java.class.path"), "weft.app.Main", "run", model, prompt, "--max", b.maxTokens.toString, "--no-think"))
 
-  /** the draft asked once, in its own process; the model it needs is made for the run and removed after it, on any ending */
-  def run(text: String, version: String, prompt: String, b: Budget = Budget(),
-          launch: (Seq[String], Long) => Sandbox.Outcome = (c, ms) => Sandbox.run(c, ms)): Either[String, Sandbox.Outcome] =
+  /** the draft as a model for the length of `use`, in its own name; removed after it on any ending. Left: why it is not made */
+  def withModel[A](text: String, version: String)(use: String => A): Either[String, A] =
     val report = check(text)
     if !report.ok then Left(report.errors.mkString("; "))
     else
@@ -76,8 +75,12 @@ object Draft:
           case _ =>
             val f = Files.createTempFile("Program", ".scala"); Files.writeString(f, j("source").string)
             Create.program(name, from, f) }
-      made.map { _ =>
-        try launch(command(s"local/$name", prompt, b), b.seconds * 1000L) finally remove(name) }
+      made.map { _ => try use(s"local/$name") finally remove(name) }
+
+  /** the draft asked once, in its own process */
+  def run(text: String, version: String, prompt: String, b: Budget = Budget(),
+          launch: (Seq[String], Long) => Sandbox.Outcome = (c, ms) => Sandbox.run(c, ms)): Either[String, Sandbox.Outcome] =
+    withModel(text, version)(model => launch(command(model, prompt, b), b.seconds * 1000L))
 
   /** the draft's model directory goes; the files it linked belong to its source and stay */
   def remove(name: String): Unit =

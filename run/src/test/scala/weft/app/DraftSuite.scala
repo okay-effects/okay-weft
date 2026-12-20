@@ -70,3 +70,49 @@ class DraftSuite extends munit.FunSuite:
     assert(!Files.exists(Create.target(Draft.modelName(id)).getParent.getParent), "the draft's model is removed")
     assert(seen.contains("-Xmx512m") && seen.contains("local/draft-feedfacefeedface") && seen.contains("7"), seen.toString)
   }
+
+class CompareSuite extends munit.FunSuite:
+  private val base = """{"model_type":"qwen3","hidden_size":8,"num_hidden_layers":4,"num_attention_heads":2,
+    |"num_key_value_heads":1,"head_dim":4,"intermediate_size":16,"vocab_size":32,"eos_token_id":7,"rms_norm_eps":1e-6,
+    |"rope_theta":1000000.0,"quantization":{"group_size":64,"bits":4}}""".stripMargin
+  private lazy val source =
+    val d = java.nio.file.Files.createTempDirectory("cmpsrc"); java.nio.file.Files.writeString(d.resolve("config.json"), base); d.toString
+  private val suite = """{"cases":[{"prompt":"two","expect":"2"},{"prompt":"three","expect":"3"},{"prompt":"four","expect":"4"}]}"""
+  private def draft = s"""{"kind":"patch","from":"${source.replace("\\", "\\\\")}","patch":{"add_eos":[3]}}"""
+
+  /** a stand-in model: the reply of a model is a table of what it knows */
+  private def models(knows: Map[String, Set[String]]): (Seq[String], Long) => Sandbox.Outcome = (c, _) =>
+    val model = c(c.indexOf("run") + 1); val prompt = c(c.indexOf("run") + 2)
+    val ok = knows.getOrElse(model, Set.empty)(prompt)
+    Sandbox.Outcome(if prompt == "four" && model.startsWith("ref") then Sandbox.Ending.TimedOut else Sandbox.Ending.Exited(0),
+      if ok then s"the answer to $prompt is ${Map("two" -> "2", "three" -> "3", "four" -> "4")(prompt)}" else "no idea", 5, false)
+
+  test("a suite is data: cases of prompt and expected text; an empty or broken one is refused") {
+    assertEquals(Compare.suite(suite).map(_.size), Right(3))
+    assert(Compare.suite("""{"cases":[]}""").isLeft)
+    assert(Compare.suite("nope").isLeft)
+  }
+
+  test("the diff counts what each answered, names regressions and gains, and a timeout is a miss") {
+    val id = "0011223344556677"
+    val run = models(Map(s"local/draft-$id" -> Set("two", "three"), "ref/model" -> Set("two", "four")))
+    val d = Compare.compare(draft, id, "ref/model", suite, launch = run).toOption.get
+    assertEquals((d.draft.passed, d.reference.passed), (2, 1))
+    assertEquals(d.gains, Vector("three"))
+    assertEquals(d.regressions, Vector.empty)
+    assert(d.noWorse)
+    assertEquals(d.toJson("noWorse"), okay.effects.json.Json.bool(true))
+  }
+
+  test("a draft that loses a case the reference wins is not 'no worse', even with more passes elsewhere") {
+    val id = "8899aabbccddeeff"
+    val run = models(Map(s"local/draft-$id" -> Set("three", "four"), "ref/model" -> Set("two")))
+    val d = Compare.compare(draft, id, "ref/model", suite, launch = run).toOption.get
+    assertEquals(d.regressions, Vector("two"))
+    assert(!d.noWorse)
+  }
+
+  test("a draft that does not check is not compared") {
+    assert(Compare.compare("""{"kind":"derive","from":"/no/such","layers":"pairs"}""", "0000000000000000", "ref/model", suite,
+      launch = (_, _) => fail("must not launch")).isLeft)
+  }
