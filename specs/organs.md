@@ -143,3 +143,43 @@ guarantee it gives").
   only its structural ideas are used here: the core/socket split, norm scaling, and supervision by step.
 - Not a new library. The contract lives here, next to §11. okay-desk's `Organ` becomes one of its handlers when the
   contract is built.
+
+## 9. Measured: E1, socket transfer of the readers (2026-12-21)
+
+Bench: okay-desk `bench/.../SocketTransfer.scala`; log in okay-desk-private/e1/run1-L16.log. The readers by
+constructor are linear probes on the residual after layer 16, read at the "shape" prefix. Host A is Qwen3-0.6B
+(d=1024), host B is Qwen3-1.7B (d=2048), both 4-bit. The data are 1200 generated training pairs (`Pairs.many(42)`)
+and 600 held-out pairs (`Pairs.many(43)`). The core is A's probes trained on all 1200. The socket is a ridge map
+B → A fitted on questions only, with A's states as its targets and no labels. Calibrated means a margin bar per part,
+set on half the test so that wrong ≤ 5% among the answered, then counted on the other half (7 parts × 300
+questions = 2100).
+
+| reader on B | labels used | whole question right | right / asked / wrong (calibrated) |
+|---|---|---|---|
+| A's core on A (reference) | 1200 | 60.7% | 1819 / 234 / 47 |
+| **socket, all 1200 questions** | **0** | **61.7%** | **1826 / 230 / 44** |
+| direct, all | 1200 | 72.5% | 1931 / 117 / 52 |
+| direct 25 / socket 25 | 25 / 0 | 22.8% / 30.3% | 633 / 1446 / 21 vs 1478 / 566 / 56 |
+| direct 50 / socket 50 | 50 / 0 | 39.5% / 38.5% | 1456 / 588 / 56 vs 1577 / 449 / 74 |
+| direct 100 / socket 100 | 100 / 0 | 50.2% / 46.8% | 1665 / 372 / 63 vs 1638 / 411 / 51 |
+| direct 200 / socket 200 | 200 / 0 | 58.3% / 54.7% | 1805 / 230 / 65 vs 1778 / 283 / 39 |
+| direct 400 / socket 400 | 400 / 0 | 66.5% / 56.5% | 1879 / 165 / 56 vs 1815 / 228 / 57 |
+
+What the numbers say:
+- **The core moves with no labels.** A socket fitted on the questions alone reads B as well as the core reads A
+  (61.7% against 60.7%, the same calibrated counts). §4 holds for readers, not only for engines.
+- **The core carries its host's ceiling, not the new host's.** Trained directly on B with every label, the readers
+  reach 72.5%. Through the socket, B's extra capacity (the 1.7B halving the 0.6B's errors, okay-desk frames.md §5.7)
+  is lost. So a socket is the way to move a reader when labels are missing, or when the new host has to behave
+  exactly like the old one. It does not replace training on the new host when labels exist.
+- **With few labels the socket wins.** At 25 questions it answers 2.3× more parts than direct training at the same
+  bar (1478 against 633 right). From 50 the two are close, and from 100 direct training is ahead on accuracy.
+- **The bar held everywhere.** It was chosen at 5% on one half, and wrong among the answered was 2.1–4.5% on the
+  other half, for every reader.
+- **Limits.** One seed, one layer, one random subset per N. Differences of a few points between socket and direct at
+  50–200 are within that noise. The pairs are generated, not the 1004 natural ones (calib/pairs.jsonl). The machine
+  was swapping (26 GB) during the run, which made it slow but does not change the numbers.
+
+Next, from this: a warm start, where the socket and the core are the initialization and B's labels train the core
+further. It should keep the socket's advantage at few labels and reach direct training's ceiling. Then the same on
+the natural 1004 and on the frame reader (the LoRA reader, whose "core" is not linear).
