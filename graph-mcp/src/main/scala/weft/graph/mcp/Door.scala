@@ -52,7 +52,16 @@ object Door:
       schema(Vector("run"), string("run", "the run id graph_solve or graph_run returned"))),
     ToolSpec("graph_recall", "The whole reasoning of one node of a run, from disk — when a result is doubtful.",
       schema(Vector("run", "node"), string("run", "the run id"), string("node", "the node's id"))),
-    ToolSpec("graph_runs", "The runs kept, the newest first.", schema(Vector.empty)))
+    ToolSpec("graph_runs", "The runs kept, the newest first.", schema(Vector.empty)),
+    ToolSpec("loop_solve", "Solve a task by the LOOP: the model writes the task as a typed model, it is validated against the " +
+      "prose, then an exact solver answers (or, for a table, queries run exactly) and checks refute or prove. Best for word " +
+      "problems with numbers, units, tables, programs to trace. Returns the answer, why (proved by a solver, or by a model " +
+      "check, said so), the cycles, tokens and the trace's directory; or the run id to follow with loop_status. A refusal " +
+      "(state exited) is the loop saying it could not prove an answer: no guess.",
+      schema(Vector("problem"), string("problem", "the whole task, with all its data and what it asks"),
+        integer("wait_seconds", "how long to wait for the end (default 300); a longer run is followed with loop_status"))),
+    ToolSpec("loop_status", "Where a loop run stands (running, answered, exited) and its result once it has one.",
+      schema(Vector("run"), string("run", "the run id loop_solve returned"))))
 
   private def arg(c: ToolCall, k: String): Option[String] = c.arguments match
     case o: Json.Obj => o.get(k).collect { case Json.Str(s) => s; case Json.Num(n) => n.toString }
@@ -80,6 +89,9 @@ object Door:
       case "graph_status" => ToolResult.text(Json.pretty(Ops.state(need("run"))))
       case "graph_recall" => ToolResult.text(Json.pretty(Ops.trace(need("run"), need("node"))))
       case "graph_runs" => ToolResult.text(Json.pretty(Ops.runs()))
+      case "loop_solve" =>
+        ToolResult.text(Json.pretty(loop.LoopDoor.solve(need("problem"), int(c, "wait_seconds").getOrElse(300) * 1000L)))
+      case "loop_status" => ToolResult.text(Json.pretty(loop.LoopDoor.state(need("run"))))
       case other => ToolResult.error(s"no tool $other")
     catch case e: Exception => ToolResult.error(Option(e.getMessage).getOrElse(e.toString))
 
@@ -90,7 +102,9 @@ object Door:
   def serve(): Unit =
     val server = servers.Server[L]("weft-graph", "0.1.0", tools, instructions = Some(
       "Hand a problem to a local inference graph (planner model + small executors + exact tools) or write a plan yourself; " +
-        "read graph_info first. Answers come back short and structured; recall a node's reasoning only when in doubt."))
+        "read graph_info first. Or hand a word problem to the loop (loop_solve): a typed model of the task, validated, " +
+        "answered by an exact solver where one exists. Answers come back short and structured; recall a node's reasoning " +
+        "only when in doubt."))
     Machine.run(servers.links.stdio(servers.serve[L](server)))
 
 object Serve:

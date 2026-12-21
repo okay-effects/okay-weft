@@ -50,6 +50,9 @@ MCP (stdio): register `bin/weft graph mcp` as an MCP server, for example
   only `calc` and `pick` nodes needs no model at all and is exact (rational arithmetic).
 - `graph_status {run}`, `graph_recall {run, node}` (the whole reasoning of one node, when a result is doubtful),
   `graph_runs`.
+- `loop_solve {problem, wait_seconds?}` - the loop of specs/loop.md: the task as typed data, validated,
+  hypotheses checked, an analysis; returns the answer with its reasons and the trace's directory, or a run id
+  (then `loop_status {run}`). Prefer it for word problems with numbers, tables and named rules.
 
 How to use it well: let the model read the problem and choose the formula, let `calc` do ALL the arithmetic; a node that is
 `Refuted` or `Failed` is looked into with `graph_recall` before the answer is trusted.

@@ -9,7 +9,7 @@ Checked by calling it, 2026-12-18:
 
 | What | How it was checked | Result |
 |---|---|---|
-| `weft graph mcp` (stdio) | `initialize`, `tools/list`, `tools/call graph_runs` | works, 7 tools |
+| `weft graph mcp` (stdio) | `initialize`, `tools/list`, `tools/call graph_runs`, `loop_solve` | works, 9 tools |
 | An agent writes the plan (`graph_run`) | a plan of two `calc` nodes and one `pick`, no model | answered `450/29` exactly, 0 tokens, 3 rounds |
 | okay-mlx gateway `/mcp` | `tools/list` on :8090 | 15 tools: `status`, `lessons_*` (11), `workshop_create`, `workshop_jobs` |
 | `weft serve` | read the code (`Serve`), no `mcp` anywhere in `run/` | OpenAI-compatible HTTP only |
@@ -64,7 +64,10 @@ Not recommended. `weft serve` is a process the gateway starts and stops; an MCP 
 doors. The README said "OpenAI API + MCP"; it is corrected to what exists. If 3.1 is built in the gateway, `weft serve` stays
 OpenAI-only.
 
-### 3.4 The loop on the door
+### 3.4 The loop on the door - BUILT 2026-12-21 (`loop_solve`, `loop_status`; `LoopDoor`, `LoopDoorSuite`)
+Built once the loop was measured (tasks1 38/39, held-out s12b 68/72, tables by queries 24/24 on a new seed; okay-orchestra/RESULTS.md). `loop_solve {problem, wait_seconds?}` runs `Loop.run` on WEFT_LOOP_URL/MODEL (else the
+planner's endpoint), keeps the trace under WEFT_LOOP_DIR (else ~/.cache/weft/loops) and returns the answer, its reasons
+and the trace's directory, or a run id to follow with `loop_status {run}`. The graph tools are unchanged. What was here:
 The graph door's `graph_solve` uses a planner model that writes a plan. `specs/loop.md` replaces "the planner writes a plan" with
 "a model of the task as typed data, validated, hypotheses checked by subagents, an analysis step". Until the loop is measured
 against `agentic` on both sets (loop L5), exposing it as tools would freeze an unproven shape. Keep the graph tools' names

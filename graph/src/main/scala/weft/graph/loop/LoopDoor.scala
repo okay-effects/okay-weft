@@ -1,0 +1,57 @@
+package weft.graph.loop
+
+import okay.effects.json.Json
+import java.nio.file.{Files, Path}
+import java.util.concurrent.ConcurrentHashMap
+
+/** THE LOOP AS A TOOL (specs/loop.md §1–§8, for an agent's door): a task's prose in, the loop run on a gateway — the
+ * model of the task, its validation, the hypotheses, the exact solver or the checks — and a short answer out: the value,
+ * why, how many cycles and tokens, and where the trace is on disk. A run longer than the caller waits goes on in its own
+ * thread; `state` reads it back by id. */
+object LoopDoor:
+  /** the gateway and model the loop asks: WEFT_LOOP_URL / WEFT_LOOP_MODEL, else the planner's */
+  def endpoint: (String, String) =
+    (sys.env.get("WEFT_LOOP_URL").orElse(sys.env.get("WEFT_PLANNER_URL")).getOrElse("http://127.0.0.1:8090"),
+      sys.env.get("WEFT_LOOP_MODEL").orElse(sys.env.get("WEFT_PLANNER_MODEL"))
+        .getOrElse("mlx-community/Qwen4-35B-A3B-oQ4e-mtp"))
+
+  /** where the loop's runs are kept: WEFT_LOOP_DIR, else ~/.cache/weft/loops */
+  def root: Path = sys.env.get("WEFT_LOOP_DIR").map(Path.of(_))
+    .getOrElse(Path.of(sys.props("user.home"), ".cache", "weft", "loops"))
+
+  private final case class Running(thread: Thread, host: ChatHost)
+  private val running = new ConcurrentHashMap[String, Running]()
+
+  /** start the loop on a task with a host; wait up to `waitMillis`; the run's state then */
+  def solve(prose: String, waitMillis: Long, dir: Path = root, host: => ChatHost = {
+    val (url, model) = endpoint; ChatHost(new weft.graph.Chat(url, model)) }): Json =
+    val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+    val id = s"$stamp-${(System.nanoTime() % 100000).toString}"
+    val h = host
+    val work: Runnable = () =>
+      try Loop.run(id, prose, h, Store.disk(dir))
+      catch case e: Exception =>
+        Store.disk(dir).write(s"$id/result.json", Json.obj("exit" -> Json.str(s"error: ${e.getMessage}"),
+          "cycles" -> Json.num(0)).render)
+      finally running.remove(id)
+    val t = new Thread(work, s"loop-$id")
+    running.put(id, Running(t, h))
+    t.setDaemon(true); t.start(); t.join(waitMillis)
+    state(id, dir)
+
+  /** a run's state: done with its answer (or why it exited), or running; the trace's directory either way */
+  def state(id: String, under: Path = root): Json =
+    val dir = under.resolve(id)
+    val result = dir.resolve("result.json")
+    val tokens = Option(running.get(id)).map(_.host.tokens.get)
+    if Files.exists(result) then
+      val r = Json.fromText(Files.readString(result))
+      val fields = r match { case Json.Obj(fs) => fs.toVector; case _ => Vector.empty }
+      Json.obj((Vector("run" -> Json.str(id), "state" -> Json.str(if r.field("answer").isDefined then "answered"
+        else "exited")) ++ fields ++ Vector("trace" -> Json.str(dir.toString)))*)
+    else if Files.isDirectory(dir) || tokens.isDefined then
+      val cycles = if Files.isDirectory(dir) then Files.list(dir).filter(_.getFileName.toString.startsWith("cycle-"))
+        .count() else 0L
+      Json.obj("run" -> Json.str(id), "state" -> Json.str("running"), "cycles" -> Json.num(cycles),
+        "tokens" -> Json.num(tokens.getOrElse(0)), "trace" -> Json.str(dir.toString))
+    else Json.obj("run" -> Json.str(id), "state" -> Json.str("unknown"))
