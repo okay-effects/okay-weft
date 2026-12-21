@@ -15,7 +15,7 @@ class ChatHostSuite extends munit.FunSuite:
     val host = scripted(List(
       ModelJson.encode(table).render,
       """{"answers":[{"reading":"guess","python":["answer = 4"]},{"reading":"the sum","python":["answer = sum(r[0] for r in rows)"]}]}""",
-      """{"holds":false,"because":"1+2 is not 4","witness":"1+2=3"}""",
+      """{"because":"'the sum'","reading":2}""",
       """{"holds":true,"because":"1+2=3"}"""))
     val r = Loop.run("c1", prose, host, Store.memory)
     r match

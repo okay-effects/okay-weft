@@ -285,6 +285,13 @@ check can see (s12b groupby-L3: a free answer summed C by region and took the la
 region with the largest total, and a model check agreed with the arithmetic). The answer is still a model check of the
 reading (weaker than a solver), stated so in its evidence.
 
+Readings are written in TWOS: the most literal first, then the closest other. Readings whose queries agree are one
+answer. Readings that DIFFER are a choice, made by a separate ask that compares them against the question's words
+(which reading the words state, each phrase as written, no word added) — a comparison, not a yes/no on one reading,
+because a check asked about one reading agreed with the misreading every time (tq4: all three L3 misread, all three
+"proved"). When the words do not decide there is no hypothesis: a refusal, not a guess. The reading chosen carries the
+others and their answers in its claim, so the check sees what was not taken.
+
 ## 6. Checks by subagents
 
 A check is a node that sees a SLICE: the model fields the hypothesis names (§17.1: an executor sees its goal, its

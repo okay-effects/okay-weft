@@ -46,7 +46,16 @@ class TableQuerySuite extends munit.FunSuite:
     val reply = s"""{"answers":[{"reading":"C in the region with the largest overall total","python":${lines(right)}},""" +
       s"""{"reading":"the largest regional total of C","python":${lines(misread)}},""" +
       """{"reading":"broken","python":["answer = nope"]}]}"""
-    val host = new ChatHost((_, _, _) => (reply, 1))
-    val hs = host.hypothesise(table)
-    assertEquals(hs.flatMap(_.expects), List(Val.VInt(293), Val.VInt(383)))
+    def host(choice: String) =
+      val it = Iterator(reply, choice)
+      new ChatHost((_, _, _) => (it.next(), 1))
+    // the readings differ (293, 383): the question's words choose, and the other reading is said in the claim
+    val hs = host("""{"because":"'the largest total' is not narrowed to C","reading":1}""").hypothesise(table)
+    assertEquals(hs.flatMap(_.expects), List(Val.VInt(293)))
     assert(hs.head.claim.contains("largest overall total") && hs.head.claim.contains("top = max"), hs.head.claim)
+    assert(hs.head.claim.contains("gives 383"), hs.head.claim)
+    // the words do not decide: no hypothesis, a refusal rather than a guess
+    assertEquals(host("""{"because":"either","reading":0}""").hypothesise(table), Nil)
+    // readings that agree are one answer, no choice asked
+    val same = s"""{"answers":[{"reading":"a","python":${lines(right)}},{"reading":"b","python":["answer = 293"]}]}"""
+    assertEquals(new ChatHost((_, _, _) => (same, 1)).hypothesise(table).flatMap(_.expects), List(Val.VInt(293)))

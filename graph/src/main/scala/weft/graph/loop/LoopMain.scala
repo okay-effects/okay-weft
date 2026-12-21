@@ -44,21 +44,45 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
   private def queries(t: Table): List[Hypothesis] =
     val reply = say("You are given a TABLE as JSON (columns, rows) and what \"ask\" asks of it. Answer by QUERIES: Python " +
       "programs over the table, each setting `answer`. A program is given `columns` (the names in order), `rows` (a list " +
-      "of tuples, one cell per column) and `records` (a list of dicts by column name); it uses no other data. Write the " +
-      "query for each way the question can be read (one if it reads one way, at most 3), the reading first. Reply with " +
-      "one JSON object: {\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line " +
-      "an item, no comments>\"]}]}.",
+      "of tuples, one cell per column) and `records` (a list of dicts by column name); it uses no other data. Write TWO " +
+      "readings of the question, each with its query: first the most LITERAL one (each phrase applied exactly as worded, " +
+      "nothing added), then the closest other way a reader could take it; at most 3. Reply with one JSON object: " +
+      "{\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line an item, no " +
+      "comments>\"]}]}.",
       ModelJson.encode(t).render, shape = List(ChatHost.queries))
-    json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).zipWithIndex.flatMap { (a, i) =>
+    val ran = json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).flatMap { a =>
       val python = a.field("python").map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
       val reading = a.field("reading").fold("")(_.string)
-      val ran = TableQuery.run(t, python)
+      val r = TableQuery.run(t, python)
       // a query that fails is no hypothesis; why is said on the run's log, so the language can grow to what is written
-      ran.left.foreach(e => System.err.println(s"[query] $e\n" + python.map("    | " + _).mkString("\n")))
-      ran.toOption.filter(_.show.trim.nonEmpty).map(x =>
-        Hypothesis(s"h${i + 1}", List("ask", "columns", "rows"),
-          s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
-            python.mkString("\n"), Some(x))) }
+      r.left.foreach(e => System.err.println(s"[query] $e\n" + python.map("    | " + _).mkString("\n")))
+      r.toOption.filter(_.show.trim.nonEmpty).map(x => (reading, python, x)) }
+    def hypothesis(i: Int, reading: String, python: List[String], x: Val, others: String) =
+      Hypothesis(s"h${i + 1}", List("ask", "columns", "rows"),
+        s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
+          python.mkString("\n") + others, Some(x))
+    // readings that agree are one answer; readings that differ are a choice the question's words must make
+    if ran.map(_._3).distinct.size <= 1 then ran.take(1).map((r, p, x) => hypothesis(0, r, p, x, ""))
+    else choose(t, ran.map((r, _, x) => (r, x))) match
+      case Some(i) =>
+        val others = ran.zipWithIndex.filter(_._2 != i).map((o, _) => s"\"${o._1}\" gives ${o._3}").mkString("; ")
+        val (r, p, x) = ran(i)
+        List(hypothesis(0, r, p, x, s"\n(other readings, not the question's words: $others)"))
+      case None =>
+        System.err.println("[query] the readings differ and none is the question's words: " +
+          ran.map((r, _, x) => s"\"$r\" = $x").mkString("; "))
+        Nil
+
+  /** which reading the question's words state, when readings give different answers: a comparison, not a yes/no */
+  private def choose(t: Table, readings: List[(String, Val)]): Option[Int] =
+    val reply = say("A question about a table can be read in these ways, and they give different answers. Which reading " +
+      "do the question's WORDS state — each phrase taken exactly as written, no word added (\"the largest total\" is the " +
+      "total of everything unless the words narrow it)? If the words do not decide, say none. Reply with one JSON " +
+      "object: {\"because\":\"<the phrase that decides, first>\",\"reading\":<the number of the reading, or 0 for none>}.",
+      "Question: " + t.ask.what + "\nReadings:\n" + readings.zipWithIndex.map { case ((r, x), i) => s"${i + 1}. $r (gives $x)" }
+        .mkString("\n"), shape = List(ChatHost.choice(readings.size)))
+    json(reply).flatMap(_.field("reading")).collect { case Json.Num(n) if n.isWhole => n.toInt - 1 }
+      .filter(i => i >= 0 && i < readings.size)
 
   private def free(p: Problem): List[Hypothesis] =
     val reply = say("You are given a MODEL of a task as JSON. Propose up to 3 candidate answers to what \"ask\" asks, " +
@@ -150,6 +174,8 @@ object ChatHost:
     case _ => Text
   /** a table's hypotheses: a reading of the question and the query for it, one line an item */
   val queries: Ty = Record(List("answers" -> Many(Record(List("reading" -> Text, "python" -> Many(Text))))))
+  /** the choice among n readings: the phrase that decides, then its number (0: the words do not decide) */
+  def choice(n: Int): Ty = Record(List("because" -> Text, "reading" -> Int))
   val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))
   val analysis: Ty = Record(List("summary" -> Text, "causes" -> Many(Text)))
   val noFault: Ty = Record(List("fault" -> Bool))
