@@ -202,3 +202,45 @@ subsets (seeds 7, 8, 9; logs run3-seed*.txt):
 - **Limits.** One layer (16 on both hosts), one pair of hosts of the same family, linear readers, and generated
   questions rather than the 1004 natural ones (calib/pairs.jsonl). Next: the same on the natural 1004; a host of
   another family; and the frame reader (the LoRA reader, whose "core" is not linear).
+
+**On natural questions (measured 2026-12-21; logs run4–run6 in okay-desk-private/e1).** The test becomes the teacher's
+1004 natural pairs (calib/pairs.jsonl: en/ru/uk/pl, other wordings, never trained on). Training stays on the 1200
+generated pairs, so every label here comes from the generated distribution. Whole question right:
+
+| reader on B | λ = 1 | λ = 100 |
+|---|---|---|
+| A's core on A (reference) | 27.5% | 27.5% |
+| direct, all 1200 labels | 39.0% | 39.0% |
+| socket alone (fitted on the 1200 generated questions) | 15.6% | **31.9%** |
+| warm start, all labels | 25.3% | **38.9%** |
+
+| labels on B | 25 | 50 | 100 | 200 | 400 |
+|---|---|---|---|---|---|
+| direct | 0.8% | 30.5% | 11.1% | 30.2% | 37.4% |
+| warm start, λ = 100 | 17.2% | 35.8% | 33.6% | 33.7% | 38.1% |
+
+- **The socket has to be regularized to move off its distribution.** At λ = 1 it fits the generated questions'
+  states closely (61.7% there) and breaks on natural ones (15.6%; order falls from 94.6% to 59.5%). At λ = 100 it
+  moves the core at the core's own level (31.9% against 27.5% on A). The cost in-distribution is small (58.8% against
+  61.7% on generated questions). The ridge's λ is the socket's trade between fitting the old questions and holding
+  on new ones.
+- **The unlabelled pool matters only when λ is too small.** In a run with an unlabelled pool, half of the natural
+  questions (states only) is added to the socket's fit and the other half is read. At λ = 1 the pool lifts the
+  socket from 16.1% to 28.7%. At λ = 10–1000 the pool changes nothing (29–31%).
+- **The warm start removes the collapses.** Direct training with few labels from another distribution is erratic:
+  0.8% at 25 labels and 11.1% at 100, a single subset each. Started from the core, it stays at 17–38% and is never
+  below direct training except at 25 labels. With every label, warm start and direct training are equal (38.9% and
+  39.0%). On generated questions at λ = 100 the warm start keeps its lead (45.8% against 22.8% at 25 labels, 73.2%
+  against 72.5% at all).
+- **The bar held off distribution too.** It was chosen at 5% on one half of the natural questions; wrong among the
+  answered was 1.6–4.0% on the other half, for every reader. Paraphrases of one question can fall in both halves,
+  so this bar is somewhat optimistic.
+- **The real limit here is the core, not the transfer.** A linear reader trained on generated questions reads 27.5%
+  of natural ones on its own host, and nothing moved through a socket can exceed what the core knows. The frame
+  reader (a LoRA on the host's own head, okay-desk frames.md §5.13) reads about 92% of the same 1004. Linear probes
+  are the right object for measuring a socket, not for reading natural questions.
+
+Next: choose λ without labels, by the socket's own error in predicting A's states for a held-out pool of unlabelled
+questions of the target distribution (not measured yet). Then labels from natural pairs (data-teacher/pairs.jsonl,
+2967) instead of generated ones. Then the frame reader, whose core is a LoRA, where a socket has to be something
+other than a linear map of states.
