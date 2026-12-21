@@ -114,6 +114,16 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   /** which reading the question's words state, when readings give different answers: a comparison, not a yes/no */
   private def choose(t: Table, readings: List[(String, Val)]): Option[Int] =
+    // asked twice, the readings in one order and then reversed: a choice that follows the order, not the words, is
+    // none (tq9 groupby-L3-s12: the misreading listed first was chosen, where tq8 chose the other)
+    val n = readings.size
+    (chooseOnce(t, readings), chooseOnce(t, readings.reverse).map(n - 1 - _)) match
+      case (Some(a), Some(b)) if a == b => Some(a)
+      case (a, b) =>
+        System.err.println(s"[query] the choice of reading follows the order, not the words: ${a.map(_ + 1)} then ${
+          b.map(_ + 1)}"); None
+
+  private def chooseOnce(t: Table, readings: List[(String, Val)]): Option[Int] =
     val reply = say("A question about a table can be read in these ways, and they give different answers. Which reading " +
       "do the question's WORDS state — each phrase taken exactly as written, no word added (\"the largest total\" is the " +
       "total of everything unless the words narrow it)? If the words do not decide, say none. Reply with one JSON " +

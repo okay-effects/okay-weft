@@ -289,7 +289,9 @@ Readings are written in TWOS: the most literal first, then the closest other. Re
 answer. Readings that DIFFER are a choice, made by a separate ask that compares them against the question's words
 (which reading the words state, each phrase as written, no word added) — a comparison, not a yes/no on one reading,
 because a check asked about one reading agreed with the misreading every time (tq4: all three L3 misread, all three
-"proved"). When the words do not decide there is no hypothesis: a refusal, not a guess. The reading chosen carries the
+"proved"). The comparison is asked twice, the readings reversed the second time; a choice that follows the order and
+not the words is none (tq9 s12-L3: the misreading listed first was chosen, where tq8 chose the other). When the words
+do not decide there is no hypothesis: a refusal, not a guess. The reading chosen carries the
 others and their answers in its claim, so the check sees what was not taken.
 
 Exactly two readings (the grammar's tuple: asked for two, a model wrote one), and each its query TWICE, the second written

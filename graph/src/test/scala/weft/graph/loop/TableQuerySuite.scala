@@ -55,16 +55,20 @@ class TableQuerySuite extends munit.FunSuite:
     def answers(xs: String*) = xs.mkString("""{"answers":[""", ",", "]}")
     val reply = answers(one("C in the region with the largest overall total", right, rightAgain),
       one("the largest regional total of C", misread, misreadAgain))
-    def host(reply: String, choice: String = "") =
-      val it = Iterator(reply, choice)
+    def host(reply: String, choices: String*) =
+      val it = Iterator(reply +: choices*)
       new ChatHost((_, _, _) => (it.next(), 1))
     // the readings differ (293, 383): the question's words choose, and the other reading is said in the claim
-    val hs = host(reply, """{"because":"'the largest total' is not narrowed to C","reading":1}""").hypothesise(table)
+    // asked twice, the second time reversed: the same reading chosen both times (1, then 2 of the reversed list)
+    def pick(i: Int) = s"""{"because":"'the largest total' is not narrowed to C","reading":$i}"""
+    val hs = host(reply, pick(1), pick(2)).hypothesise(table)
     assertEquals(hs.flatMap(_.expects), List(Val.VInt(293)))
     assert(hs.head.claim.contains("largest overall total") && hs.head.claim.contains("top = max"), hs.head.claim)
     assert(hs.head.claim.contains("gives 383"), hs.head.claim)
     // the words do not decide: no hypothesis, a refusal rather than a guess
-    assertEquals(host(reply, """{"because":"either","reading":0}""").hypothesise(table), Nil)
+    assertEquals(host(reply, pick(0), pick(0)).hypothesise(table), Nil)
+    // a choice that follows the order (the first both times) is none (tq9 groupby-L3-s12: the misreading listed first)
+    assertEquals(host(reply, pick(1), pick(1)).hypothesise(table), Nil)
     // readings that agree are one answer, no choice asked
     val same = answers(one("a", right, rightAgain), one("b", right, List("answer = 293")))
     assertEquals(host(same).hypothesise(table).flatMap(_.expects), List(Val.VInt(293)))
@@ -76,7 +80,7 @@ class TableQuerySuite extends munit.FunSuite:
     assertEquals(host(buggy).hypothesise(table), Nil)
     // the reading taken was refuted: `again` offers the reading computed and not taken, asking the model nothing
     // (tq8 groupby-L3-s21: the right reading was already computed, and the model was amended instead)
-    val h = host(reply, """{"because":"misread","reading":2}""")
+    val h = host(reply, pick(2), pick(1))
     val taken = h.hypothesise(table)
     assertEquals(taken.flatMap(_.expects), List(Val.VInt(383)))
     val more = h.again(table, taken.map(_ -> "the largest total is not narrowed to C"))
@@ -85,7 +89,7 @@ class TableQuerySuite extends munit.FunSuite:
     // nothing untaken (the two readings agreed on the misreading): the queries are written again, told why
     var told = ""
     val misreadTwice = answers(one("a", misread, misreadAgain), one("b", misreadAgain, misread))
-    val replies = Iterator(misreadTwice, reply, """{"because":"not narrowed","reading":1}""")
+    val replies = Iterator(misreadTwice, reply, pick(1), pick(2))
     val h2 = new ChatHost((_, u, _) => { val r = replies.next(); if r eq reply then told = u; (r, 1) })
     val first = h2.hypothesise(table)
     assertEquals(first.flatMap(_.expects), List(Val.VInt(383)))

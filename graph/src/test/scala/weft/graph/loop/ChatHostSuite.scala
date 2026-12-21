@@ -15,14 +15,14 @@ class ChatHostSuite extends munit.FunSuite:
     val host = scripted(List(
       ModelJson.encode(table).render,
       """{"answers":[{"reading":"guess","python":["answer = 4"],"again":["answer = 2 + 2"]},{"reading":"the sum","python":["answer = sum(r[0] for r in rows)"],"again":["answer = sum(r['n'] for r in records)"]}]}""",
-      """{"because":"'the sum'","reading":2}""",
+      """{"because":"'the sum'","reading":2}""", """{"because":"the sum","reading":1}""",
       """{"holds":true,"because":"1+2=3"}"""))
     val r = Loop.run("c1", prose, host, Store.memory)
     r match
       case Result.Answered(v, because, 1) =>
         assertEquals(v.toString, "3"); assert(because.exists(_.startsWith("model-check")), because.toString)
       case o => fail(o.toString)
-    assertEquals(host.tokens.get, 40)
+    assertEquals(host.tokens.get, 50)   // the model, the queries, the choice twice, the check
 
   test("all refuted: the analysis names a cause, the amended model starts a cycle that is answered"):
     val fixed = table.copy(ask = Ask("sum of n", AskKind.Count))
