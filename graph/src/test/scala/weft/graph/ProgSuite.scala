@@ -128,3 +128,10 @@ class ProgSuite extends munit.FunSuite:
     assertEquals(val_(rows + "from collections import Counter\nc = Counter(g for g, _ in rows)\nanswer = c.most_common(1)[0][0]"), "S")
     assertEquals(val_("from collections import Counter\nc = Counter()\nc['x'] += 2\nanswer = c['x'] + c['y']"), "2")
   }
+
+  test("an object changed in an inner scope is changed where it lives (a comprehension, a function)") {
+    assertEquals(val_("t = {}\n[t.update({k: k * k}) for k in range(3)]\nanswer = len(t)"), "3")
+    assertEquals(val_("xs = []\ndef add(v):\n    xs.append(v)\nadd(1)\nadd(2)\nanswer = sum(xs)"), "3")
+    assertEquals(val_("t = {}\ndef put(k):\n    t[k] = 1\nput('a')\nanswer = len(t)"), "1")
+    assertEquals(val_("x = 1\ndef f():\n    x = 5\n    return x\nf()\nanswer = x"), "1")
+  }

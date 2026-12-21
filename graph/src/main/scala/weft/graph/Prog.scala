@@ -427,6 +427,9 @@ object Prog:
   final class Env(val vars: mutable.HashMap[String, V], val parent: Option[Env]):
     def get(n: String): Option[V] = vars.get(n).orElse(parent.flatMap(_.get(n)))
     def set(n: String, v: V): Unit = vars(n) = v
+    /** a changed object rebound where its name lives (a list appended to inside a comprehension or a function) */
+    def update(n: String, v: V): Unit =
+      if vars.contains(n) || !parent.exists(_.get(n).isDefined) then vars(n) = v else parent.foreach(_.update(n, v))
 
   private sealed trait Flow extends scala.util.control.ControlThrowable
   private final case class ReturnF(v: V) extends Flow
@@ -519,8 +522,15 @@ object Prog:
             L(xs.updated(norm(key, xs.length), v))
           case D(m) => D(m.updated(key, v))
           case x => throw Error(s"cannot assign into ${typeName(x)}")
-        assign(a, updated, env)
+        mutate(a, updated, env)
       case x => throw Error("cannot assign to this")
+
+    /** the object a name or an item holds is changed (`t.update(...)`, `t[k] = v`): Python changes the object, so the
+     * new value is rebound where the name lives, not in the scope of the change (tq3: an update in a comprehension
+     * left the outer dict empty) */
+    private def mutate(t: Expr, v: V, env: Env): Unit = t match
+      case Name(n) => env.update(n, v)
+      case other => assign(other, v, env)
 
     private def norm(i: V, n: Int): Int = i match
       case I(k) => val j = if k < 0 then k + n else k; if j < 0 || j >= n then throw Error("index out of range") else j.toInt
@@ -636,16 +646,16 @@ object Prog:
             case "sort" => (xs.sortWith((a, b) => compare("<", a, b)), NoneV)
             case "reverse" => (xs.reverse, NoneV)
             case _ => (Vector.empty, NoneV)
-          assign(target, L(res), env)
+          mutate(target, L(res), env)
           ret)
       case D(m) if Set("update", "pop", "setdefault").contains(n) =>
         Builtin(n, args =>
           n match
-            case "update" => assign(target, D(m ++ (args.head match { case D(o) => o; case _ => Map.empty })), env); NoneV
-            case "pop" => val r = m.getOrElse(args.head, throw Error("key not found")); assign(target, D(m - args.head), env); r
-            case _ => val r = m.getOrElse(args.head, args(1)); assign(target, D(m.updated(args.head, r)), env); r)
+            case "update" => mutate(target, D(m ++ (args.head match { case D(o) => o; case _ => Map.empty })), env); NoneV
+            case "pop" => val r = m.getOrElse(args.head, throw Error("key not found")); mutate(target, D(m - args.head), env); r
+            case _ => val r = m.getOrElse(args.head, args(1)); mutate(target, D(m.updated(args.head, r)), env); r)
       case St(s) if Set("add", "discard", "remove").contains(n) =>
-        Builtin(n, args => { assign(target, St(if n == "add" then s + args.head else s - args.head), env); NoneV })
+        Builtin(n, args => { mutate(target, St(if n == "add" then s + args.head else s - args.head), env); NoneV })
       case x => lib.bound(x, n).getOrElse(throw Error(s"${typeName(x)} has no method `$n`"))
 
     private def norm1(i: V, n: Int): Int = i match { case I(k) => math.max(0, math.min(n, (if k < 0 then k + n else k).toInt)); case _ => n }

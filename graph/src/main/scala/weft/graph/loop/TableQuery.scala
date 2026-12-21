@@ -20,12 +20,15 @@ object TableQuery:
       case Some(r) => P.Q(r.n, r.d)
       case None => P.S(other.show)
 
-  def input(t: Table): Map[String, P.V] =
+  /** the rows as tuples (`for g, p, a in rows`, `r[0]`) or as dicts by column name (`row['amount']`): a model writes
+   * both, so a query that fails on tuples is run again on dicts; `records` is always the dicts */
+  def input(t: Table, asDicts: Boolean = false): Map[String, P.V] =
     val names = t.columns.map(_.name)
+    val dicts = P.L(t.rows.map(r => P.D(names.map(P.S(_): P.V).zip(r.map(cell)).toMap)).toVector)
     Map(
       "columns" -> P.L(names.map(P.S(_)).toVector),
-      "rows" -> P.L(t.rows.map(r => P.L(r.map(cell).toVector, tuple = true)).toVector),
-      "records" -> P.L(t.rows.map(r => P.D(names.map(P.S(_): P.V).zip(r.map(cell)).toMap)).toVector))
+      "rows" -> (if asDicts then dicts else P.L(t.rows.map(r => P.L(r.map(cell).toVector, tuple = true)).toVector)),
+      "records" -> dicts)
 
   /** a program's value as a value of the loop */
   def value(v: P.V): Either[String, Val] = v match
@@ -40,10 +43,13 @@ object TableQuery:
   /** run a query over the table: its answer, in the type the question asks where it asks one */
   def run(t: Table, python: List[String]): Either[String, Val] =
     val source = python.mkString("\n")
-    if !"""(?m)^\s*answer\s*=""".r.findFirstIn(source.linesIterator.map(Program.uncomment).mkString("\n")).isDefined then
-      Left("the query never sets `answer`")
-    else P.run(source, input(t)).left.map("the query fails: " + _).flatMap(d => value(d.value)).flatMap(a =>
-      t.ask.kind match
-        case AskKind.Typed(ty) => Solve.coerce(ty, a)
-        case AskKind.Count | AskKind.Index(_) => Solve.coerce(Ty.Int, a)
-        case _ => Right(a))
+    // `answer =` at the start of a line or after a `;` (a model puts several statements on one line)
+    val code = source.linesIterator.map(Program.uncomment).mkString("\n")
+    if """(?m)(^|;)\s*answer\s*=(?!=)""".r.findFirstIn(code).isEmpty then Left("the query never sets `answer`")
+    else
+      def go(dicts: Boolean) = P.run(source, input(t, dicts)).left.map("the query fails: " + _).flatMap(d => value(d.value))
+      go(false).left.flatMap(e => go(true).left.map(_ => e)).flatMap(a =>
+        t.ask.kind match
+          case AskKind.Typed(ty) => Solve.coerce(ty, a)
+          case AskKind.Count | AskKind.Index(_) => Solve.coerce(Ty.Int, a)
+          case _ => Right(a))

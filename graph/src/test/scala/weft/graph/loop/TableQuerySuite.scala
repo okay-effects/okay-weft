@@ -28,6 +28,15 @@ class TableQuerySuite extends munit.FunSuite:
     assertEquals(TableQuery.run(table, right), Right(Val.VInt(293)))
     assertEquals(TableQuery.run(table, misread), Right(Val.VInt(383)))
 
+  test("the queries tq3 logged: a row by column name, several statements on a line"):
+    val byName = "answer = max({r['region']: sum(row['amount'] for row in rows if row['region'] == r['region'] and " +
+      "row['product'] == 'C') for r in records if r['product'] == 'C'}.values())"
+    assertEquals(TableQuery.run(table, List(byName)), Right(Val.VInt(383)))
+    val oneLine = "from collections import defaultdict; totals = defaultdict(int); " +
+      "[totals.update({r[0]: totals[r[0]] + r[2]}) for r in rows]; answer = max(totals, key=totals.get)"
+    assertEquals(TableQuery.run(table.copy(ask = Ask("which region", AskKind.Typed(Ty.Text))), List(oneLine)),
+      Right(Val.VText("South")))
+
   test("a query that never sets answer, or fails, is no answer"):
     assert(TableQuery.run(table, List("x = len(rows)")).isLeft)
     assert(TableQuery.run(table, List("answer = rows[99][0]")).isLeft)
