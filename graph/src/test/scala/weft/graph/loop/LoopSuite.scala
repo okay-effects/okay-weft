@@ -30,14 +30,14 @@ class LoopSuite extends munit.FunSuite:
     assert(bad.isInstanceOf[Result.Exited], bad.toString)
 
   test("a class with no solver: all refuted, no cause confirmed is an exit with the analysis"):
-    val t = ModelJson.encode(Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))).render
+    val t = ModelJson.encode(Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("the weirdness", AskKind.Count))).render
     val r = Loop.run("r4", "A table has a column n with rows 1 and 2. What is the sum?", host((_, _, _) => t), Store.memory)
     assertEquals(r, Result.Exited("all refuted (no cause confirmed)", 1))
 
   test("a confirmed cause amends the model and a new cycle starts; the amended model must pass validation"):
-    val t = Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("sum", AskKind.Count))
+    val t = Table(List(Column("n", Ty.Int)), List(List(Val.int(1)), List(Val.int(2))), Ask("the weirdness", AskKind.Count))
     val store = Store.memory
-    val fixed = t.copy(ask = Ask("the sum of n", AskKind.Count))
+    val fixed = t.copy(ask = Ask("another weirdness of n", AskKind.Count))
     val r = Loop.run("r5", "A table has a column n with rows 1 and 2. What is the sum?",
       host((_, _, _) => ModelJson.encode(t).render, Some(fixed)), store, maxCycles = 2)
     assertEquals(r, Result.Exited("all refuted", 2))   // the cycle limit ends it after the amendment

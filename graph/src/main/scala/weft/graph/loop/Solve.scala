@@ -57,6 +57,7 @@ object Solve:
     case s: Stats => stats(s)
     case e: Equilibrium => equilibrium(e)
     case p: Program => program(p)
+    case t: Table => table(t)
     case other => left(s"no exact solver for the class '${other.classId}'")
 
   // ---- hashing ------------------------------------------------------------------------------------------------------
@@ -344,6 +345,57 @@ object Solve:
     case _ => si
   private def si(q: Q): BigDecimal = q.quantity.value.toBigDecimal
   private def num(v: BigDecimal, ask: Ask): Val = Val.dec(inAsk(v, ask).round(new java.math.MathContext(9)))
+
+  // ---- a table: totals by group, the largest group, a slice ---------------------------------------------------------
+
+  /** The questions a table answers, read by the columns and values the question names: an aggregate (sum, mean, count, max, min)
+   * of a numeric column, over the rows a slice picks (`product C`); the group (a text column) with the largest or smallest total;
+   * the aggregate within that group (`the total of C in the region with the largest total`). A tie for the largest is refused. */
+  private def table(t: Table): Either[String, Solution] =
+    val low = t.ask.what.toLowerCase
+    def word(w: String) = raw"(?<![\p{L}\p{N}_])${java.util.regex.Pattern.quote(w.toLowerCase)}(?![\p{L}\p{N}_])".r.findFirstIn(low).isDefined
+    val cols = t.columns.zipWithIndex
+    val numeric = cols.filter(_._1.numeric)
+    val measure = numeric.find(c => word(c._1.name)).orElse(numeric.headOption)
+      .getOrElse(return left("the table has no numeric column to compute with"))
+    val texts = cols.filter(c => !c._1.numeric)
+    def cell(r: List[Val], i: Int): String = r(i) match { case Val.VText(x) => x; case v => v.show }
+    if t.rows.exists(_.size != t.columns.size) then return left("a row has not one cell per column")
+    // a slice: a text column's name followed by one of its values ("product C")
+    val filters = texts.flatMap { (c, i) =>
+      t.rows.map(cell(_, i)).distinct.filter(v => raw"(?<![\p{L}\p{N}_])${java.util.regex.Pattern.quote(c.name.toLowerCase)}\s+${java.util.regex.Pattern.quote(v.toLowerCase)}(?![\p{L}\p{N}_])".r.findFirstIn(low).isDefined)
+        .map(v => i -> v) }
+    val rowsFiltered = t.rows.filter(r => filters.forall((i, v) => cell(r, i) == v))
+    val groupCol = texts.find(c => word(c._1.name) && !filters.exists(_._1 == c._2))
+    def value(r: List[Val]): BigDecimal = r(measure._2).number.map(_.toBigDecimal).getOrElse(BigDecimal(0))
+    val facts = scala.collection.mutable.ListBuffer(s"the measure is '${measure._1.name}'") ++= filters.map((i, v) => s"slice: ${t.columns(i).name} = $v")
+    val ranking = raw"\b(largest|biggest|highest|most|greatest|maximum|max|smallest|lowest|least|minimum|min|fewest)\b".r.findFirstIn(low)
+    val wantsSmall = ranking.exists(w => Set("smallest", "lowest", "least", "minimum", "min", "fewest")(w))
+    def topGroup(rows: List[List[Val]], gi: Int): Either[String, String] =
+      val sums = rows.groupBy(cell(_, gi)).view.mapValues(_.map(value).sum).toList
+      if sums.isEmpty then return Left("no rows")
+      val best = if wantsSmall then sums.minBy(_._2)._2 else sums.maxBy(_._2)._2
+      sums.filter(_._2 == best) match
+        case List((g, _)) => facts += s"totals by ${t.columns(gi).name}: ${sums.sortBy(_._1).map((g, v) => s"$g $v").mkString(", ")}"; Right(g)
+        case ties => Left(s"${ties.map(_._1).mkString(", ")} tie for the ${if wantsSmall then "smallest" else "largest"} total")
+    val aggregate = (rows: List[List[Val]]) =>
+      val xs = rows.map(value)
+      if low.contains("how many") || word("count") || word("number of") && !word("total") then Some(BigDecimal(rows.size))
+      else if low.contains("average") || word("mean") then (if xs.isEmpty then None else Some(xs.sum / xs.size))
+      else if (word("largest") || word("highest") || word("maximum") || word("max")) && groupCol.isEmpty then xs.maxOption
+      else if (word("smallest") || word("lowest") || word("minimum") || word("min")) && groupCol.isEmpty then xs.minOption
+      else if word("total") || word("sum") || word("add") || word("altogether") then Some(xs.sum)
+      else None
+    groupCol match
+      case Some((gc, gi)) if low.contains("with the") && ranking.isDefined =>
+        // the aggregate inside the group that has the largest (or smallest) total, the slice not counted in the ranking
+        topGroup(t.rows, gi).flatMap { g =>
+          facts += s"the $gc with the ${if wantsSmall then "smallest" else "largest"} total is $g"
+          aggregate(rowsFiltered.filter(r => cell(r, gi) == g)).toRight("nothing to aggregate").map(v => Solution(Val.dec(v), facts.toList)) }
+      case Some((_, gi)) if word("which") || word("who") || word("what") && ranking.isDefined =>
+        topGroup(rowsFiltered, gi).map(g => Solution(Val.VText(g), facts.toList))
+      case _ =>
+        aggregate(rowsFiltered).toRight(s"cannot tell what '${t.ask.what}' asks of the table").map(v => Solution(Val.dec(v), facts.toList))
 
   // ---- closed forms of business, economics and statistics ---------------------------------------------------------------
 
