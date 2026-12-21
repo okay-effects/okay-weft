@@ -4,10 +4,10 @@ import okay.effects.json.Json
 import java.nio.file.{Files, Path}
 import java.util.concurrent.ConcurrentHashMap
 
-/** THE LOOP AS A TOOL (specs/loop.md §1–§8, for an agent's door): a task's prose in, the loop run on a gateway — the
- * model of the task, its validation, the hypotheses, the exact solver or the checks — and a short answer out: the value,
- * why, how many cycles and tokens, and where the trace is on disk. A run longer than the caller waits goes on in its own
- * thread; `state` reads it back by id. */
+/** THE LOOP AS A TOOL (specs/loop.md §1–§8, for an agent's door): a task's prose in, the loop run on a gateway —
+ * the model of the task, its validation, the hypotheses, the exact solver or the checks — and a short answer out: the
+ * value, why, how many cycles and tokens, and where the trace is on disk. A run longer than the caller waits goes on
+ * in its own thread; `state` reads it back by id. */
 object LoopDoor:
   /** the gateway and model the loop asks: WEFT_LOOP_URL / WEFT_LOOP_MODEL, else the planner's */
   def endpoint: (String, String) =

@@ -65,7 +65,8 @@ doors. The README said "OpenAI API + MCP"; it is corrected to what exists. If 3.
 OpenAI-only.
 
 ### 3.4 The loop on the door - BUILT 2026-12-21 (`loop_solve`, `loop_status`; `LoopDoor`, `LoopDoorSuite`)
-Built once the loop was measured (tasks1 38/39, held-out s12b 68/72, tables by queries 24/24 on a new seed; okay-orchestra/RESULTS.md). `loop_solve {problem, wait_seconds?}` runs `Loop.run` on WEFT_LOOP_URL/MODEL (else the
+Built once the loop was measured (tasks1 38/39, held-out s12b 68/72, tables by queries 24/24 on a new seed;
+okay-orchestra/RESULTS.md). `loop_solve {problem, wait_seconds?}` runs `Loop.run` on WEFT_LOOP_URL/MODEL (else the
 planner's endpoint), keeps the trace under WEFT_LOOP_DIR (else ~/.cache/weft/loops) and returns the answer, its reasons
 and the trace's directory, or a run id to follow with `loop_status {run}`. The graph tools are unchanged. What was here:
 The graph door's `graph_solve` uses a planner model that writes a plan. `specs/loop.md` replaces "the planner writes a plan" with
