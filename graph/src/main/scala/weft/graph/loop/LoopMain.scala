@@ -58,7 +58,9 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
       r.left.foreach(e => System.err.println(s"[query] $e\n" + python.map("    | " + _).mkString("\n")))
       r.toOption.filter(_.show.trim.nonEmpty).map(x => (reading, python, x)) }
     def hypothesis(i: Int, reading: String, python: List[String], x: Val, others: String) =
-      Hypothesis(s"h${i + 1}", List("ask", "columns", "rows"),
+      // the check sees the question and the columns, not the rows: the number is the machine's, and a check given the
+      // rows recounted them wrongly and refuted a right answer (tq5 groupby-L3-s21: "East is the largest", West was)
+      Hypothesis(s"h${i + 1}", List("ask", "columns"),
         s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
           python.mkString("\n") + others, Some(x))
     // readings that agree are one answer; readings that differ are a choice the question's words must make
@@ -106,9 +108,10 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   def check(h: Hypothesis, slice: Map[String, String]): Verdict =
     val query = if h.claim.contains("the query computed it exactly") then
-      "The claim's number was computed by running its query, so do not redo the arithmetic: check that the query computes " +
-        "EXACTLY what \"ask\" asks — every condition and grouping the question states, in the question's order — and " +
-        "that its reading is the question's. "
+      "The claim's number was computed by running its query over the table's rows (not shown: the number is exact, " +
+        "any value, 0 too, can be right). Judge the CODE only: does the query compute EXACTLY what \"ask\" asks — every " +
+        "condition and grouping the question states, a maximum taken over the values meant (not over the names) — and " +
+        "is its reading the question's? "
     else ""
     val reply = say("Verify a claim against a MODEL of a task, given as JSON fields; use nothing else. " + query +
       "Reply with one JSON object: " +
