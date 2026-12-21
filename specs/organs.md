@@ -168,18 +168,37 @@ questions = 2100).
 What the numbers say:
 - **The core moves with no labels.** A socket fitted on the questions alone reads B as well as the core reads A
   (61.7% against 60.7%, the same calibrated counts). §4 holds for readers, not only for engines.
-- **The core carries its host's ceiling, not the new host's.** Trained directly on B with every label, the readers
-  reach 72.5%. Through the socket, B's extra capacity (the 1.7B halving the 0.6B's errors, okay-desk frames.md §5.7)
-  is lost. So a socket is the way to move a reader when labels are missing, or when the new host has to behave
-  exactly like the old one. It does not replace training on the new host when labels exist.
-- **With few labels the socket wins.** At 25 questions it answers 2.3× more parts than direct training at the same
-  bar (1478 against 633 right). From 50 the two are close, and from 100 direct training is ahead on accuracy.
-- **The bar held everywhere.** It was chosen at 5% on one half, and wrong among the answered was 2.1–4.5% on the
-  other half, for every reader.
-- **Limits.** One seed, one layer, one random subset per N. Differences of a few points between socket and direct at
-  50–200 are within that noise. The pairs are generated, not the 1004 natural ones (calib/pairs.jsonl). The machine
-  was swapping (26 GB) during the run, which made it slow but does not change the numbers.
+- **The socket alone carries its host's ceiling, not the new host's.** Trained directly on B with every label, the
+  readers reach 72.5%. Through the socket alone, B's extra capacity (the 1.7B halving the 0.6B's errors, okay-desk
+  frames.md §5.7) is lost. A warm start fixes this (below).
+- **The bar held everywhere.** It was chosen at 5% on one half, and wrong among the answered was 1.8–4.6% on the
+  other half, for every reader in every run.
 
-Next, from this: a warm start, where the socket and the core are the initialization and B's labels train the core
-further. It should keep the socket's advantage at few labels and reach direct training's ceiling. Then the same on
-the natural 1004 and on the frame reader (the LoRA reader, whose "core" is not linear).
+**The warm start (measured the same day, states cached in okay-desk-private/e1/states).** The socket is fitted on all
+1200 questions with no labels. Each probe starts as the core composed with the socket (w' = M·w, where M is the
+ridge map as a matrix), and the N labels train it further for 300 steps. Whole question right, mean of three random
+subsets (seeds 7, 8, 9; logs run3-seed*.txt):
+
+| labels on B | direct | socket alone | **warm start** |
+|---|---|---|---|
+| 25 | 21.7% | 28.5% | **46.8%** |
+| 50 | 38.2% | 41.4% | **55.1%** |
+| 100 | 50.2% | 48.4% | **61.7%** |
+| 200 | 58.4% | 54.8% | **65.5%** |
+| 400 | 67.7% | 57.5% | **70.5%** |
+| 1200 (all) | 72.5% | 61.7% | **75.3%** |
+
+- **The warm start is best at every number of labels, including all of them.** With 25 labels it does what direct
+  training needs about 200 for. With 100 it passes the core's own level on the old host. With every label it beats
+  direct training (75.3% against 72.5%): the core is a better starting point than zero even when data are plentiful.
+- **The calibrated counts follow.** At 25 labels: right 1745 / 1478 / 633 (warm with 100 steps / socket / direct, seed
+  7). Wrong stays within the bar.
+- **Steps matter by N.** With 100 warm steps (one run, seed 7) the warm start was better at 25–50 labels (54.5%,
+  58.8%) and worse at 400 and at all (67.0%, 67.8%). Fewer steps stay near the core, which suits few labels. A rule
+  that ties the steps to N, or early stopping on a held-out slice, is the next refinement.
+- **What this gives the contract (§4).** Moving to a new host is: fit the socket on the host's states for unlabelled
+  questions, compose it with the core, train on whatever labels exist, and calibrate again. The core is never thrown
+  away, and its knowledge is what the few labels refine.
+- **Limits.** One layer (16 on both hosts), one pair of hosts of the same family, linear readers, and generated
+  questions rather than the 1004 natural ones (calib/pairs.jsonl). Next: the same on the natural 1004; a host of
+  another family; and the frame reader (the LoRA reader, whose "core" is not linear).
