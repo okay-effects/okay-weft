@@ -61,14 +61,19 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     // (tq6 groupby-L3-s22: max over a dict's keys took the last name, not the largest total, and the check passed it)
     val readings = json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).map { a =>
       val (python, again) = (lines(a, "python"), lines(a, "again"))
-      val v = (run(python), run(again)) match
-        case (Some(x), Some(y)) if x == y => Right(x)
-        case (x, y) => Left(s"its two queries disagree: ${x.fold("fails")(_.show)} and ${y.fold("fails")(_.show)}")
-      (a.field("reading").fold("")(_.string), python, v) }
-    val bad = readings.collect { case (r, _, Left(why)) => s"\"$r\": $why" }
+      // a version that fails is no evidence against the other (tq7: the second version had a missing parenthesis or a
+      // name out of its scope, and four right readings were refused); two that RUN and differ are a bug in one
+      val v: Option[Either[String, (List[String], Val)]] = (run(python), run(again)) match
+        case (Some(x), Some(y)) if x == y => Some(Right((python, x)))
+        case (Some(x), Some(y)) => Some(Left(s"its two queries disagree: ${x.show} and ${y.show}"))
+        case (Some(x), None) => Some(Right((python, x)))
+        case (None, Some(y)) => Some(Right((again, y)))
+        case (None, None) => None
+      (a.field("reading").fold("")(_.string), v) }
+    val bad = readings.collect { case (r, Some(Left(why))) => s"\"$r\": $why" }
     // a reading whose queries disagree may be the question's: no answer is taken over it (a refusal, not a guess)
     if bad.nonEmpty then { System.err.println("[query] " + bad.mkString("; ")); return Nil }
-    val ran = readings.collect { case (r, p, Right(x)) => (r, p, x) }
+    val ran = readings.collect { case (r, Some(Right((p, x)))) => (r, p, x) }
     def hypothesis(i: Int, reading: String, python: List[String], x: Val, others: String) =
       // the check sees the question and the columns, not the rows: the number is the machine's, and a check given the
       // rows recounted them wrongly and refuted a right answer (tq5 groupby-L3-s21: "East is the largest", West was)

@@ -74,3 +74,7 @@ class TableQuerySuite extends munit.FunSuite:
     val buggy = answers(one("C in the region with the largest total", keys, rightAgain),
       one("the largest regional total of C", misread, misreadAgain))
     assertEquals(host(buggy).hypothesise(table), Nil)
+    // a version that fails is no evidence against the other: the one that runs counts (tq7: a missing parenthesis)
+    val broken = answers(one("C in the region with the largest overall total", right, List("answer = sum(")),
+      one("the same", rightAgain, right))
+    assertEquals(host(broken).hypothesise(table).flatMap(_.expects), List(Val.VInt(293)))
