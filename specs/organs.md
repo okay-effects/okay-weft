@@ -240,7 +240,19 @@ generated pairs, so every label here comes from the generated distribution. Whol
   reader (a LoRA on the host's own head, okay-desk frames.md §5.13) reads about 92% of the same 1004. Linear probes
   are the right object for measuring a socket, not for reading natural questions.
 
-Next: choose λ without labels, by the socket's own error in predicting A's states for a held-out pool of unlabelled
-questions of the target distribution (not measured yet). Then labels from natural pairs (data-teacher/pairs.jsonl,
+**λ chosen without labels (measured, run7).** The socket is fitted on the 1200 generated questions. Its error in
+predicting A's states for 502 unlabelled natural questions (‖s(x_B) − x_A‖² / ‖x_A‖², mean) is set beside how the
+core reads the other 502 through it:
+
+| λ | 1 | 10 | 30 | 100 | 300 | 1000 | 3000 |
+|---|---|---|---|---|---|---|---|
+| relative error on the pool | 1.023 | 0.796 | **0.770** | **0.773** | 0.790 | 0.816 | 0.847 |
+| whole question right | 16.1% | 30.3% | **31.3%** | **31.5%** | 29.5% | 24.5% | 18.1% |
+
+The minimum of the label-free error is where reading is best. So the socket's one setting is chosen from the new
+host's states for questions of the target kind, with no label at all. This completes the procedure of §4: the
+socket is fitted and tuned without labels, the labels that exist refine the core, and calibration sets the bar.
+
+Next: labels from natural pairs (data-teacher/pairs.jsonl,
 2967) instead of generated ones. Then the frame reader, whose core is a LoRA, where a socket has to be something
 other than a linear map of states.
