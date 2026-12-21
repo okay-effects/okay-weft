@@ -74,6 +74,24 @@ class TableQuerySuite extends munit.FunSuite:
     val buggy = answers(one("C in the region with the largest total", keys, rightAgain),
       one("the largest regional total of C", misread, misreadAgain))
     assertEquals(host(buggy).hypothesise(table), Nil)
+    // the reading taken was refuted: `again` offers the reading computed and not taken, asking the model nothing
+    // (tq8 groupby-L3-s21: the right reading was already computed, and the model was amended instead)
+    val h = host(reply, """{"because":"misread","reading":2}""")
+    val taken = h.hypothesise(table)
+    assertEquals(taken.flatMap(_.expects), List(Val.VInt(383)))
+    val more = h.again(table, taken.map(_ -> "the largest total is not narrowed to C"))
+    assertEquals(more.flatMap(_.expects), List(Val.VInt(293)))
+    assert(more.head.claim.contains("refuted: the largest total"), more.head.claim)
+    // nothing untaken (the two readings agreed on the misreading): the queries are written again, told why
+    var told = ""
+    val misreadTwice = answers(one("a", misread, misreadAgain), one("b", misreadAgain, misread))
+    val replies = Iterator(misreadTwice, reply, """{"because":"not narrowed","reading":1}""")
+    val h2 = new ChatHost((_, u, _) => { val r = replies.next(); if r eq reply then told = u; (r, 1) })
+    val first = h2.hypothesise(table)
+    assertEquals(first.flatMap(_.expects), List(Val.VInt(383)))
+    val fixed = h2.again(table, first.map(_ -> "the largest total is every product's"))
+    assertEquals(fixed.flatMap(_.expects), List(Val.VInt(293)))
+    assert(told.contains("EARLIER QUERIES WERE REFUTED") && told.contains("every product's"), told)
     // a version that fails is no evidence against the other: the one that runs counts (tq7: a missing parenthesis)
     val broken = answers(one("C in the region with the largest overall total", right, List("answer = sum(")),
       one("the same", rightAgain, right))

@@ -311,6 +311,12 @@ dependencies' results, its schema; nothing else, never another executor's trace)
 
 ## 7. Analyse, diagnose, exit
 
+Before it, once a cycle: when EVERY hypothesis is refuted, the host is asked for new ones told why (`Host.again`, each
+refuted hypothesis with its witness), because the fault may be the hypotheses' and not the model's. A table offers first
+the readings it computed and did not take, then queries written again with the refutations; a new hypothesis of a value
+already refuted is dropped. Only when these are refuted too is the model doubted (tq8 groupby-L3-s21: the wrong
+reading's query was refuted, the right one was already computed, and the cycle amended the table instead).
+
 One step, a node of its own: input the model and ALL verdicts. Output (a sealed `Verdict`):
 
 ```scala

@@ -41,7 +41,30 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     case _ => free(p)
 
   /** a table's hypotheses are queries (TableQuery): programs over its rows, run exactly; one per reading of the question */
-  private def queries(t: Table): List[Hypothesis] =
+  /** the readings of a table computed but not taken, by table: what `again` offers first */
+  private val untaken = scala.collection.mutable.Map.empty[Table, List[(String, List[String], Val)]]
+
+  /** every hypothesis refuted: a table's queries again — first the readings computed and not taken, then new queries
+   * written told why the earlier ones were refuted (the fault was the query, not the table) */
+  override def again(p: Problem, refuted: List[(Hypothesis, String)]): List[Hypothesis] = p match
+    case t: Table =>
+      val wrong = refuted.flatMap(_._1.expects).toSet
+      val why = refuted.map((h, w) => s"- ${h.claim}\n  refuted because: $w").mkString("\n")
+      untaken.remove(t).getOrElse(Nil).filterNot(r => wrong(r._3)) match
+        case Nil => queries(t, "\nEARLIER QUERIES WERE REFUTED; write new ones that answer what the refutation says:\n" +
+          why).filterNot(_.expects.exists(wrong))
+        case rest => rest.zipWithIndex.map { case ((r, py, x), i) =>
+          queryHypothesis(i, r, py, x, s"\n(the reading taken first was refuted: ${refuted.map(_._2).mkString("; ")})") }
+    case _ => Nil
+
+  /** a hypothesis of a query: the check sees the question and the columns, not the rows: the number is the machine's,
+   * and a check given the rows recounted them wrongly and refuted a right answer (tq5 groupby-L3-s21) */
+  private def queryHypothesis(i: Int, reading: String, python: List[String], x: Val, note: String) =
+    Hypothesis(s"h${i + 1}", List("ask", "columns"),
+      s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
+        python.mkString("\n") + note, Some(x))
+
+  private def queries(t: Table, feedback: String = ""): List[Hypothesis] =
     val reply = say("You are given a TABLE as JSON (columns, rows) and what \"ask\" asks of it. Answer by QUERIES: Python " +
       "programs over the table, each setting `answer`. A program is given `columns` (the names in order), `rows` (a list " +
       "of tuples, one cell per column) and `records` (a list of dicts by column name); it uses no other data. Write TWO " +
@@ -50,7 +73,7 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
       "way (a loop where the first uses a comprehension, or the reverse): the two must compute the same. Reply with one " +
       "JSON object: {\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line an " +
       "item, no comments>\"],\"again\":[\"<the same query written another way>\"]}, <the second reading, the same>]}.",
-      ModelJson.encode(t).render, shape = List(ChatHost.queries))
+      ModelJson.encode(t).render + feedback, shape = List(ChatHost.queries))
     def lines(a: Json, k: String) = a.field(k).map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
     def run(python: List[String]): Option[Val] =
       val r = TableQuery.run(t, python)
@@ -75,17 +98,14 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     if bad.nonEmpty then { System.err.println("[query] " + bad.mkString("; ")); return Nil }
     val ran = readings.collect { case (r, Some(Right((p, x)))) => (r, p, x) }
     def hypothesis(i: Int, reading: String, python: List[String], x: Val, others: String) =
-      // the check sees the question and the columns, not the rows: the number is the machine's, and a check given the
-      // rows recounted them wrongly and refuted a right answer (tq5 groupby-L3-s21: "East is the largest", West was)
-      Hypothesis(s"h${i + 1}", List("ask", "columns"),
-        s"the answer is $x: reading the question as \"$reading\", the query computed it exactly:\n" +
-          python.mkString("\n") + others, Some(x))
+      queryHypothesis(i, reading, python, x, others)
     // readings that agree are one answer; readings that differ are a choice the question's words must make
     if ran.map(_._3).distinct.size <= 1 then ran.take(1).map((r, p, x) => hypothesis(0, r, p, x, ""))
     else choose(t, ran.map((r, _, x) => (r, x))) match
       case Some(i) =>
         val others = ran.zipWithIndex.filter(_._2 != i).map((o, _) => s"\"${o._1}\" gives ${o._3}").mkString("; ")
         val (r, p, x) = ran(i)
+        untaken(t) = ran.zipWithIndex.filter(_._2 != i).map(_._1)
         List(hypothesis(0, r, p, x, s"\n(other readings, not the question's words: $others)"))
       case None =>
         System.err.println("[query] the readings differ and none is the question's words: " +

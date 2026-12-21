@@ -58,6 +58,9 @@ trait Host:
   def hypothesise(p: Problem): List[Hypothesis]
   /** a check by a model of a hypothesis, given its slice (path -> value of the model) */
   def check(h: Hypothesis, slice: Map[String, String]): Verdict
+  /** new hypotheses when every one was refuted, told why (each refuted hypothesis with its witness): the fault may
+   * be in the hypotheses, not the model (a table's query that misread the question, or its code). None: diagnose */
+  def again(p: Problem, refuted: List[(Hypothesis, String)]): List[Hypothesis] = Nil
   /** the small analysis when every hypothesis is refuted: names causes */
   def diagnose(p: Problem, verdicts: List[Verdict]): Analysis
   /** a named cause checked at once; a confirmed one returns the amended model */
@@ -93,11 +96,21 @@ object Loop:
             hyps.foreach(h => store.write(s"$dir/hypotheses/${h.id}.json", obj("id" -> str(h.id), "about" -> arr(h.about.map(str)*),
               "claim" -> str(h.claim), "expects" -> h.expects.fold(Json.Null: Json)(e => str(e.toString))).render))
             // 3. checks: a Tool check where a solver proved it, else a model check on the slice
-            val verdicts = hyps.map { h =>
+            def checked(hs: List[Hypothesis]) = hs.map { h =>
               val v = (exact, h.expects) match
                 case (Right(s), Some(e)) => Verdict.Proved(h.id, e, s.facts)
                 case _ => host.check(h, slice(p, h))
               store.write(s"$dir/checks/${h.id}.json", verdictJson(v).render); v }
+            val first = checked(hyps)
+            // 3b. every hypothesis refuted: once, new ones told why, before the model is doubted (tq8 groupby-L3-s21:
+            // the wrong reading's query was refuted, the right one was already computed, and the model was amended)
+            val refuted = hyps.zip(first).collect { case (h, Verdict.Refuted(_, w)) => (h, w) }
+            val more = if first.nonEmpty && refuted.size == first.size then host.again(p, refuted).map(h =>
+              h.copy(id = "r" + h.id.stripPrefix("h"))) else Nil
+            more.foreach(h => store.write(s"$dir/hypotheses/${h.id}.json", obj("id" -> str(h.id),
+              "about" -> arr(h.about.map(str)*), "claim" -> str(h.claim),
+              "expects" -> h.expects.fold(Json.Null: Json)(e => str(e.toString))).render))
+            val verdicts = first ++ checked(more)
             // 4. analysis, a step of its own
             val analysis = verdicts.collectFirst { case Verdict.Proved(i, v, ev) => Analysis.Answer(v, i :: ev) }
               .getOrElse(if verdicts.isEmpty then Analysis.Exit("no hypothesis could be made") else host.diagnose(p, verdicts))

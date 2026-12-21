@@ -29,7 +29,7 @@ class ChatHostSuite extends munit.FunSuite:
     val host = scripted(List(
       ModelJson.encode(table).render,
       """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""",
-      """{"holds":false,"witness":"no"}""",
+      """{"holds":false,"witness":"no"}""", """{"answers":[{"reading":"x again","python":["answer = 9"],"again":["answer = 9"]}]}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       ModelJson.encode(fixed).render,
       """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"],"again":["answer = sum(r[0] for r in rows)"]}]}""",
@@ -40,7 +40,10 @@ class ChatHostSuite extends munit.FunSuite:
     assert(store.files("r".replace("r", "c2") + "/cycle-2/model.json").contains("amends: c2/cycle-1/analysis.json#the ask does not say sum of n"))
 
   test("a cause the model finds not real gives no amendment, and the loop exits with the analysis"):
-    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""", """{"holds":false,"witness":"no"}""",
+    val host = scripted(List(ModelJson.encode(table).render,
+      """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""",
+      """{"holds":false,"witness":"no"}""",
+      """{"answers":[{"reading":"x again","python":["answer = 9"],"again":["answer = 9"]}]}""",
       """{"summary":"nothing found","causes":["maybe the unit"]}""", """{"fault":false}"""))
     assertEquals(Loop.run("c3", prose, host, Store.memory), Result.Exited("nothing found (no cause confirmed)", 1))
 
@@ -48,7 +51,7 @@ class ChatHostSuite extends munit.FunSuite:
     val host = scripted(List(
       ModelJson.encode(table).render,
       """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""",
-      """{"holds":false,"witness":"no"}""",
+      """{"holds":false,"witness":"no"}""", """{"answers":[{"reading":"x again","python":["answer = 9"],"again":["answer = 9"]}]}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       """{"put":[{"at":"ask.what","value":"sum of n"}]}""",
       """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"],"again":["answer = sum(r[0] for r in rows)"]}]}""",
