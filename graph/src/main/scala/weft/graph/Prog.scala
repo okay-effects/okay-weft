@@ -785,7 +785,9 @@ object Prog:
 
   /** the source looked at without running it */
   def parse(source: String): Either[String, Unit] =
-    try { new Parser(lex(source)).program(); Right(()) } catch case Error(msg) => Left(msg)
+    try { new Parser(lex(source)).program(); Right(()) } catch
+      case Error(msg) => Left(msg)
+      case _: IndexOutOfBoundsException | _: NoSuchElementException => Left("the program ends too early (a bracket not closed?)")
 
   enum Failure:
     case Parse(why: String)
@@ -794,7 +796,11 @@ object Prog:
 
   /** the program run within `fuel` steps and `millis` milliseconds: its value, what it printed, the steps it took */
   def execute(source: String, input: Map[String, V], fuel: Long, millis: Long): Either[Failure, (V, String, Long)] =
-    val ast = try new Parser(lex(source)).program() catch case Error(msg) => return Left(Failure.Parse(msg))
+    // a source that ends inside a call or a bracket ran the parser past its tokens (tq7: `answer = sum(`)
+    val ast = try new Parser(lex(source)).program() catch
+      case Error(msg) => return Left(Failure.Parse(msg))
+      case _: IndexOutOfBoundsException | _: NoSuchElementException =>
+        return Left(Failure.Parse("the program ends too early (a bracket not closed?)"))
     val m = new Machine(fuel, input, System.nanoTime() + millis * 1_000_000L)
     try
       m.run(ast) match

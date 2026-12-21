@@ -135,3 +135,9 @@ class ProgSuite extends munit.FunSuite:
     assertEquals(val_("t = {}\ndef put(k):\n    t[k] = 1\nput('a')\nanswer = len(t)"), "1")
     assertEquals(val_("x = 1\ndef f():\n    x = 5\n    return x\nf()\nanswer = x"), "1")
   }
+
+  test("a source that ends inside a bracket is a parse error, not a crash") {
+    for src <- List("answer = sum(", "answer = [1, 2", "answer = max(set(r for r in rows), key=lambda g: sum(g)")
+    do assert(val_(src).startsWith("ERROR"), src)
+    assert(Prog.parse("answer = sum(").isLeft)
+  }
