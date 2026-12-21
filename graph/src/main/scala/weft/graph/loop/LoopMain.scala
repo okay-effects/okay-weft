@@ -45,18 +45,30 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
     val reply = say("You are given a TABLE as JSON (columns, rows) and what \"ask\" asks of it. Answer by QUERIES: Python " +
       "programs over the table, each setting `answer`. A program is given `columns` (the names in order), `rows` (a list " +
       "of tuples, one cell per column) and `records` (a list of dicts by column name); it uses no other data. Write TWO " +
-      "readings of the question, each with its query: first the most LITERAL one (each phrase applied exactly as worded, " +
-      "nothing added), then the closest other way a reader could take it; at most 3. Reply with one JSON object: " +
-      "{\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line an item, no " +
-      "comments>\"]}]}.",
+      "readings of the question: first the most LITERAL one (each phrase applied exactly as worded, nothing added), then " +
+      "the closest other way a reader could take it. For each reading write its query TWICE, the second written another " +
+      "way (a loop where the first uses a comprehension, or the reverse): the two must compute the same. Reply with one " +
+      "JSON object: {\"answers\":[{\"reading\":\"<what the question asks, in your words>\",\"python\":[\"<one line an " +
+      "item, no comments>\"],\"again\":[\"<the same query written another way>\"]}, <the second reading, the same>]}.",
       ModelJson.encode(t).render, shape = List(ChatHost.queries))
-    val ran = json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).flatMap { a =>
-      val python = a.field("python").map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
-      val reading = a.field("reading").fold("")(_.string)
+    def lines(a: Json, k: String) = a.field(k).map(_.list.toList.collect { case Json.Str(s) => s }).getOrElse(Nil)
+    def run(python: List[String]): Option[Val] =
       val r = TableQuery.run(t, python)
       // a query that fails is no hypothesis; why is said on the run's log, so the language can grow to what is written
       r.left.foreach(e => System.err.println(s"[query] $e\n" + python.map("    | " + _).mkString("\n")))
-      r.toOption.filter(_.show.trim.nonEmpty).map(x => (reading, python, x)) }
+      r.toOption.filter(_.show.trim.nonEmpty)
+    // a reading counts when its two queries, written two ways, agree: two versions of one program catch a bug in one
+    // (tq6 groupby-L3-s22: max over a dict's keys took the last name, not the largest total, and the check passed it)
+    val readings = json(reply).flatMap(_.field("answers")).map(_.list.toList).getOrElse(Nil).map { a =>
+      val (python, again) = (lines(a, "python"), lines(a, "again"))
+      val v = (run(python), run(again)) match
+        case (Some(x), Some(y)) if x == y => Right(x)
+        case (x, y) => Left(s"its two queries disagree: ${x.fold("fails")(_.show)} and ${y.fold("fails")(_.show)}")
+      (a.field("reading").fold("")(_.string), python, v) }
+    val bad = readings.collect { case (r, _, Left(why)) => s"\"$r\": $why" }
+    // a reading whose queries disagree may be the question's: no answer is taken over it (a refusal, not a guess)
+    if bad.nonEmpty then { System.err.println("[query] " + bad.mkString("; ")); return Nil }
+    val ran = readings.collect { case (r, p, Right(x)) => (r, p, x) }
     def hypothesis(i: Int, reading: String, python: List[String], x: Val, others: String) =
       // the check sees the question and the columns, not the rows: the number is the machine's, and a check given the
       // rows recounted them wrongly and refuted a right answer (tq5 groupby-L3-s21: "East is the largest", West was)
@@ -176,7 +188,10 @@ object ChatHost:
     case AskKind.Choice(os) if os.nonEmpty => Enum(os)
     case _ => Text
   /** a table's hypotheses: a reading of the question and the query for it, one line an item */
-  val queries: Ty = Record(List("answers" -> Many(Record(List("reading" -> Text, "python" -> Many(Text))))))
+  /** a table's hypotheses: exactly TWO readings (a tuple: a model asked for two wrote one, tq6 s23), each its query
+   * written twice, one line an item */
+  private val reading: Ty = Record(List("reading" -> Text, "python" -> Many(Text), "again" -> Many(Text)))
+  val queries: Ty = Record(List("answers" -> Tuple(List(reading, reading))))
   /** the choice among n readings: the phrase that decides, then its number (0: the words do not decide) */
   def choice(n: Int): Ty = Record(List("because" -> Text, "reading" -> Int))
   val verdict: Ty = Record(List("because" -> Text, "holds" -> Bool, "witness" -> Text))

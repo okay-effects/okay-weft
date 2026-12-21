@@ -41,21 +41,36 @@ class TableQuerySuite extends munit.FunSuite:
     assert(TableQuery.run(table, List("x = len(rows)")).isLeft)
     assert(TableQuery.run(table, List("answer = rows[99][0]")).isLeft)
 
+  // the same readings written another way (a model writes each query twice)
+  private val rightAgain = List("t = {}", "for g, p, a in rows:", "    t[g] = t.get(g, 0) + a",
+    "best = max(t.items(), key=lambda kv: kv[1])[0]", "s = 0", "for g, p, a in rows:",
+    "    if g == best and p == 'C':", "        s += a", "answer = s")
+  private val misreadAgain =
+    List("answer = max(sum(a for g2, p, a in rows if g2 == g and p == 'C') for g, _, _ in rows)")
+
   test("a table's hypotheses are its queries, each with its reading and code in the claim"):
     def lines(xs: List[String]) = xs.map(s => "\"" + s.replace("'", "\\u0027") + "\"").mkString("[", ",", "]")
-    val reply = s"""{"answers":[{"reading":"C in the region with the largest overall total","python":${lines(right)}},""" +
-      s"""{"reading":"the largest regional total of C","python":${lines(misread)}},""" +
-      """{"reading":"broken","python":["answer = nope"]}]}"""
-    def host(choice: String) =
+    def one(reading: String, python: List[String], again: List[String]) =
+      s"""{"reading":"$reading","python":${lines(python)},"again":${lines(again)}}"""
+    def answers(xs: String*) = xs.mkString("""{"answers":[""", ",", "]}")
+    val reply = answers(one("C in the region with the largest overall total", right, rightAgain),
+      one("the largest regional total of C", misread, misreadAgain))
+    def host(reply: String, choice: String = "") =
       val it = Iterator(reply, choice)
       new ChatHost((_, _, _) => (it.next(), 1))
     // the readings differ (293, 383): the question's words choose, and the other reading is said in the claim
-    val hs = host("""{"because":"'the largest total' is not narrowed to C","reading":1}""").hypothesise(table)
+    val hs = host(reply, """{"because":"'the largest total' is not narrowed to C","reading":1}""").hypothesise(table)
     assertEquals(hs.flatMap(_.expects), List(Val.VInt(293)))
     assert(hs.head.claim.contains("largest overall total") && hs.head.claim.contains("top = max"), hs.head.claim)
     assert(hs.head.claim.contains("gives 383"), hs.head.claim)
     // the words do not decide: no hypothesis, a refusal rather than a guess
-    assertEquals(host("""{"because":"either","reading":0}""").hypothesise(table), Nil)
+    assertEquals(host(reply, """{"because":"either","reading":0}""").hypothesise(table), Nil)
     // readings that agree are one answer, no choice asked
-    val same = s"""{"answers":[{"reading":"a","python":${lines(right)}},{"reading":"b","python":["answer = 293"]}]}"""
-    assertEquals(new ChatHost((_, _, _) => (same, 1)).hypothesise(table).flatMap(_.expects), List(Val.VInt(293)))
+    val same = answers(one("a", right, rightAgain), one("b", right, List("answer = 293")))
+    assertEquals(host(same).hypothesise(table).flatMap(_.expects), List(Val.VInt(293)))
+    // a reading whose two queries disagree (tq6 s22: max over a dict's KEYS, a name, not the largest total): a refusal
+    val keys = List("t = {}", "for g, p, a in rows:", "    t[g] = t.get(g, 0) + a",
+      "answer = sum(a for g, p, a in rows if g == max(t.keys()) and p == 'C')")
+    val buggy = answers(one("C in the region with the largest total", keys, rightAgain),
+      one("the largest regional total of C", misread, misreadAgain))
+    assertEquals(host(buggy).hypothesise(table), Nil)

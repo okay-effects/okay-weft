@@ -292,6 +292,12 @@ because a check asked about one reading agreed with the misreading every time (t
 "proved"). When the words do not decide there is no hypothesis: a refusal, not a guess. The reading chosen carries the
 others and their answers in its claim, so the check sees what was not taken.
 
+Exactly two readings (the grammar's tuple: asked for two, a model wrote one), and each its query TWICE, the second written
+another way: a reading counts when its two versions agree, and when any reading's versions disagree no answer is taken
+(two versions of one program catch a bug in one: tq6 s22 took `max` over a dict's keys, a name, and a check that sees
+the code passed it). The check sees the question and the columns, not the rows: the number is the machine's, and a check
+given the rows recounted them and refuted a right 0 (tq5 s21).
+
 ## 6. Checks by subagents
 
 A check is a node that sees a SLICE: the model fields the hypothesis names (§17.1: an executor sees its goal, its

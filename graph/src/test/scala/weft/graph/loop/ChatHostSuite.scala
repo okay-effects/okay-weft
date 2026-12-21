@@ -14,7 +14,7 @@ class ChatHostSuite extends munit.FunSuite:
   test("no solver: the model proposes, a second ask verifies a claim against the slice, the answer is a proved hypothesis"):
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"reading":"guess","python":["answer = 4"]},{"reading":"the sum","python":["answer = sum(r[0] for r in rows)"]}]}""",
+      """{"answers":[{"reading":"guess","python":["answer = 4"],"again":["answer = 2 + 2"]},{"reading":"the sum","python":["answer = sum(r[0] for r in rows)"],"again":["answer = sum(r['n'] for r in records)"]}]}""",
       """{"because":"'the sum'","reading":2}""",
       """{"holds":true,"because":"1+2=3"}"""))
     val r = Loop.run("c1", prose, host, Store.memory)
@@ -28,11 +28,11 @@ class ChatHostSuite extends munit.FunSuite:
     val fixed = table.copy(ask = Ask("sum of n", AskKind.Count))
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"reading":"x","python":["answer = 9"]}]}""",
+      """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""",
       """{"holds":false,"witness":"no"}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       ModelJson.encode(fixed).render,
-      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"]}]}""",
+      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"],"again":["answer = sum(r[0] for r in rows)"]}]}""",
       """{"holds":true,"because":"1+2"}"""))
     val store = Store.memory
     val r = Loop.run("c2", prose, host, store)
@@ -40,18 +40,18 @@ class ChatHostSuite extends munit.FunSuite:
     assert(store.files("r".replace("r", "c2") + "/cycle-2/model.json").contains("amends: c2/cycle-1/analysis.json#the ask does not say sum of n"))
 
   test("a cause the model finds not real gives no amendment, and the loop exits with the analysis"):
-    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"reading":"x","python":["answer = 9"]}]}""", """{"holds":false,"witness":"no"}""",
+    val host = scripted(List(ModelJson.encode(table).render, """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""", """{"holds":false,"witness":"no"}""",
       """{"summary":"nothing found","causes":["maybe the unit"]}""", """{"fault":false}"""))
     assertEquals(Loop.run("c3", prose, host, Store.memory), Result.Exited("nothing found (no cause confirmed)", 1))
 
   test("the amendment as a patch: one place changed, the rest of the model kept; the second cycle is answered"):
     val host = scripted(List(
       ModelJson.encode(table).render,
-      """{"answers":[{"reading":"x","python":["answer = 9"]}]}""",
+      """{"answers":[{"reading":"x","python":["answer = 9"],"again":["answer = 3 * 3"]}]}""",
       """{"holds":false,"witness":"no"}""",
       """{"summary":"the ask is vague","causes":["the ask does not say sum of n"]}""",
       """{"put":[{"at":"ask.what","value":"sum of n"}]}""",
-      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"]}]}""",
+      """{"answers":[{"reading":"the sum","python":["answer = sum(r['n'] for r in records)"],"again":["answer = sum(r[0] for r in rows)"]}]}""",
       """{"holds":true,"because":"1+2"}"""))
     val store = Store.memory
     Loop.run("c4", prose, host, store) match
