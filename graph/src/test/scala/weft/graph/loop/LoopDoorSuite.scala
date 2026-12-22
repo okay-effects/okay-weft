@@ -36,3 +36,12 @@ class LoopDoorSuite extends munit.FunSuite:
     assertEquals(s.field("state").map(_.string), Some("exited"))
     assertEquals(s.field("say").map(_.string), Some(LoopDoor.refusalSay))
     assert(LoopDoor.state("r1", dir).field("exit").isDefined)
+
+  test("follow: one call waits for a running loop's end (not a poll a turn)"):
+    val dir = java.nio.file.Files.createTempDirectory("loopdoor")
+    val gate = new java.util.concurrent.CountDownLatch(1)
+    val host = new ChatHost((_, _, _) => { gate.await(); (ModelJson.encode(model).render, 10) })
+    val id = LoopDoor.solve(prose, 100, dir, host).field("run").get.string
+    assertEquals(LoopDoor.follow(id, 200, dir).field("state").map(_.string), Some("running"), "gave up at its wait")
+    new Thread(() => { Thread.sleep(300); gate.countDown() }).start()
+    assertEquals(LoopDoor.follow(id, 10000, dir).field("state").map(_.string), Some("answered"))

@@ -73,9 +73,12 @@ object Door:
       "them again in your own words.",
       schema(Vector("problem"), string("problem", "the whole task, with all its data and what it asks"),
         integer("wait_seconds",
-          "how long to wait for the end (default 300); a longer run is followed with loop_status"))),
-    ToolSpec("loop_status", "Where a loop run stands (running, answered, exited) and its result once it has one.",
-      schema(Vector("run"), string("run", "the run id loop_solve returned"))))
+          "how long to wait for the end (default 100, under a client's own call timeout: okay-agent " +
+          "gives up at 120 s); a longer run is followed with loop_status"))),
+    ToolSpec("loop_status", "Where a loop run stands (running, answered, exited) and its result once it has one: it " +
+      "WAITS for the end up to wait_seconds, so call it once and again only if it still says running.",
+      schema(Vector("run"), string("run", "the run id loop_solve returned"),
+        integer("wait_seconds", "how long to wait for the end (default 100)"))))
 
   private def arg(c: ToolCall, k: String): Option[String] = c.arguments match
     case o: Json.Obj => o.get(k).collect { case Json.Str(s) => s; case Json.Num(n) => n.toString }
@@ -104,9 +107,10 @@ object Door:
       case "graph_recall" => ToolResult.text(Json.pretty(Ops.trace(need("run"), need("node"))))
       case "graph_runs" => ToolResult.text(Json.pretty(Ops.runs()))
       case "loop_solve" =>
-        val wait = int(c, "wait_seconds").getOrElse(300) * 1000L
+        val wait = int(c, "wait_seconds").getOrElse(100) * 1000L
         ToolResult.text(Json.pretty(loop.LoopDoor.solve(need("problem"), wait)))
-      case "loop_status" => ToolResult.text(Json.pretty(loop.LoopDoor.state(need("run"))))
+      case "loop_status" =>
+        ToolResult.text(Json.pretty(loop.LoopDoor.follow(need("run"), int(c, "wait_seconds").getOrElse(100) * 1000L)))
       case other => ToolResult.error(s"no tool $other")
     catch case e: Exception => ToolResult.error(Option(e.getMessage).getOrElse(e.toString))
 

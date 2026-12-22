@@ -40,6 +40,16 @@ object LoopDoor:
     state(id, dir)
 
   /** a run's state: done with its answer (or why it exited), or running; the trace's directory either way */
+  /** a run's state once it is no longer running, or as it stands after `waitMs`: one call of `loop_status` covers
+   * minutes — polled a turn each, an agent spent its 8 turns on a 407 s loop and never answered */
+  def follow(id: String, waitMs: Long, under: Path = root): Json =
+    val until = System.currentTimeMillis() + waitMs
+    var s = state(id, under)
+    while s.field("state").exists(_.string == "running") && System.currentTimeMillis() < until do
+      Thread.sleep(math.min(500L, math.max(1L, until - System.currentTimeMillis())))
+      s = state(id, under)
+    s
+
   /** what an agent is told to do with a refusal */
   val refusalSay: String = "The loop could not prove an answer. Tell the user that, with the reason in `exit`; do " +
     "not give an answer of your own in its place (a guess here was wrong)."
