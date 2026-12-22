@@ -40,6 +40,10 @@ object LoopDoor:
     state(id, dir)
 
   /** a run's state: done with its answer (or why it exited), or running; the trace's directory either way */
+  /** what an agent is told to do with a refusal */
+  val refusalSay: String = "The loop could not prove an answer. Tell the user that, with the reason in `exit`; do " +
+    "not give an answer of your own in its place (a guess here was wrong)."
+
   def state(id: String, under: Path = root): Json =
     val dir = under.resolve(id)
     val result = dir.resolve("result.json")
@@ -47,8 +51,12 @@ object LoopDoor:
     if Files.exists(result) then
       val r = Json.fromText(Files.readString(result))
       val fields = r match { case Json.Obj(fs) => fs.toVector; case _ => Vector.empty }
-      Json.obj((Vector("run" -> Json.str(id), "state" -> Json.str(if r.field("answer").isDefined then "answered"
-        else "exited")) ++ fields ++ Vector("trace" -> Json.str(dir.toString)))*)
+      val answered = r.field("answer").isDefined
+      // a refusal says what to do with it, in the result the agent reads: given only `exit`, an agent guessed an
+      // answer of its own after the loop could not prove one (okay-orchestra RESULTS "agent-door2", assignment)
+      val say = if answered then Vector.empty else Vector("say" -> Json.str(LoopDoor.refusalSay))
+      Json.obj((Vector("run" -> Json.str(id), "state" -> Json.str(if answered then "answered" else "exited")) ++
+        fields ++ say ++ Vector("trace" -> Json.str(dir.toString)))*)
     else if Files.isDirectory(dir) || tokens.isDefined then
       val cycles = if Files.isDirectory(dir) then Files.list(dir).filter(_.getFileName.toString.startsWith("cycle-"))
         .count() else 0L

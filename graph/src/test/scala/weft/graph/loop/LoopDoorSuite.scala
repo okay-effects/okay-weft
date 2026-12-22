@@ -27,3 +27,12 @@ class LoopDoorSuite extends munit.FunSuite:
     while LoopDoor.state(id, dir).field("state").exists(_.string == "running") && System.currentTimeMillis() < until do
       Thread.sleep(50)
     assertEquals(LoopDoor.state(id, dir).field("state").map(_.string), Some("answered"))
+
+  test("a refusal carries what to do with it: say it, do not guess"):
+    val dir = java.nio.file.Files.createTempDirectory("loopdoor")
+    java.nio.file.Files.createDirectories(dir.resolve("r1"))
+    java.nio.file.Files.writeString(dir.resolve("r1/result.json"), """{"exit":"no hypothesis survived its checks"}""")
+    val s = LoopDoor.state("r1", dir)
+    assertEquals(s.field("state").map(_.string), Some("exited"))
+    assertEquals(s.field("say").map(_.string), Some(LoopDoor.refusalSay))
+    assert(LoopDoor.state("r1", dir).field("exit").isDefined)
