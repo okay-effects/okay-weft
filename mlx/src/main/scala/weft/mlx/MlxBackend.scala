@@ -215,7 +215,9 @@ final class MlxBackend(weights: Map[String, Arr], weightScope: Scope = new Scope
       case Some(expertName(prefix, proj)) if experts.active && n * topk < 64 =>
         val resident = slotMemo.getOrElseUpdate(idx.id,
           experts.resident(prefix, arr(idx).toInts).map((bufs, slots) =>
-            (bufs, Mlx.astype(Mlx.ints(slots, 1, n, topk)(using store), Dtype.UInt32)(using store))))
+            // the frame, not the store: a step's arrays go at the next sweep, as the memo does. In the store they stayed
+            // for good, two a layer a token, until Metal had no event left to give
+            (bufs, Mlx.astype(Mlx.ints(slots, 1, n, topk)(using frame), Dtype.UInt32)(using frame))))
         resident.map { (bufs, slotIds) =>
           val at = 3 * List("gate_proj", "up_proj", "down_proj").indexOf(proj)
           Mlx.gatherQmm(arr(x), bufs(at), bufs(at + 1), bufs(at + 2), slotIds, transpose = true, group, bits, false) }
