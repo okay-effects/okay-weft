@@ -205,12 +205,16 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
   the loop's tools alone (`graph_*` with WEFT_DOOR_GRAPH=1), `loop_solve` says call it first. okay-agent: 12/13, the
   loop on 13 of 14, no `graph_solve`, ~65 s a task — DONE for it. opencode: 0 of 13, 9/13 — the description does not
   move it; its 13k-token coding prompt wins.
-- [ ] **opencode puts the loop in its way**: an opencode agent of its own (`agent` in opencode.json: a short prompt
-  "a task with a number or a choice goes to loop_solve first; a refusal is said, not guessed", the door's tools and
-  little else), asked with `opencode run --agent solve`. Done when: the 13 L2 through it, the loop called on most.
-- [ ] **A refusal is said, not guessed**: okay-agent got `exited` from the loop on assignment and guessed (wrong).
-  The door's result for a refusal to carry an instruction ("tell the user it could not be proved; do not answer"),
-  measured on assignment.
+- [x] **opencode puts the loop in its way** (DONE 2026-12-22, okay-orchestra f108f1a "agent-solve"): an opencode agent
+  of its own (okay-orchestra agents/solve-opencode.json, `opencode run --agent solve`): the loop called on 13 of 13,
+  its answer right 13 of 13, the agent's text right 13/13 in substance; median 143 s a task (the loop 5–88 s, the
+  rest opencode's own turns). To use it in a project: that `agent` block in its opencode.json.
+- [~] **A refusal is said, not guessed** (cb4992a: a refusal's result carries `say` — tell the user, do not answer;
+  LoopDoorSuite): not seen live yet — two reruns of assignment through okay-agent got no refusal. Done when: a
+  refusal in a live run and the agent saying it.
+- [ ] **A loop longer than its wait**: `loop_solve` waits 300 s, then returns the run id; okay-agent spent its 8 turns
+  polling `loop_status` with no answer (assignment, 407 s). `loop_status` to wait too (a `wait_seconds`, default 120)
+  so one poll covers minutes, not a turn each. Done when: a 400 s loop answered through okay-agent within its turns.
 
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
