@@ -1,5 +1,17 @@
 # SPRINT — okay-weft
 
+## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")
+
+Plan and measures: specs/organs.md. In order; a heavy model job only when no other one runs (memory: panic 2026-12-22).
+
+- [x] **O1. The contract as code** (module `organs`, §11): a space of meanings + an exact engine + fast handlers,
+  checked by law before install; reading through the `Weigh` effect with a bar; calibration; routing. No model. (DONE 2026-12-22)
+- [ ] O1b. A `Weigh` handler on a real model, and real engines (okay-calc, okay-datalog) behind `Organ`.
+- [ ] **O2. Moving the frame reader** (§10, E1b): distil the old reader's choices into the new host.
+  Code and data first (no model); the runs need a free machine.
+- [ ] **O3. Write into the residual and authored organs** (§6, E2–E4): `Write` as a Tensor operation (reference,
+  MLX, agreement test, norm scaling), then E3, E2, E4.
+
 ## Now: memory and native (opened 2026-12-09, the owner: "the memory ceiling, cold prefixes to disk, programs as data;
 ## the rest into the sprint and the backlog")
 

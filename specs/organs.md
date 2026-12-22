@@ -286,3 +286,26 @@ Experiment E1b:
 Tools that exist: `Lora.stepTree` and `Lora.stepChoices` in mlx-scala (a listwise loss on options, which collapsed
 alone in frames.md §5.12, so it must go beside the generative loss), `MlxReading.scoreTree` for the old reader's
 scores, `FrameData` for the training mix.
+
+## 11. The contract as code (built 2026-12-22: module `organs`, `weft.organs`)
+
+| word | what it is |
+|---|---|
+| `Organ[D, T, A]` | name, version, an okay-frames `Space[D, T]` (what a text can mean over `D`), `reference: (D, T) => Either[String, A]`, an optional `fast` |
+| `Case` | data, text, meant term, its answer: written by hand or by an oracle |
+| `Installed.install(organ, cases, languages)` | the laws `reach`, `roundTrip`, `distinct`, `reference`, `fast == reference` on every case; no case, no install. Only an `Installed` organ can be read |
+| `Weigh` | the effect that is the model's whole part: a score for each option of a hole |
+| `Read(organ, data, text, bar, language)` | holes in order; a forced hole costs no call; a margin below the bar stops |
+| `Reply` | `Answered(term, said, value, trace)`, `Asked(reading, hole, trace)` (a person's word resumes it: `Read.from`), `Unread(why, trace)` |
+| `Bar.fit`, `Read.calibrate` | the lowest bar on a question's least margin with (wrong + 1) / (answered + 1) ≤ ε |
+| `Attached`, `Route` | organs of different types in one list; choosing one is a `Weigh` over their names and `none`, held to its own bar |
+
+Differences from §3 as first written:
+- the socket is not a field: it is whatever handles `Weigh`, so one organ serves every host;
+- `back` through tokens is the said-back term; `Mask` and `Write` are not part of the contract yet;
+- the journal is the `Trace` in each reply, not an interceptor.
+
+The bar is empirical: it holds for questions like the calibration's, and it is one bar per organ, not per hole.
+
+Not built: a handler of `Weigh` on a real model (the next step: the frame reader's scoring behind it), and the first
+real engines behind `Organ` (okay-calc, okay-datalog).

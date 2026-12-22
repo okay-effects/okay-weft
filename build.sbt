@@ -122,8 +122,17 @@ lazy val graphMcp = crossProject(JVMPlatform, NativePlatform).crossType(CrossTyp
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
+/** ORGANS (specs/organs.md): a model extended by exact engines through one contract. The model's part is the `Weigh`
+ * effect alone; no tensors here */
+lazy val organs = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs")).dependsOn(core)
+  .settings(name := "okay-weft-organs",
+    resolvers += "okay-frames" at "https://okay-effects.github.io/okay-frames/maven",
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-frames" % "0.1.0", munit.value))
+  .jvmSettings(jvmNative)
+  .nativeSettings(nativeLinking)
+
 lazy val root = (project in file(".")).aggregate(
   ((core.componentProjects ++ mlxBackend.componentProjects ++ models.componentProjects ++ app.componentProjects ++
-    llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects)
+    llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects)
     .map(p => p: ProjectReference) :+ (inlay: ProjectReference)): _*)
   .settings(publish / skip := true)
