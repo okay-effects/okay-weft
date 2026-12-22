@@ -8,10 +8,12 @@ import weft.organs.model.ModelWeigh
 import java.nio.file.{Files, Path}
 
 /**
- * `other` AND A BAR FOR EACH WORD (specs/organs.md §18): the grown organ, closed and open, read once with no bar;
- * every bar is then applied to what was read. Questions: the old and the new relations (calibration and test share
- * phrasings, not names), questions outside the organ (calibration and test share neither), and the new relations put
- * to the organ before it grew. `sbt 'organsBench/runMain weft.organs.bench.OpenBench <file> <reader repo>...'`
+ * `other` AND A BAR FOR EACH WORD (specs/organs.md §18–§19): the grown organ, open, read once with no bar; every
+ * calibration is then applied to what was read. Questions: the old and the new relations (calibration and test share
+ * phrasings, not names; the calibration has two more phrasings a word), questions outside the organ, far and near
+ * (calibration and test share neither), and the new relations put to the organ before it grew. What was misread is
+ * printed by word: what was asked → what was read.
+ * `sbt 'organsBench/runMain weft.organs.bench.OpenBench <file> <reader repo>...'`
  */
 @main def OpenBench(file: String, repos: String*): Unit =
   val (learned, refused) = Grown.load(Files.readString(Path.of(file)))
@@ -27,66 +29,106 @@ import java.nio.file.{Files, Path}
     Authoring.family(names.size, scala.util.Random(5)).map((a, b) => renamed(a) -> renamed(b))
 
   type C = Case[Kin.Family, Kin.Term, Vector[String]]
-  val (perCalibration, perTest) = (32, 8)
-  /** for each word, distinct texts: the first for the calibration, the next for the test */
-  def split(cases: Vector[C]): (Vector[C], Vector[C]) =
-    val byWord = cases.distinctBy(_.text).groupBy(_.term.relation).toVector.sortBy(_._1).map(_._2)
-    (byWord.flatMap(_.take(perCalibration)), byWord.flatMap(_.slice(perCalibration, perCalibration + perTest)))
-  val (oldCalibration, oldTest) = split(Kin.cases(6000, 7, family))
-  val (newCalibration, newTest) = split(Grown.cases(learned, 6000, 11, family))
+  val (perBefore, perMore, perTest) = (32, 96, 8)
+
+  /** two more ways to ask for each word, for the calibration alone: more texts of one phrasing are little evidence */
+  val more: Map[String, Vector[String]] = Map(
+    "parents" -> Vector("Who is {x}'s mum and who is the dad?", "Whose son or daughter is {x}?"),
+    "children" -> Vector("Who are {x}'s kids?", "Кого родил человек по имени {x}?"),
+    "grandparents" -> Vector("Who are {x}'s grandparents?", "Как зовут бабушку и дедушку? Речь о {x}."),
+    "grandchildren" -> Vector("Who are {x}'s grandkids?", "Кто внуки? Речь о {x}."),
+    "siblings" -> Vector("Who are {x}'s brothers and sisters?", "Кто братья и сёстры? Человека зовут {x}."),
+    "ancestors" -> Vector("Who are all of {x}'s forebears?", "Назови всех предков. Речь о {x}."),
+    "descendants" -> Vector("Name everyone descended from {x}.", "Кто потомки? Человека зовут {x}."),
+    "great-grandparents" -> Vector("Name {x}'s great-grandparents.", "Who were the parents of {x}'s grandparents?"),
+    "co-parents" -> Vector("Who had a child with {x}?", "С кем у человека по имени {x} общие дети?"),
+    "full siblings" -> Vector("Name the full brothers and sisters of {x}.", "Who has exactly {x}'s two parents?"),
+    "half siblings" -> Vector("Name {x}'s half-siblings.", "У кого с человеком по имени {x} только один общий родитель?"),
+    "uncles and aunts" -> Vector("Name {x}'s uncles and aunts.", "Who are the brothers and sisters of {x}'s parents?"),
+    "cousins" -> Vector("Name the cousins of {x}.", "Кто двоюродные братья и сёстры? Речь о {x}."),
+    "step-parents" -> Vector("Name {x}'s step-parents.", "Есть ли отчим или мачеха у человека по имени {x}?"),
+    "parents-in-law" -> Vector("Name {x}'s parents-in-law.", "Who are the parents of {x}'s partner?"),
+    "childless descendants" -> Vector("Which descendants of {x} never had children?",
+      "Кто из потомков человека по имени {x} бездетен?"),
+    "founding ancestors" -> Vector("Name the earliest known ancestors of {x}.", "Who started the line {x} belongs to?"),
+    "only children" -> Vector("Which of {x}'s children is an only child?", "Who is the sole child of {x}?"))
+
+  /** for each word: distinct texts, the first for the test, the others for the calibration (the phrasings of the test
+   * first, so that the smaller calibration is the one of before), and the extra phrasings */
+  def split(cases: Vector[C]): (Vector[C], Vector[C], Vector[C]) =
+    val random = scala.util.Random(17)
+    val byWord = cases.distinctBy(_.text).groupBy(_.term.relation).toVector.sortBy(_._1)
+    val parts = byWord.map { (word, own) =>
+      val extra = for c <- own.distinctBy(_.term.person); words <- more(word) yield
+        c.copy(text = words.replace("{x}", c.term.person))
+      val (test, rest) = own.splitAt(perTest)
+      val before = rest.take(perBefore)
+      val all = before ++ random.shuffle(rest.drop(perBefore) ++ extra)
+      (before, all.take(perMore), test)
+    }
+    (parts.flatMap(_._1), parts.flatMap(_._2), parts.flatMap(_._3))
+  val (oldFew, oldMany, oldTest) = split(Kin.cases(6000, 7, family))
+  val (newFew, newMany, newTest) = split(Grown.cases(learned, 6000, 11, family))
 
   def outside(phrasings: Vector[String], n: Int): Vector[String] =
     val random = scala.util.Random(13)
     Vector.tabulate(n)(i => phrasings(i % phrasings.size).replace("{x}", names(random.nextInt(names.size))))
-  val outsideCalibration = outside(Vector("Where was {x} born?", "How old is {x}?", "What does {x} do for a living?",
+  val farCalibration = outside(Vector("Where was {x} born?", "How old is {x}?", "What does {x} do for a living?",
     "What is {x}'s favourite food?", "Does {x} have a dog?", "Сколько лет человеку по имени {x}?",
     "When is {x}'s birthday?", "Who are {x}'s neighbours?", "Who is {x}'s boss?", "Who are {x}'s friends?"), 80)
-  val outsideTest = outside(Vector("What colour are {x}'s eyes?", "Which school did {x} go to?", "Who is {x}'s doctor?",
+  // relations of kin NOT offered and not among the new ones the test asks
+  val nearCalibration = outside(Vector("Who is {x}'s husband or wife?", "Who is {x}'s godmother?",
+    "Who is {x}'s twin?", "Who is {x}'s stepbrother?", "Who adopted {x}?", "Who is {x}'s eldest child?",
+    "Who is {x}'s grandmother on the father's side?", "Who is {x}'s son-in-law?", "Who is {x}'s second cousin?",
+    "Кто крёстный человека по имени {x}?", "Who is {x}'s fiancée?", "Who is {x}'s great-niece?"), 96)
+  val farTest = outside(Vector("What colour are {x}'s eyes?", "Which school did {x} go to?", "Who is {x}'s doctor?",
     "Где живёт {x}?", "Who does {x} play tennis with?", "How tall is {x}?", "Who taught {x} to drive?",
     "What car does {x} own?"), 40)
 
-  /** what a reading with no bar gave: the word chosen, the least margin, whether the term was the meant one; none
-   * when the reading declined */
-  final case class Got(word: String, least: Double, right: Boolean)
+  /** what a reading with no bar gave: the word asked (or `other`), the word chosen, the least margin, whether the term
+   * was the meant one; none when the reading declined */
+  final case class Got(asked: String, word: String, least: Double, right: Boolean)
 
   for repo <- repos do
     val host = Host(repo)
-    def weighed[B](task: String)(p: B ! host.App): B =
-      host.on(ModelWeigh[host.App, host.Below, B](host.lm)(host.context(task), host.option)(p))
-    val closedTask = "A question about a family. Say which relatives it asks for and of whom."
-    val openTask = closedTask + " The relation is `other` when the question asks for none of the listed ones."
+    val task = "A question about a family. Say which relatives it asks for and of whom. " +
+      "The relation is `other` when the question asks for none of the listed ones."
 
-    for (stage, organ0, open0, inCalibration) <- Vector(
-        ("before", Kin.organ, Grown.organ(Vector.empty, open = true), oldCalibration),
-        ("after", Grown.organ(learned), Grown.organ(learned, open = true), oldCalibration ++ newCalibration));
-        (kind, organ, task) <- Vector(("closed", organ0, closedTask), ("open", open0, openTask))
+    for (stage, organ, few, many) <- Vector(("before", Grown.organ(Vector.empty, open = true), oldFew, oldMany),
+        ("after", Grown.organ(learned, open = true), oldFew ++ newFew, oldMany ++ newMany))
     do
       val started = System.nanoTime()
       val installed = Installed.install(organ, Kin.cases(40, 1), Seq("en")).fold(b => sys.error(b.mkString("; ")), identity)
-      def read(text: String, meant: Option[Kin.Term]): Option[Got] =
-        weighed(task)(Read[Kin.Family, Kin.Term, Vector[String], host.App](installed, family, text, Bar.none, "en")) match
-          case Reply.Answered(t, _, _, trace) =>
-            Some(Got(trace.chosen.head.option, trace.least, meant.contains(t)))
-          case _ => None
+      val seen = scala.collection.mutable.Map.empty[String, Option[(String, Double, Kin.Term)]]
+      def read(text: String, asked: String, meant: Option[Kin.Term]): Option[Got] =
+        seen.getOrElseUpdate(text, host.on(ModelWeigh[host.App, host.Below, Reply[Kin.Family, Kin.Term, Vector[String]]](
+          host.lm)(host.context(task), host.option)(
+          Read[Kin.Family, Kin.Term, Vector[String], host.App](installed, family, text, Bar.none, "en"))) match
+            case Reply.Answered(t, _, _, trace) => Some((trace.chosen.head.option, trace.least, t))
+            case _ => None).map((word, least, term) => Got(asked, word, least, meant.contains(term)))
+      def inside(cases: Vector[C]) = cases.flatMap(c => read(c.text, c.term.relation, Some(c.term)))
+      def beyond(texts: Vector[String]) = texts.flatMap(read(_, "other", None))
+      def samples(got: Vector[Got]) = got.map(g => (g.word, g.least, g.right))
 
-      val inside = inCalibration.map(c => read(c.text, Some(c.term))).flatten
-      val beyond = outsideCalibration.map(read(_, None)).flatten
-      val samples = (inside ++ beyond).map(g => (g.word, g.least, g.right))
-      val global = Bar.fit(samples.map(s => (s._2, s._3)), eps)
-      val perWord = Bar.perWord(samples, eps)
-      // the old way, for comparison: one bar, calibrated on questions of the organ's own alone
-      val old = Bar.fit(inside.map(g => (g.least, g.right)), eps)
+      val calibrations = Vector(
+        "32 a word, far" -> Bar.perWord(samples(inside(few) ++ beyond(farCalibration)), eps),
+        "96 a word, far" -> Bar.perWord(samples(inside(many) ++ beyond(farCalibration)), eps),
+        "96 a word, far+near" -> Bar.perWord(samples(inside(many) ++ beyond(farCalibration ++ nearCalibration)), eps))
 
-      val sets = Vector("old" -> oldTest.map(c => read(c.text, Some(c.term)))) ++
-        (if stage == "after" then Vector("new" -> newTest.map(c => read(c.text, Some(c.term))))
-         else Vector("unoffered" -> newTest.map(c => read(c.text, None)))) ++
-        Vector("outside" -> outsideTest.map(read(_, None)))
+      val sets = Vector("old" -> oldTest.map(c => read(c.text, c.term.relation, Some(c.term)))) ++
+        (if stage == "after" then Vector("new" -> newTest.map(c => read(c.text, c.term.relation, Some(c.term))))
+         else Vector("unoffered" -> newTest.map(c => read(c.text, c.term.relation, None)))) ++
+        Vector("far" -> farTest.map(read(_, "other", None)))
 
-      println(f"$repo $stage $kind: global bar ${global.margin}%.2f, words with a bar of their own " +
-        f"${perWord.words.count(!_._2.isInfinite)} of ${perWord.words.size}, ${(System.nanoTime() - started) / 1e9}%.0f s")
-      for (label, bar) <- Vector("no bar" -> Bar.none, "one, own only" -> old, "one" -> global, "per word" -> perWord) do
+      println(f"$repo $stage: ${seen.size} texts read in ${(System.nanoTime() - started) / 1e9}%.0f s")
+      for (label, bar) <- ("no bar" -> Bar.none) +: calibrations do
+        def answered(got: Vector[Option[Got]]) =
+          got.flatten.filter(g => g.least >= bar.words.getOrElse(g.word, bar.margin))
         val line = sets.map { (name, got) =>
-          val answered = got.flatten.filter(g => g.least >= bar.words.getOrElse(g.word, bar.margin))
-          f"$name ${answered.count(_.right)}%3d/${answered.count(!_.right)}%3d of ${got.size}%3d" }
-        println(f"  $stage%-6s $kind%-6s $label%-14s ${line.mkString("   ")}")
+          f"$name ${answered(got).count(_.right)}%3d/${answered(got).count(!_.right)}%3d of ${got.size}%3d" }
+        val barred = bar.words.count(!_._2.isInfinite)
+        println(f"  $stage%-6s $label%-20s ${line.mkString("   ")}   words with a bar $barred of ${bar.words.size}")
+        val wrong = sets.flatMap((_, got) => answered(got).filter(!_.right)).groupBy(g => (g.asked, g.word))
+        println("      misread: " + (if wrong.isEmpty then "nothing"
+          else wrong.toVector.sortBy(-_._2.size).map { case ((a, w), g) => s"$a → $w ${g.size}" }.mkString("; ")))
     host.close()

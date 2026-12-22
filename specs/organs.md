@@ -529,3 +529,48 @@ new ones put to the organ that does not offer them. Right / wrong:
 
 Not claimed: each word's bar is fitted on few samples and there are many of them, so the 5% is weaker than one bar's;
 calibration and test share the phrasings of the organ's own questions.
+
+## 19. What is misread, and more calibration (2026-12-22, `OpenBench`)
+
+The open organ of §18. The test is now 8 questions a word (56 old, 64 new, 40 far outside). Each word has one or two
+phrasings in the test, so errors come in blocks of 4 and say something about phrasings, not about names. Calibration:
+up to 96 questions a word (two more phrasings a word, other names), 80 far outside, and 96 **near** outside (kin not
+offered and not tested: spouse, godmother, stepbrother, second cousin). Right / wrong:
+
+| 4B | before: old 56 | before: unoffered 64 | after: old 56 | after: new 64 |
+|---|---|---|---|---|
+| no bar | 35 / 16 | 0 / 43 | 35 / 9 | 32 / 19 |
+| 32 a word, far | 21 / 0 | 0 / 15 | 14 / 0 | 21 / 0 |
+| 96 a word, far | 33 / 0 | 0 / 35 | 16 / 0 | 30 / 1 |
+| 96 a word, far + near | 27 / 0 | 0 / 5 | 16 / 0 | 30 / 1 |
+
+| 3.5-4B | before: old 56 | before: unoffered 64 | after: old 56 | after: new 64 |
+|---|---|---|---|---|
+| no bar | 39 / 5 | 0 / 37 | 35 / 9 | 46 / 17 |
+| 32 a word, far | 29 / 0 | 0 / 16 | 16 / 0 | 36 / 0 |
+| 96 a word, far | 36 / 1 | 0 / 26 | 20 / 0 | 46 / 1 |
+| 96 a word, far + near | 32 / 1 | 0 / 26 | 20 / 0 | 46 / 0 |
+
+(Far outside: 0 wrong under every bar.)
+
+**What is misread** (asked → read):
+
+- **The broader word for a narrower relation not offered:** full and half siblings → siblings (every test question of
+  both, with no bar), great-grandparents → grandparents or ancestors, childless descendants → descendants, only
+  children → siblings, cousins → siblings. This is nearly all of the near-outside error.
+- **The direction turned round**, between words of the organ itself: ancestors → descendants ("List everyone x
+  descends from"), grandchildren → grandparents ("Who calls x grandma or grandpa?").
+
+**What more calibration did:**
+
+- **Coverage.** After growth, words with a bar 5 → 11 of 15 (4B), 8 → 14 (3.5-4B); answered right 35 → 46 and
+  52 → 66 of 120.
+- **More calibration of the organ's own words alone lets more unoffered relations through** (4B 15 → 35, 3.5-4B
+  16 → 26): the bars are lower, and nothing in the calibration looks like a near relation.
+- **Near questions in the calibration** closed that for 4B (35 → 5) and not for 3.5-4B (26 → 26). After growth they
+  change almost nothing: the narrower words are offered then.
+
+Not claimed: the calibration's extra phrasings are not the test's; the test's phrasings are few; one seed.
+
+What the errors ask for, not tried: a line of meaning beside each option in the prompt (the words alone do not say
+"both parents" or which way "ancestors" goes).
