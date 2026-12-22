@@ -137,6 +137,11 @@ There, as code:
   over facts (`organs-engines`), §13. Untouched 4B under the bar answers 94 and 74 of 120 with 4 and 2 wrong; an
   untouched 0.6B mostly asks.
 
+- **Growing what is missing** (§22, `GrowBench`): keep the questions the reader declines, give a few examples of
+  what each means, and an author model writes the new relation; the examples decide whether it is installed.
+  6 relations grown this way, their questions from none answered to 33–44 of 48 with none wrong. The examples
+  were simulated, and the new words' calibration phrasings were written by hand.
+
 Not yet:
 - training that makes a small model enough for a new organ (the readers of §2–§3 are not yet wired to `Weigh`);
 - moving a reader as a library (it is two benches), soft targets and a warm start for the frame reader;

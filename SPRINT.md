@@ -24,6 +24,8 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
   of 120 (from 46 and 66). §21: a second wording of the lines (edges stated) closes more of the near outside before
   growth (16 → 11 under bars) but answers less after it (55 → 48); the first wording kept. Left: a broader word taken
   for an unoffered narrower one under no bar, and the coverage under the bars.
+  §22: declined → grown → understood: 6 relations grown from the declined questions, all right on 500 families;
+  their questions from 0 to 33 and 44 of 48 under bars, none wrong. Left: a real asker, collected phrasings.
 
 ## Now: memory and native (opened 2026-12-09, the owner: "the memory ceiling, cold prefixes to disk, programs as data;
 ## the rest into the sprint and the backlog")

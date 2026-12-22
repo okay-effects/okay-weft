@@ -36,7 +36,7 @@ class AuthoringSuite extends munit.FunSuite:
       .fold(e => fail(e), identity)
     assert(Grown.install("coparent", "coparent(X, Y) :- parent(X, C), parent(Y, C).").isLeft)
     val (back, refused) = Grown.load(Grown.save(Vector(good)) + "% relation: cousin\ncousin(X, Y) :- parent(X, Y).\n")
-    assertEquals(back.map(_.relation.name), Vector("coparent"))
+    assertEquals(back.map(_.intent), Vector("coparent"))
     assertEquals(refused.size, 1)
     assertEquals(Grown.answer(back)(Kin.family, Kin.Term("co-parents", "Anna")), Right(Vector("Ivan")))
     assertEquals(Grown.answer(back)(Kin.family, Kin.Term("siblings", "Anna")), Right(Vector("Boris")))
@@ -58,3 +58,25 @@ class AuthoringSuite extends munit.FunSuite:
     val words = Kin.relations ++ relations.map(_.words) :+ weft.organs.Read.other
     assertEquals(words.filterNot(Grown.lines.contains), Vector.empty[String])
   }
+
+  test("a relation the author named itself is installed by the asker's examples and survives saving with them") {
+    val oracle = examples(relation("half_sibling"), 4, 1)
+    val rules = relation("half_sibling").reference.replace("half_sibling(", "rel(").replaceAll("\n\\s+", "\n")
+    val grown = Grown.grow("step siblings", "half_sibling", "one parent in common", rules, oracle)
+      .fold(e => fail(e), identity)
+    assert(Grown.grow("siblings", "half_sibling", "x", rules, oracle).isLeft)
+    assert(Grown.grow("new ones", "half_sibling", "x", "rel(X, Y) :- parent(X, Y).", oracle).isLeft)
+    val (back, refused) = Grown.load(Grown.save(Vector(grown)))
+    assertEquals(refused, Vector.empty[String])
+    assertEquals(back.map(l => (l.word, l.line, l.intent)), Vector(("step siblings", "one parent in common", "half_sibling")))
+    val f = oracle.head.family
+    assertEquals(Grown.pairs(back)("step siblings", f), oracle.head.expected)
+  }
+
+  test("an author's predicate named after its relation is read as rel; an ambiguous program is left as written"):
+    val mine = "cousins(X, Y) :- parent(G, A), parent(A, X), parent(G, B), parent(B, Y), A != B."
+    assert(Grown.underRel(mine).startsWith("rel(X, Y) :- "))
+    val helped = "two(X, Y) :- parent(X, Y).\nsteps(X, Y) :- parent(P, Y), not two(X, P)."
+    assert(Grown.underRel(helped).contains("rel(X, Y) :- parent(P, Y), not two(X, P)."))
+    val both = "a(X, Y) :- parent(X, Y).\nb(X, Y) :- parent(Y, X)."
+    assertEquals(Grown.underRel(both), both)

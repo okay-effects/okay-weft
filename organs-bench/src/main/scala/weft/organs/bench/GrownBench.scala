@@ -15,7 +15,7 @@ import java.nio.file.{Files, Path}
 @main def GrownBench(file: String, repos: String*): Unit =
   val (learned, refused) = Grown.load(Files.readString(Path.of(file)))
   refused.foreach(r => println(s"refused on load — $r"))
-  println(s"grown by ${learned.map(_.relation.name).mkString(", ")}")
+  println(s"grown by ${learned.map(_.intent).mkString(", ")}")
   val eps = sys.env.get("ORGANS_EPS").flatMap(_.toDoubleOption).getOrElse(0.05)
 
   for repo <- repos do

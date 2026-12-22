@@ -1,7 +1,7 @@
 package weft.organs.engines
 
 import okay.datalog.Program
-import weft.organs.{Case, Organ}
+import weft.organs.{Case, Organ, Read}
 import weft.organs.engines.Kin.{Family, Term}
 
 /**
@@ -11,38 +11,88 @@ import weft.organs.engines.Kin.{Family, Term}
  * helpers of one name do not meet.
  */
 object Grown:
-  /** a relation that passed its gate */
-  final class Learned private[Grown] (val relation: Authoring.Relation, val rules: String, private[Grown] val program: Program)
+  /** a relation that passed its gate: the word a reader is offered, its line of meaning, the rules for `predicate`,
+   * and the oracle's examples it passed. `intent` names the relation the questions about it are counted by */
+  final class Learned private[Grown] (val word: String, val intent: String, val predicate: String, val line: String,
+      val rules: String, val examples: Vector[Authoring.Example], private[Grown] val program: Program)
 
-  /** the only way to a `Learned`: the rules admitted and right on the oracle's four families */
-  def install(name: String, rules: String): Either[String, Learned] =
+  private def admitted(word: String, intent: String, predicate: String, line: String, rules: String,
+      examples: Vector[Authoring.Example]): Either[String, Learned] =
     for
-      r <- Authoring.relations.find(_.name == name).toRight(s"no oracle for `$name`")
-      p <- Authoring.admit(rules, name)
-      _ <- Authoring.gate(p, name, Authoring.examples(r, 4, 1))
-    yield new Learned(r, rules, p)
+      _ <- Either.cond(examples.nonEmpty, (), "no example: nothing to check the rules against")
+      _ <- Either.cond(word.nonEmpty && word != Read.other && !Kin.relations.contains(word), (), s"`$word` is taken")
+      p <- Authoring.admit(rules, predicate)
+      _ <- Authoring.gate(p, predicate, examples)
+    yield new Learned(word, intent, predicate, line, rules, examples, p)
 
-  /** as text: each relation under a `% relation: name` line */
+  /** a relation of `Authoring`'s list, by its own oracle of four families */
+  def install(name: String, rules: String): Either[String, Learned] =
+    Authoring.relations.find(_.name == name).toRight(s"no oracle for `$name`").flatMap(r =>
+      admitted(r.words, name, name, lines(r.words), rules, Authoring.examples(r, 4, 1)))
+
+  /** A RELATION AN AUTHOR NAMED ITSELF: its word, its line and its rules for `rel(X, Y)`, installed only when the
+   * rules derive what the asker's examples say */
+  def grow(word: String, intent: String, line: String, rules: String,
+      examples: Vector[Authoring.Example]): Either[String, Learned] =
+    admitted(word, intent, "rel", line, underRel(rules), examples)
+
+  /** AN AUTHOR CALLS ITS PREDICATE BY THE RELATION'S NAME as often as `rel`: when no rule heads `rel(_,_)` and exactly
+   * one binary head is used by no other predicate's rule, that one is `rel`; otherwise the rules are left as written */
+  def underRel(rules: String): String =
+    val rule = "([a-z]\\w*)\\(([^()]*)\\)\\s*:-([^.]*)\\.".r
+    val all = rule.findAllMatchIn(rules).map(m => (m.group(1), m.group(2).count(_ == ',') + 1, m.group(3))).toVector
+    val binary = all.collect { case (head, 2, _) => head }.distinct
+    val top = binary.filterNot(p => all.exists((head, _, body) => head != p && s"\\b$p\\(".r.findFirstIn(body).nonEmpty))
+    if binary.contains("rel") || top.size != 1 then rules else s"\\b${top.head}\\(".r.replaceAllIn(rules, "rel(")
+
+  /** the pairs (X, Y) a word derives over a family: what tells whether a new relation is already offered */
+  def pairs(learned: Vector[Learned])(word: String, f: Family): Set[(String, String)] =
+    f.flatMap((a, b) => Vector(a, b)).distinct.flatMap(y =>
+      answer(learned)(f, Term(word, y)).fold(_ => Vector.empty, _.map(_ -> y))).toSet
+
+  private def written(e: Authoring.Example): String =
+    def all(pairs: Iterable[(String, String)]) = pairs.map((a, b) => s"$a>$b").mkString(" ")
+    s"${all(e.family)} | ${all(e.expected.toVector.sorted)} | ${e.of.mkString(" ")}"
+
+  private def read(line: String): Authoring.Example =
+    val Array(family, expected, of) = line.split("\\|", -1).map(_.trim): @unchecked
+    def all(s: String) = s.split(" ").toVector.filter(_.nonEmpty).map { p =>
+      val (a, b) = p.splitAt(p.indexOf('>'))
+      a -> b.drop(1) }
+    Authoring.Example(all(family), of.split(" ").toVector.filter(_.nonEmpty), all(expected).toSet)
+
+  /** as text: each relation under a `% relation: word` line, what it was grown from, and its rules */
   def save(learned: Vector[Learned]): String =
-    learned.map(l => s"% relation: ${l.relation.name}\n${l.rules.trim}\n").mkString
+    learned.map { l =>
+      val oracle = l.examples.map(e => s"% example: ${written(e)}\n").mkString
+      s"% relation: ${l.word}\n% intent: ${l.intent}\n% predicate: ${l.predicate}\n% line: ${l.line}\n" +
+        s"$oracle${l.rules.trim}\n"
+    }.mkString
 
-  /** what was saved, gated again; a relation that fails is left out and said why */
+  /** what was saved, gated again against the examples saved with it; a relation that fails is left out and said why.
+   * A block with a name and rules alone is one of `Authoring`'s list */
   def load(text: String): (Vector[Learned], Vector[String]) =
     val (refused, learned) = text.split("(?m)^% relation: ").toVector.filter(_.trim.nonEmpty).map { block =>
-      val (name, rules) = block.splitAt(block.indexOf('\n'))
-      install(name.trim, rules.trim).left.map(why => s"${name.trim}: $why")
+      val all = block.linesIterator.toVector
+      val word = all.head.trim
+      def header(name: String) = all.collect { case l if l.startsWith(s"% $name: ") => l.drop(name.length + 4).trim }
+      val rules = all.tail.filterNot(_.startsWith("%")).mkString("\n").trim
+      val got = header("predicate").headOption match
+        case None => install(word, rules)
+        case Some(predicate) => admitted(word, header("intent").head, predicate, header("line").head, rules,
+          header("example").map(read))
+      got.left.map(why => s"$word: $why")
     }.partitionMap(identity)
     (learned, refused)
 
   def answer(learned: Vector[Learned])(f: Family, t: Term): Either[String, Vector[String]] =
-    learned.find(_.relation.words == t.relation) match
-      case Some(l) => Authoring.derive(l.program, l.relation.name, f).map(_.collect { case (x, t.person) => x }.toVector.sorted)
+    learned.find(_.word == t.relation) match
+      case Some(l) => Authoring.derive(l.program, l.predicate, f).map(_.collect { case (x, t.person) => x }.toVector.sorted)
       case None => Kin.answer(f, t)
 
   /** `open`: the reader may say the question means none of the relations */
   def organ(learned: Vector[Learned], open: Boolean = false): Organ[Family, Term, Vector[String]] =
-    Organ("kin", s"1+${learned.size}", Kin.meanings(Kin.relations ++ learned.map(_.relation.words), open),
-      answer(learned))
+    Organ("kin", s"1+${learned.size}", Kin.meanings(Kin.relations ++ learned.map(_.word), open), answer(learned))
 
   /** the lines of the relations an author may add, by their reader's words; with `Kin`'s own */
   val lines: Map[String, String] = Kin.lines ++ Map(
@@ -59,7 +109,7 @@ object Grown:
     "only children" -> "a child of the person who has no brothers or sisters")
 
   /** how a person asks for each relation an author may add */
-  private val phrasings: Map[String, Vector[String]] = Map(
+  val phrasings: Map[String, Vector[String]] = Map(
     "great_grandparent" -> Vector("Who are {x}'s great-grandmother and great-grandfather?", "Кто прадеды? Речь о {x}."),
     "coparent" -> Vector("With whom does {x} have children?", "Who is the other parent of {x}'s kids?"),
     "full_sibling" -> Vector("Who has both the same mother and the same father as {x}?", "Есть ли у {x} родные братья и сёстры?"),
@@ -78,11 +128,11 @@ object Grown:
       over: Family = Kin.family): Vector[Case[Family, Term, Vector[String]]] =
     val random = scala.util.Random(seed)
     val names = over.flatMap((a, b) => Vector(a, b)).distinct.sorted
-    val all = for l <- learned; words <- phrasings(l.relation.name) yield (l, words)
+    val all = for l <- learned; words <- phrasings(l.intent) yield (l, words)
     if all.isEmpty then Vector.empty
     else Vector.tabulate(n) { i =>
       val (l, words) = all(i % all.size)
-      val term = Term(l.relation.words, names(random.nextInt(names.size)))
+      val term = Term(l.word, names(random.nextInt(names.size)))
       Case(over, words.replace("{x}", term.person), term,
         answer(learned)(over, term).fold(e => sys.error(e), identity))
     }

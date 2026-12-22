@@ -623,3 +623,47 @@ one than a word means (one side of the family, exactly both parents or exactly o
   and answers LESS after growth (55 → 48 of 120 under the bars; none wrong in either). Under the bars, where an
   answer is promised, the first wording is kept - the file is as §20 left it.
 - Not claimed: the first run was in another checkout of the same sources; one seed; 3.5-4B was not run for the second.
+
+## 22. Not understood, then grown, then understood (measured 2026-12-22)
+
+The loop closed: what the reader declines is handed to an author model, which names a relation, says what it means and
+writes its rules; the asker's examples install it; the organ is read again. Six of the eleven relations the reader had
+no word for were in no list given to the author.
+
+1. **Declined** (`OPEN_DECLINED`): the 4B reader with no new words, under the bar calibrated on far and near questions.
+   39 questions: 31 of the new relations, 8 from outside. Only one phrasing of each relation is kept.
+2. **The asker** gives four example families for what the question means (here simulated by the hidden reference rules);
+   none for a question that is not about the family.
+3. **The author** (Qwen4-35B, served by okay-mlx) sees the question and the words offered, never the examples except
+   as a counterexample to what it wrote. `NONE` is an answer. Up to four tries (`GrowBench`).
+4. **The gate** (`Grown.grow`): the word is new, the rules are safe Datalog and derive the examples.
+
+| 39 declined questions | |
+|---|---|
+| new relations grown | 6: cousins, full siblings, half siblings, only children, step-parents, aunts and uncles |
+| covered by a relation grown earlier in the run | 16 |
+| «not about the family» — all 8 outside questions | 8 |
+| not written (founding ancestors, parents-in-law) | 9 |
+
+All six are right on 500 families neither the author nor the gate saw. 62 calls, 27 minutes.
+
+Then the grown organ is read, under a bar calibrated on 96 texts a word, far and near (right / wrong):
+
+| | 4B | 3.5-4B |
+|---|---|---|
+| the new words' questions, before growth: of 48 | 0 / 4 | 0 / 7 |
+| the same, after growth | **33 / 0** | **44 / 0** |
+| of them, a phrasing the author never saw: of 22 | 15 / 0 | 18 / 0 |
+| the old words' questions, before → after: of 56 | 35 / 1 → 27 / 0 | 30 / 0 → 26 / 0 |
+| outside questions answered wrongly, of 40 | 0 | 0 |
+
+**What it costs**: more words make the reader less sure of the old ones (35 → 27 and 30 → 26 answered; no wrong one).
+
+**The first run was the harness's failure**: 2 of 39 grown, because it wanted the predicate `rel` and two separate
+fields, while the author heads its rules with the relation's name and writes `cousins: …` on one line, in markdown.
+`Grown.underRel` renames the single main predicate; the bench accepts both forms and refuses a meaning line that names
+the asked person. These changes were made after seeing the failures.
+
+Not claimed: the asker's examples come from the reference rules, so this shows the loop with a perfect asker; the
+phrasings the new words are calibrated on were written by hand, a product would have to collect them; one run, one
+author.

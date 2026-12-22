@@ -16,11 +16,21 @@ import java.nio.file.{Files, Path}
  * `sbt 'organsBench/runMain weft.organs.bench.OpenBench <file> <reader repo>...'`
  */
 @main def OpenBench(file: String, repos: String*): Unit =
-  val (learned, refused) = Grown.load(Files.readString(Path.of(file)))
+  // `reference`: every relation of `Authoring`'s list as its hidden rules (the questions no organ offers yet)
+  val (learned, refused) =
+    if file != "reference" then Grown.load(Files.readString(Path.of(file)))
+    else
+      val (no, yes) = Authoring.relations.map(r => Grown.install(r.name, r.reference.replaceAll("\n\\s+", "\n")))
+        .partitionMap(identity)
+      (yes, no)
   require(refused.isEmpty, refused.mkString("; "))
   val eps = sys.env.get("ORGANS_EPS").flatMap(_.toDoubleOption).getOrElse(0.05)
   // ORGANS_LINES=off: the words alone, as §18–§19 read them
-  val lines = if sys.env.get("ORGANS_LINES").contains("off") then Map.empty[String, String] else Grown.lines
+  val lines = if sys.env.get("ORGANS_LINES").contains("off") then Map.empty[String, String]
+    else Grown.lines ++ learned.map(l => l.word -> l.line)
+  val stages = sys.env.getOrElse("OPEN_STAGES", "before,after").split(",").toSet
+  // the calibration's extra phrasings are kept by the list's word; a grown word may be named otherwise
+  val canonical = learned.map(l => l.word -> Authoring.relations.find(_.name == l.intent).get.words).toMap
 
   val names = Vector("Anna", "Boris", "Vera", "Gleb", "Dina", "Egor", "Ivan", "Olga", "Petr", "Maria", "John", "David",
     "Sarah", "Michael", "Laura", "James", "Emma", "Daniel", "Linda", "Robert", "Alice", "George", "Helen", "Kevin",
@@ -61,7 +71,7 @@ import java.nio.file.{Files, Path}
     val random = scala.util.Random(17)
     val byWord = cases.distinctBy(_.text).groupBy(_.term.relation).toVector.sortBy(_._1)
     val parts = byWord.map { (word, own) =>
-      val extra = for c <- own.distinctBy(_.term.person); words <- more(word) yield
+      val extra = for c <- own.distinctBy(_.term.person); words <- more(canonical.getOrElse(word, word)) yield
         c.copy(text = words.replace("{x}", c.term.person))
       val (test, rest) = own.splitAt(perTest)
       val before = rest.take(perBefore)
@@ -96,8 +106,12 @@ import java.nio.file.{Files, Path}
     val task = "A question about a family. Say which relatives it asks for and of whom. " +
       "The relation is `other` when the question asks for none of the listed ones."
 
+    /** a question of the second phrasing of its relation: the one the author of a growth was never shown */
+    def unseen(c: C): Boolean = learned.find(_.word == c.term.relation)
+      .exists(l => c.text == Grown.phrasings(l.intent)(1).replace("{x}", c.term.person))
+
     for (stage, organ, few, many) <- Vector(("before", Grown.organ(Vector.empty, open = true), oldFew, oldMany),
-        ("after", Grown.organ(learned, open = true), oldFew ++ newFew, oldMany ++ newMany))
+        ("after", Grown.organ(learned, open = true), oldFew ++ newFew, oldMany ++ newMany)) if stages(stage)
     do
       val started = System.nanoTime()
       val installed = Installed.install(organ, Kin.cases(40, 1), Seq("en")).fold(b => sys.error(b.mkString("; ")), identity)
@@ -120,9 +134,23 @@ import java.nio.file.{Files, Path}
       val sets = Vector("old" -> oldTest.map(c => read(c.text, c.term.relation, Some(c.term)))) ++
         (if stage == "after" then Vector("new" -> newTest.map(c => read(c.text, c.term.relation, Some(c.term))))
          else Vector("unoffered" -> newTest.map(c => read(c.text, c.term.relation, None)))) ++
-        Vector("far" -> farTest.map(read(_, "other", None)))
+        Vector("far" -> farTest.map(read(_, "other", None))) ++
+        (if stage == "after" then
+          Vector("unseen phrasing" -> newTest.filter(unseen).map(c => read(c.text, c.term.relation, Some(c.term))))
+         else Vector.empty)
 
       println(f"$repo $stage: ${seen.size} texts read in ${(System.nanoTime() - started) / 1e9}%.0f s")
+      // OPEN_DECLINED=<file>: before growth, the questions the reader did not answer under the last calibration, with
+      // the relation each means (for the oracle of a growth); the author is shown the first phrasing only
+      sys.env.get("OPEN_DECLINED").filter(_ => stage == "before").foreach { to =>
+        val bar = calibrations.last._2
+        def declined(got: Option[Got]) = got.forall(g => g.least < bar.words.getOrElse(g.word, bar.margin))
+        val asked = newTest.filter(c => !unseen(c) && declined(read(c.text, c.term.relation, None)))
+          .map(c => s"${learned.find(_.word == c.term.relation).get.intent}\t${c.text}")
+        val beyond = farTest.filter(t => declined(read(t, "other", None))).take(8).map(t => s"-\t$t")
+        Files.writeString(Path.of(to), (asked ++ beyond).mkString("", "\n", "\n"))
+        println(s"  declined: ${asked.size} questions of the new relations, ${beyond.size} from outside")
+      }
       for (label, bar) <- ("no bar" -> Bar.none) +: calibrations do
         def answered(got: Vector[Option[Got]]) =
           got.flatten.filter(g => g.least >= bar.words.getOrElse(g.word, bar.margin))
