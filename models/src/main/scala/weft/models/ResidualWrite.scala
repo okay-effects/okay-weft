@@ -8,9 +8,12 @@ import weft.*
 /** WRITE INTO THE RESIDUAL STREAM (specs/organs.md §6): after application `layer`, `vector` times `strength` is added
  * to the hidden state of every position that layer computes. With `refRms` the addition is also times that position's
  * own root mean square over `refRms` (§5): a vector made where the stream had that size keeps its share of the stream
- * where another write has made it bigger. A WRITE IS DATA: what is not written is not in the program, so a refused
+ * where another write has made it bigger. That factor is at most `maxScale`: a position whose stream is hundreds of
+ * times the usual (the first one, an attention sink) would otherwise get hundreds of times the write, and the model
+ * says nothing sensible after it. A WRITE IS DATA: what is not written is not in the program, so a refused
  * write leaves the states equal to no write, bit for bit. */
-final case class ResidualWrite(layer: Int, vector: Vector[Float], strength: Float = 1f, refRms: Option[Float] = None)
+final case class ResidualWrite(layer: Int, vector: Vector[Float], strength: Float = 1f, refRms: Option[Float] = None,
+    maxScale: Float = 4f)
 
 object ResidualWrite:
   /** what a policy said of a write */
@@ -50,7 +53,11 @@ object ResidualWrite:
                   xu <- Tensor.mul[R](x, unit)
                   s <- Tensor.sum[R](xu, 2, keep = true)
                   k <- Tensor.scale[R](s, 1f / (hidden * ref))
-                  scaled <- Tensor.mul[R](v0, k)
+                  cap <- Tensor.const[R](Shape(1, rows, 1), Vector.fill(rows)(w.maxScale)*)
+                  // min(k, cap) = cap - relu(cap - k)
+                  over <- Tensor.scale[R](k, -1f).flatMap(Tensor.add[R](cap, _)).flatMap(Tensor.relu[R](_))
+                  capped <- Tensor.scale[R](over, -1f).flatMap(Tensor.add[R](cap, _))
+                  scaled <- Tensor.mul[R](v0, capped)
                 yield scaled
             v <- Tensor.cast[R](v1, acc.ty.dtype)
             out <- Tensor.add[R](acc, v)
@@ -61,4 +68,5 @@ object ResidualWrite:
   def parse(j: Json): Vector[ResidualWrite] =
     j.field("writes").fold(Vector.empty[ResidualWrite])(_.list.map(w =>
       ResidualWrite(w("layer").int, w("vector").list.map(_.double.toFloat).toVector,
-        w.field("strength").fold(1f)(_.double.toFloat), w.field("ref_rms").map(_.double.toFloat))).toVector)
+        w.field("strength").fold(1f)(_.double.toFloat), w.field("ref_rms").map(_.double.toFloat),
+        w.field("max_scale").fold(4f)(_.double.toFloat))).toVector)

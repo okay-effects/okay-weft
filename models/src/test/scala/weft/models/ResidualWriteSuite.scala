@@ -41,6 +41,11 @@ class ResidualWriteSuite extends munit.FunSuite:
     val k = Vector(0.5f, 1.5f)
     near(got, stream.zipWithIndex.map((x, i) => x + k(i / 4) * v(i % 4)))
 
+  test("the scale is at most max_scale: a position far larger than the reference does not get its size times over"):
+    // rms 1 and 3 over a reference of 0.01 would be factors of 100 and 300
+    val got = written(Vector(ResidualWrite(0, v, refRms = Some(0.01f), maxScale = 2f))).toOption.get
+    near(got, stream.zipWithIndex.map((x, i) => x + 2f * v(i % 4)))
+
   test("two writes both measure the stream as the layer left it: their order does not matter"):
     val a = ResidualWrite(0, v, refRms = Some(1f))
     val b = ResidualWrite(0, Vector(0f, 5f, 0f, 0f), refRms = Some(1f))

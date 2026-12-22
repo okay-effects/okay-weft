@@ -298,8 +298,8 @@ backend that has them has writes, and there is nothing new to agree on.
 - Every write of a layer measures the stream as the layer left it, so their order does not change their scales.
 - Laws held on the reference backend (`ResidualWriteSuite`): no write and a refused write are bit for bit the stream;
   the sum by hand; the per-position scale by hand; order; a wrong width refused.
-- Narrower than §6: a write reaches every position its layer computes (no chosen position). Not yet run on a real
-  model; E3 and E2 are not measured.
+- Narrower than §6: a write reaches every position its layer computes (no chosen position). The per-position scale
+  has a ceiling, `maxScale` (§14). Run on a real model for E3 (§14); E2 is not measured.
 
 ### E1b measured (2026-12-22): distilling the frame reader's choices, hard labels
 
@@ -355,3 +355,31 @@ What it says:
 
 Not claimed: the questions are generated from 12 and 10 phrasings, and the calibration and the test share them, so
 the bound says nothing about other phrasings or people's own words. Which phrasings are misread was not looked at.
+
+## 14. E3 measured: two writes into one stream (2026-12-22, `organsBench` `WritesBench`)
+
+Qwen3-1.7B-4bit (28 layers). A write is a mode taken as the difference of mean states, instructed less plain, at the
+last prompt position, over 12 questions: **French** written at layer 5, **emoji** at layer 9. Strengths chosen on those
+12; counted on 28 other questions; no instruction in the prompt.
+
+| | French | emoji | both | broken |
+|---|---|---|---|---|
+| no write, no instruction | 0 | 0 | 0 | 0 |
+| instructed French / emoji / both | 28 / 0 / 26 | 0 / 21 / 10 | 0 / 0 / 9 | 0 |
+| one write, raw: French; emoji | 11; 0 | 0; 6 | | 1; 0 |
+| both writes, raw | 1 | 0 | 0 | 16 |
+| one write, scaled: French; emoji | 11; 0 | 1; 10 | | 4; 1 |
+| both writes, scaled | 0 | 1 | 0 | 6 |
+| both, each at half strength: raw; scaled | 2; 1 | 0; 1 | 0; 0 | 0; 0 |
+
+- **§5's rule was wrong as written.** The first position's stream has rms 375 against a median of 1.2: the scale of
+  that position made the write hundreds of times larger and no scaled strength read anything but noise. The factor now
+  has a ceiling, `maxScale` (4), and a law for it (`ResidualWriteSuite`).
+- **A single write is a weak socket.** It switches a mode in 11 and 10 of 28, against 28 and 21 by an instruction.
+  Where it acts is narrow: French only near layer 5 of 28, later layers give noise.
+- **Two writes did not compose**, with the scale or without it: neither mode survives the other. The scale breaks
+  fewer answers (6 against 16), which is not composition. CORTEX's claim was not reproduced for writes of this kind.
+- So for switching modes a prompt is better than B3 on this host, and nothing here argues for B3 carrying a result.
+
+Not claimed: one model, one pair of modes, one layer pair, one seed, vectors from 12 questions, strengths chosen for
+each write alone; trained write vectors (CORTEX's kind) were not tried.
