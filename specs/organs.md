@@ -399,25 +399,26 @@ over parent facts. Eleven relations; the model is told the meaning in words, nev
 | Qwen3-1.7B-4bit | 0 of 11 | 0 of 11 | 38 |
 | Qwen3-4B-4bit | 2: great-grandparent, coparent | 1: coparent | 64 |
 | Qwen3.5-4B-4bit | 3: great-grandparent, coparent, uncle or aunt | 3: the same | 64 |
+| Qwen4-35B-A3B (32 hot experts) | 7, all right | 7, all right (8 between the two) | 53 |
 
 (Programs tried: those that parsed and could be run. Prompt 2 was written after reading the refusals of the first run:
 "this is Datalog, not Prolog", and an example of negation through a helper.)
 
-How much of an oracle keeps a wrong organ out, over all 166 programs of both runs:
+How much of an oracle keeps a wrong organ out, over all 219 programs of all runs:
 
 | oracle | programs let through | wrong among them |
 |---|---|---|
-| one question and its answer | 11 | 2 |
-| one whole family | 10 | 1 |
-| four families | 9 | 0 |
+| one question and its answer | 31 | 8 |
+| one whole family | 28 | 5 |
+| four families | 23 | 0 |
 
 What it says:
 
 - **The loop works and nothing wrong got in** under four families. Each installed rule is exact on every family, and
   is kept after the model that wrote it is gone: it costs nothing to ask again.
-- **A small oracle is not a gate.** One answered question let 2 wrong programs through of 11.
+- **A small oracle is not a gate.** One answered question let 8 wrong programs through of 31.
 - **The author is the limit.** Chains of parents and one inequality are written; what needs two inequalities (full
-  sibling) or negation through a helper mostly is not. The refusals were Prolog (`\+`, `\=`, `;`, `not (A, B)`),
+  sibling) or negation through a helper mostly is not by 4B (Qwen4-35B writes them, mostly at once). The refusals were Prolog (`\+`, `\=`, `;`, `not (A, B)`),
   unsafe variables, and rules the counterexample did not get the model to mend. A better prompt did not move this.
 - Whether a bigger author does better was not tried
   (the 35B here is 35 GB of weights on a 36 GB machine).
@@ -428,3 +429,30 @@ questions (organs.md §11: 3 of 40 accepted, none fixed anything).
 
 Not built: joining an installed rule to `Kin`'s options so the reader can ask for it; an organ kept on disk with its
 oracle.
+
+## 16. The written organ joins the reader (2026-12-22: `Grown`, `organsBench` `GrownBench`)
+
+An installed relation is kept on disk as its rules under its name. Loading gates them against the oracle again, so a
+file cannot add what the gate would refuse. The engine then offers one more word for the relation, and each relation is
+derived by a program of its own (two authors' helpers of one name do not meet).
+
+Eight relations written by Qwen4-35B (seven by one run, `only child` by the other) over the seven built in: 15 words.
+112 questions about the new ones, 120 about the old, untouched readers (right answers):
+
+| reader | | old, no bar | new, no bar | old, under the bar | new, under the bar: right / wrong |
+|---|---|---|---|---|---|
+| 1.7B | before | 72 | 0 | 17 | 0 / 21 |
+| 1.7B | after | 72 | 49 | 0 | 0 / 0 (no bar holds) |
+| 4B | before | 96 | 0 | 72 | 0 / 85 |
+| 4B | after | 84 | 75 | 12 | 39 / 3 |
+| 3.5-4B | before | 87 | 0 | 25 | 0 / 24 |
+| 3.5-4B | after | 86 | 85 | 12 | 24 / 0 |
+
+- **The loop closes:** a model writes a relation, the gate installs it, another model reads a question in words for it,
+  the rules answer. No weight changed.
+- **The bar does not protect against questions outside the space.** Before growth, 4B answered 85 of 112 questions
+  about relations it was not offered, with margins above a bar calibrated to 5% wrong. The bar's promise is over
+  questions like the calibration's, and these are not. A space needs a `none of these` option; `Kin` has none.
+- **Growth costs coverage under the bar:** one margin for 15 words, calibrated over old and new together, leaves 4B
+  answering 12 old questions of 120 where it answered 72. A bar for each word needs more calibration cases than these
+  (19 right answers to pass 5% at all). Not solved.
