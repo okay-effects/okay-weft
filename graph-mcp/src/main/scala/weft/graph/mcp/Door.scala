@@ -57,7 +57,9 @@ object Door:
       "against the prose, then an exact solver answers (or, for a table, queries run exactly) and checks refute or " +
       "prove. Best for word problems with numbers, units, tables, programs to trace. Returns the answer, why (proved " +
       "by a solver, or by a model check, said so), the cycles, tokens and the trace's directory; or the run id to " +
-      "follow with loop_status. A refusal (state exited) is the loop saying it could not prove an answer: no guess.",
+      "follow with loop_status. A refusal (state exited) is the loop saying it could not prove an answer: no guess. " +
+      "Report the answer and the numbers in `because` as they came back: they are exact; do not recompute or round " +
+      "them again in your own words.",
       schema(Vector("problem"), string("problem", "the whole task, with all its data and what it asks"),
         integer("wait_seconds",
           "how long to wait for the end (default 300); a longer run is followed with loop_status"))),

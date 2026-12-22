@@ -157,6 +157,21 @@ Run: okay-orchestra/runs/all35.sh (35B for every role, ORCH_PAR=2, n=2 early sto
 - [ ] **11. Slow but right**: counting-L1/L3, beam-L1/L3, probing-L3 take 1500–2450 s (verify/compute loops) — read their traces, find the loop that does not pay.
 - [ ] **12. Empty choices after idle**: n=8 on a fresh prompt returned empty/`length` choices three times right after the gateway was idle (not reproduced in 15 later calls); suspect the idle memory fit closing generations — try after an idle pause.
 
+## Now: the loop through an agent (opened 2026-12-22, the owner: "запиши всё в спринт ... и начинай")
+
+The loop is on the graph door (`loop_solve`, 545fb92). Through `opencode run` 2/2 right, but the agent retold the NPV
+with its own slips (375.67 for 375.66) and spent minutes on its own prompt for a 6 s loop. The gateway side (waiting,
+one prefix computed once, interactive first, warm system prompts) is okay-mlx's SPRINT "agents on one gateway".
+
+- [x] **Exact numbers passed on**: `loop_solve`'s description tells the agent to report the answer and `because` as
+  they came back, not recomputed. Checked live once (an NPV through `opencode run`).
+- [ ] **Measured through an agent**: okay-orchestra tasks (tasks1 + s12b samples) asked through `opencode run` with the
+  weft-graph door: how often the agent calls `loop_solve` by itself, whether its final text keeps the loop's answer,
+  wall time split agent vs loop. Done when: a table in okay-orchestra/RESULTS.md.
+- [ ] **A light agent for "solve and answer"**: the cost is the agent's 17k-token prompt, not the loop. Measure the same
+  tasks through okay-agent (short prompt) or a `weft solve` front with the door's tools only. Done when: the same
+  table's wall time column for it.
+
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
 - [ ] **L1. A harder set** (okay-orchestra): ~30 tasks where the first hypothesis is often wrong / the model of the task
