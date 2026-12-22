@@ -10,7 +10,15 @@ import weft.organs.engines.Kin.Family
  */
 object Authoring:
   /** `name(X, Y)`: X is `meaning` of Y; `reference` is hidden from the author */
-  final case class Relation(name: String, meaning: String, reference: String)
+  final case class Relation(name: String, meaning: String, reference: String):
+    /** the word the reader is offered, in the plural, as `Kin`'s own are */
+    def words: String = plurals(name)
+
+  private val plurals = Map("great_grandparent" -> "great-grandparents", "coparent" -> "co-parents",
+    "full_sibling" -> "full siblings", "half_sibling" -> "half siblings", "uncle_or_aunt" -> "uncles and aunts",
+    "cousin" -> "cousins", "step_parent" -> "step-parents", "parent_in_law" -> "parents-in-law",
+    "childless_descendant" -> "childless descendants", "founding_ancestor" -> "founding ancestors",
+    "only_child" -> "only children")
 
   val relations: Vector[Relation] = Vector(
     Relation("great_grandparent", "a parent of a grandparent",

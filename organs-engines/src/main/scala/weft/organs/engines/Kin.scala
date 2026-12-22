@@ -32,10 +32,13 @@ object Kin:
     val words = text.toLowerCase.split("\\W+").toSet
     people(f).filter(p => words(p.toLowerCase))
 
-  object Meanings extends Space[Family, Term]:
+  val Meanings: Space[Family, Term] = meanings(relations)
+
+  /** the space over these relation words: `Grown` offers more */
+  def meanings(words: Vector[String]): Space[Family, Term] = new Space[Family, Term]:
     def name = "kin"
     def next(f: Family, text: String, chosen: Vector[Choice]) = chosen.size match
-      case 0 => Some(Hole("relation", relations))
+      case 0 => Some(Hole("relation", words))
       case 1 => Some(Hole("person", named(f, text)))
       case _ => None
     def assemble(f: Family, chosen: Vector[Choice]) = chosen.map(_.option) match
@@ -44,7 +47,7 @@ object Kin:
     def path(f: Family, t: Term) = Vector(Choice("relation", t.relation), Choice("person", t.person))
     def say(f: Family, t: Term, language: String) = s"the ${t.relation} of ${t.person}"
     def parse(f: Family, words: String, language: String) = words match
-      case s"the $relation of $person" if relations.contains(relation) => Some(Term(relation, person))
+      case s"the $relation of $person" if words.contains(relation) => Some(Term(relation, person))
       case _ => None
 
   /** the names X with `relation(X, person)`, sorted */

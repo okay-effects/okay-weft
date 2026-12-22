@@ -30,3 +30,16 @@ class AuthoringSuite extends munit.FunSuite:
     assert(admit("coparent(X, Y) :- parent(X, C).", "coparent").isLeft)
     assert(admit("other(X, Y) :- parent(X, Y).", "coparent").isLeft)
   }
+
+  test("a learned relation joins the engine only through the gate, survives saving, and is answered by its rules") {
+    val good = Grown.install("coparent", "coparent(X, Y) :- parent(X, C), parent(Y, C), X != Y.")
+      .fold(e => fail(e), identity)
+    assert(Grown.install("coparent", "coparent(X, Y) :- parent(X, C), parent(Y, C).").isLeft)
+    val (back, refused) = Grown.load(Grown.save(Vector(good)) + "% relation: cousin\ncousin(X, Y) :- parent(X, Y).\n")
+    assertEquals(back.map(_.relation.name), Vector("coparent"))
+    assertEquals(refused.size, 1)
+    assertEquals(Grown.answer(back)(Kin.family, Kin.Term("co-parents", "Anna")), Right(Vector("Ivan")))
+    assertEquals(Grown.answer(back)(Kin.family, Kin.Term("siblings", "Anna")), Right(Vector("Boris")))
+    val organ = Grown.organ(back)
+    assert(weft.organs.Installed.install(organ, Grown.cases(back, 20, 1) ++ Kin.cases(40, 1), Seq("en")).isRight)
+  }

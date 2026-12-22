@@ -102,6 +102,12 @@ import java.nio.file.Files
     }
 
     val installed = results.flatMap(_._1)
+    // AUTHOR_SAVE=<file>: the installed relations, to be read back through their gate (`Grown.load`)
+    sys.env.get("AUTHOR_SAVE").foreach { to =>
+      val learned = installed.map(c => weft.organs.engines.Grown.install(c.relation.name, c.program.rules.mkString("\n"))
+        .fold(e => sys.error(e), identity))
+      Files.writeString(java.nio.file.Path.of(to), weft.organs.engines.Grown.save(learned))
+    }
     println(f"$repo%-36s installed ${installed.size} of ${results.size}, right ${installed.count(_.right)}, " +
       f"first try ${installed.count(c => c.attempt == 1 && c.right)}, ${(System.nanoTime() - started) / 1e9}%.0f s")
     val all = results.flatMap(_._2)
