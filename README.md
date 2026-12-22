@@ -223,6 +223,10 @@ to a grammar or a rule set while it generates; the engine answers exactly, with 
 beam and backtracking are one `Choose` with copy-on-write caches and fact bases. Relations may also be
 tensors over a semiring, so exact and soft logic run on the same backends. See SPEC.md §11.
 
+Every engine attached to a model this way is an **organ**: an exact core, plus a small socket per model, and the only
+learned part is the socket. How to use it in an application, and what it lets you promise users:
+[docs/organs-guide.md](docs/organs-guide.md). The design and its measurements: [specs/organs.md](specs/organs.md).
+
 ## Policies, including over thoughts
 
 Weft reuses the family's policy language, okay-policy (the one okay-guard runs: `allow`, `ask`, `deny`,
