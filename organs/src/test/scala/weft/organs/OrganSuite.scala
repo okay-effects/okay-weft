@@ -88,6 +88,19 @@ class OrganSuite extends munit.FunSuite:
     assertEquals(Bar.fit(Vector.fill(5)((1.0, true)), 0.05).margin, Double.PositiveInfinity)
   }
 
+  test("a bar for each word: one that is often misread does not raise the others', too few samples never pass") {
+    val samples = Vector.fill(30)(("tea", 1.0, true)) ++ Vector.fill(30)(("coffee", 9.0, false)) ++
+      Vector.fill(5)(("juice", 9.0, true))
+    val bar = Bar.perWord(samples, 0.05)
+    assertEquals(bar.words, Map("tea" -> 1.0, "coffee" -> Double.PositiveInfinity, "juice" -> Double.PositiveInfinity))
+    assert(bar.passes(Vector(Choice("item", "tea")), 2.0))
+    assert(!bar.passes(Vector(Choice("item", "coffee")), 100.0))
+    assert(!bar.passes(Vector(Choice("item", "water")), 100.0))
+    answer(Read[Map[String, Int], (String, Int), Int, Weigh](installed, menu, "3 coffee", bar, "en")) match
+      case Reply.Asked(_, hole, _) => assertEquals(hole.name, "item")
+      case other => fail(other.toString)
+  }
+
   test("calibrate reads the cases through the same effect") {
     val many = Vector.fill(20)(cases).flatten
     val bar = answer(Read.calibrate[Map[String, Int], (String, Int), Int, Weigh](installed, many, 0.05))

@@ -18,7 +18,8 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
   144/144 of 144); two values summed into one position 92/121 and 120/128.
 - [x] **E4, authored organs** (§15, 2026-12-22): the model writes Datalog rules, a gate of example families installs
   them. Qwen3.5-4B wrote 3 of 11, Qwen4-35B 7, all right; no wrong program passed four families. Joined to the reader
-  (§16). Left: a `none of these` option, a bar that does not fall with the number of words.
+  (§16). `other` and a bar per word (§18): no wrong answer on far outside questions, 14–19 of 64 on near ones; coverage
+  after growth 34–48 of 112 instead of 0–8. Left: near-outside, more calibration questions a word.
 
 ## Now: memory and native (opened 2026-12-09, the owner: "the memory ceiling, cold prefixes to disk, programs as data;
 ## the rest into the sprint and the backlog")

@@ -485,3 +485,47 @@ through a decoder with the write (a state is a value, and the two decoders share
 
 Not claimed: single-token values from a table compiled beforehand by running the model on each; latency not measured,
 on okay-mlx or elsewhere; three or more values in one position not tried.
+
+## 18. `other`, and a bar for each word (2026-12-22: `Read.other`, `Bar.perWord`, `organsBench` `OpenBench`)
+
+**`other`** is an option a hole may offer: a reading that takes it is unread. (One short word: a longer phrase would
+score higher by its mean, its later tokens being easy.) **A bar for each word** is fitted on the readings whose first
+choice is that word; a word with fewer than 19 right calibration samples at 5% is never answered.
+
+The grown organ of §16 (15 words). Calibration: 32 questions a word of the organ's own, and 80 outside it. Test: 48
+old, 64 new (same phrasings, other names), 40 outside with phrasings not calibrated on, and, **before** growth, the 64
+new ones put to the organ that does not offer them. Right / wrong:
+
+| 4B | old 48 | new 64 | outside 40 | unoffered 64 |
+|---|---|---|---|---|
+| before, closed, no bar | 33 / 15 | | 0 / 39 | 0 / 64 |
+| before, `other`, no bar | 32 / 12 | | 0 / 3 | 0 / 41 |
+| before, `other`, bar per word | 22 / 0 | | 0 / 0 | 0 / 14 |
+| after, closed, one bar | 1 / 0 | 15 / 0 | 0 / 0 | |
+| after, closed, bar per word | 8 / 0 | 21 / 0 | 0 / 0 | |
+| after, `other`, one bar | 0 / 0 | 8 / 1 | 0 / 0 | |
+| after, `other`, bar per word | **14 / 0** | **20 / 0** | 0 / 0 | |
+| after, `other`, no bar | 32 / 6 | 30 / 21 | 0 / 1 | |
+
+| 3.5-4B | old 48 | new 64 | outside 40 | unoffered 64 |
+|---|---|---|---|---|
+| before, closed, no bar | 38 / 10 | | 0 / 39 | 0 / 64 |
+| before, `other`, no bar | 35 / 3 | | 0 / 0 | 0 / 35 |
+| before, `other`, bar per word | 28 / 0 | | 0 / 0 | 0 / 19 |
+| after, closed, one bar | 4 / 0 | 15 / 1 | 0 / 0 | |
+| after, closed, bar per word | 14 / 0 | 30 / 0 | 0 / 0 | |
+| after, `other`, one bar | 0 / 0 | 0 / 0 (no bar holds) | 0 / 0 | |
+| after, `other`, bar per word | **11 / 0** | **37 / 0** | 0 / 0 | |
+| after, `other`, no bar | 32 / 6 | 43 / 18 | 0 / 0 | |
+
+- **`other` closes the far outside** (ages, birthplaces, cars: 39 wrong of 40 → 0–3, with no bar at all).
+- **It does not close the near outside.** A kin relation the organ does not offer is still read as one it does: 35–41
+  of 64 wrong with no bar, 14–19 under per-word bars. Which ones, was not looked at; several asked relations are
+  near to offered ones (half or full siblings and siblings, great-grandparents and grandparents).
+- **A bar per word gives back coverage** that one bar lost: after growth 34 and 48 of 112 answered with none wrong,
+  against 8 and 0. It is still well under the reader with no bar, and most words have no bar at all (5 of 11 and 7 of
+  12 words that were chosen have one): 32 calibration questions a word is little.
+- `other` costs some right answers with no bar (4B new 43 → 30).
+
+Not claimed: each word's bar is fitted on few samples and there are many of them, so the 5% is weaker than one bar's;
+calibration and test share the phrasings of the organ's own questions.

@@ -32,8 +32,13 @@ enum Reply[D, T, A]:
   case Unread(why: String, trace: Trace)
 
 /** THE BAR: a choice weighed with a margin below it is asked, not taken. Calibrated on the least margin of whole
- * questions, so that stopping at the first doubtful hole is the decision that was calibrated */
-final case class Bar(margin: Double)
+ * questions, so that stopping at the first doubtful hole is the decision that was calibrated. `words` gives a bar of
+ * its own to the readings whose first choice is that word; `margin` is for every other */
+final case class Bar(margin: Double, words: Map[String, Double] = Map.empty):
+  /** the bar for a reading that has chosen `chosen` */
+  def at(chosen: Vector[Choice]): Double = chosen.headOption.flatMap(c => words.get(c.option)).getOrElse(margin)
+  /** is a whole reading answered: its least margin reaches the bar of its first word */
+  def passes(chosen: Vector[Choice], least: Double): Boolean = least >= at(chosen)
 
 object Bar:
   /** no doubt: every choice is taken */
@@ -54,7 +59,17 @@ object Bar:
       if (wrong + 1.0) / (answered + 1.0) <= eps then best = margin
     Bar(best)
 
+  /** A BAR FOR EACH WORD, on `(word, least margin, was right)`: a word that is often misread does not raise the bar of
+   * the others. A word with too few samples to hold `eps` (19 right ones at 5%), or none at all, is never answered */
+  def perWord(samples: Seq[(String, Double, Boolean)], eps: Double): Bar =
+    Bar(Double.PositiveInfinity,
+      samples.groupBy(_._1).map((word, of) => word -> fit(of.map(s => (s._2, s._3)), eps).margin))
+
 object Read:
+  /** THE OPTION THAT LEAVES THE SPACE: a hole that offers it may be told that the text means none of the others. A
+   * reading that takes it is unread, whatever its margin; no term is made of it */
+  val other = "other"
+
   private def trace[D, T, A](o: Installed[D, T, A], f: Frame[D, T]): Trace =
     Trace(o.organ.name, o.organ.version, f.chosen, f.margins)
 
@@ -71,7 +86,9 @@ object Read:
           val next = frame.weighed(scores)
           if next.chosen.size == frame.chosen.size then
             pure(Reply.Unread(s"${scores.size} scores for ${h.options.size} options of `${h.name}`", trace(o, frame)))
-          else if next.margins.last < bar.margin then
+          else if next.chosen.last.option == other then
+            pure(Reply.Unread(s"none of the options of `${h.name}`", trace(o, next)))
+          else if next.margins.last < bar.at(next.chosen) then
             pure(Reply.Asked(frame, h, trace(o, next)))
           else from(o, next, bar, language)
         }

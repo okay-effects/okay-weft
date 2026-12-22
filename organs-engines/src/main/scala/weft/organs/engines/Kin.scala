@@ -2,7 +2,7 @@ package weft.organs.engines
 
 import okay.datalog.{Atom, Eval, Fact, Parse, Term as Value}
 import okay.frames.{Choice, Hole, Space}
-import weft.organs.{Case, Organ}
+import weft.organs.{Case, Organ, Read}
 
 /** KINSHIP OVER GIVEN FACTS: which relation, of whom. The reading is the model's; the answer is what okay-datalog
  * derives from the parents — a model holding no facts answers over any family */
@@ -34,15 +34,15 @@ object Kin:
 
   val Meanings: Space[Family, Term] = meanings(relations)
 
-  /** the space over these relation words: `Grown` offers more */
-  def meanings(words: Vector[String]): Space[Family, Term] = new Space[Family, Term]:
+  /** the space over these relation words: `Grown` offers more. `open`: the relation may also be `Read.other` */
+  def meanings(words: Vector[String], open: Boolean = false): Space[Family, Term] = new Space[Family, Term]:
     def name = "kin"
     def next(f: Family, text: String, chosen: Vector[Choice]) = chosen.size match
-      case 0 => Some(Hole("relation", words))
+      case 0 => Some(Hole("relation", if open then words :+ Read.other else words))
       case 1 => Some(Hole("person", named(f, text)))
       case _ => None
     def assemble(f: Family, chosen: Vector[Choice]) = chosen.map(_.option) match
-      case Vector(relation, person) => Some(Term(relation, person))
+      case Vector(relation, person) if words.contains(relation) => Some(Term(relation, person))
       case _ => None
     def path(f: Family, t: Term) = Vector(Choice("relation", t.relation), Choice("person", t.person))
     def say(f: Family, t: Term, language: String) = s"the ${t.relation} of ${t.person}"
@@ -73,11 +73,11 @@ object Kin:
     "descendants" -> "Who comes down the family line from {x}?")
 
   /** `n` questions over `family`, the phrasings in turn; the same `seed`, the same questions */
-  def cases(n: Int, seed: Int): Vector[Case[Family, Term, Vector[String]]] =
+  def cases(n: Int, seed: Int, over: Family = family): Vector[Case[Family, Term, Vector[String]]] =
     val random = scala.util.Random(seed)
-    val names = people(family)
+    val names = people(over)
     Vector.tabulate(n) { i =>
       val (relation, words) = phrasings(i % phrasings.size)
       val term = Term(relation, names(random.nextInt(names.size)))
-      Case(family, words.replace("{x}", term.person), term, answer(family, term).fold(e => sys.error(e), identity))
+      Case(over, words.replace("{x}", term.person), term, answer(over, term).fold(e => sys.error(e), identity))
     }

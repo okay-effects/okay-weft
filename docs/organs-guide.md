@@ -127,6 +127,8 @@ like the ones it was set on, so collect your users' real questions and recalibra
 ## 7. What is there, and what is not yet
 
 There, as code:
+- **The way out of a space** (`Read.other`) and a **bar for each word** (`Bar.perWord`), §18: use both for an organ
+  people may ask anything.
 - **The organ contract** (`weft.organs`, specs/organs.md §11): laws checked before an organ can be read, the model as
   the `Weigh` effect, the bar, a person's word to resume, routing among organs.
 - **A write into the residual stream** (`weft.models.ResidualWrite`, §12), with a policy and a journal.

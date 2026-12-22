@@ -39,8 +39,10 @@ object Grown:
       case Some(l) => Authoring.derive(l.program, l.relation.name, f).map(_.collect { case (x, t.person) => x }.toVector.sorted)
       case None => Kin.answer(f, t)
 
-  def organ(learned: Vector[Learned]): Organ[Family, Term, Vector[String]] =
-    Organ("kin", s"1+${learned.size}", Kin.meanings(Kin.relations ++ learned.map(_.relation.words)), answer(learned))
+  /** `open`: the reader may say the question means none of the relations */
+  def organ(learned: Vector[Learned], open: Boolean = false): Organ[Family, Term, Vector[String]] =
+    Organ("kin", s"1+${learned.size}", Kin.meanings(Kin.relations ++ learned.map(_.relation.words), open),
+      answer(learned))
 
   /** how a person asks for each relation an author may add */
   private val phrasings: Map[String, Vector[String]] = Map(
@@ -58,14 +60,15 @@ object Grown:
     "only_child" -> Vector("Who is an only child of {x}?", "Does {x} have a child with no brothers or sisters?"))
 
   /** `n` questions about the learned relations, the phrasings in turn */
-  def cases(learned: Vector[Learned], n: Int, seed: Int): Vector[Case[Family, Term, Vector[String]]] =
+  def cases(learned: Vector[Learned], n: Int, seed: Int,
+      over: Family = Kin.family): Vector[Case[Family, Term, Vector[String]]] =
     val random = scala.util.Random(seed)
-    val names = Kin.family.flatMap((a, b) => Vector(a, b)).distinct.sorted
+    val names = over.flatMap((a, b) => Vector(a, b)).distinct.sorted
     val all = for l <- learned; words <- phrasings(l.relation.name) yield (l, words)
     if all.isEmpty then Vector.empty
     else Vector.tabulate(n) { i =>
       val (l, words) = all(i % all.size)
       val term = Term(l.relation.words, names(random.nextInt(names.size)))
-      Case(Kin.family, words.replace("{x}", term.person), term,
-        answer(learned)(Kin.family, term).fold(e => sys.error(e), identity))
+      Case(over, words.replace("{x}", term.person), term,
+        answer(learned)(over, term).fold(e => sys.error(e), identity))
     }

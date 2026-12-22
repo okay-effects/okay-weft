@@ -41,5 +41,15 @@ class AuthoringSuite extends munit.FunSuite:
     assertEquals(Grown.answer(back)(Kin.family, Kin.Term("co-parents", "Anna")), Right(Vector("Ivan")))
     assertEquals(Grown.answer(back)(Kin.family, Kin.Term("siblings", "Anna")), Right(Vector("Boris")))
     val organ = Grown.organ(back)
+    import okay.scala3.*
+    val open = weft.organs.Installed.install(Grown.organ(back, open = true), Kin.cases(40, 1), Seq("en"))
+      .fold(b => fail(b.mkString("; ")), identity)
+    val says = weft.organs.Weigh.handler((_, _, hole) =>
+      hole.options.map(o => if o == weft.organs.Read.other then 1.0 else 0.0))(
+      weft.organs.Read[Kin.Family, Kin.Term, Vector[String], weft.organs.Weigh](open, Kin.family,
+        "Where was Anna born?", weft.organs.Bar.none, "en"))
+    okay.scala3.run(says) match
+      case weft.organs.Reply.Unread(why, _) => assert(why.contains("none of the options"), why)
+      case other => fail(other.toString)
     assert(weft.organs.Installed.install(organ, Grown.cases(back, 20, 1) ++ Kin.cases(40, 1), Seq("en")).isRight)
   }
