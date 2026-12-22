@@ -11,9 +11,12 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
   asked.
 - [x] **O2. Moving the frame reader** (§10, E1b): distil the old reader's choices into the new host. Measured
   2026-12-22: 877 (old) → 831 distilled, 921 labelled. Left: soft targets, warm start.
-- [~] **O3. Write into the residual and authored organs** (§6, E2–E4): the write is built (§12, `ResidualWrite`,
+- [~] **O3. Write into the residual** and authored organs (§6, E2–E4): the write is built (§12, `ResidualWrite`,
   laws on the reference backend, 2026-12-22). E3 measured on 1.7B (§14): the scale needed a ceiling; two activation
-  writes do not compose, with it or without. Left: E2 (needs a write at a chosen position), E4.
+  writes do not compose, with it or without. Left: E2 (needs a write at a chosen position).
+- [x] **E4, authored organs** (§15, 2026-12-22): the model writes Datalog rules, a gate of example families installs
+  them. Qwen3.5-4B wrote 3 of 11, all right; no wrong program passed four families. Left: a bigger author, joining an
+  installed rule to the reader.
 
 ## Now: memory and native (opened 2026-12-09, the owner: "the memory ceiling, cold prefixes to disk, programs as data;
 ## the rest into the sprint and the backlog")

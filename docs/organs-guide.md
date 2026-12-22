@@ -137,5 +137,6 @@ There, as code:
 Not yet:
 - training that makes a small model enough for a new organ (the readers of §2–§3 are not yet wired to `Weigh`);
 - moving a reader as a library (it is two benches), soft targets and a warm start for the frame reader;
-- a result brought back by a write (E2), and **organs the model authors itself** (E4). A write was tried on a real
+- a result brought back by a write (E2). Organs the model authors itself work as a loop (E4, §15) but a 4B model
+  writes only the simple ones (3 of 11). A write was tried on a real
   model (E3, §14): it switches a mode weakly, and two writes do not combine — use a prompt for modes.

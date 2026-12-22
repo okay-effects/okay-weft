@@ -383,3 +383,48 @@ last prompt position, over 12 questions: **French** written at layer 5, **emoji*
 
 Not claimed: one model, one pair of modes, one layer pair, one seed, vectors from 12 questions, strengths chosen for
 each write alone; trained write vectors (CORTEX's kind) were not tried.
+
+## 15. E4 measured: the model writes the organ's core (2026-12-22, `Authoring`, `organsBench` `AuthorBench`)
+
+What is authored here is the **core** (§4), not a socket: Datalog rules for a relation the engine `Kin` does not have,
+over parent facts. Eleven relations; the model is told the meaning in words, never the rules.
+
+- **The gate** is an oracle of examples: the rules are installed only if what they derive over four example families
+  is what the oracle says. A refusal goes back with its counterexample or the parser's words; up to six tries (the
+  first greedy, then sampled). Rules that touch `parent`, add facts, are unsafe or do not parse are refused.
+- **The truth**, for counting only: the same pairs as a hidden reference on 500 families the gate never saw.
+
+| author | prompt 1: installed (all right) | prompt 2: installed (all right) | programs tried, both |
+|---|---|---|---|
+| Qwen3-1.7B-4bit | 0 of 11 | 0 of 11 | 38 |
+| Qwen3-4B-4bit | 2: great-grandparent, coparent | 1: coparent | 64 |
+| Qwen3.5-4B-4bit | 3: great-grandparent, coparent, uncle or aunt | 3: the same | 64 |
+
+(Programs tried: those that parsed and could be run. Prompt 2 was written after reading the refusals of the first run:
+"this is Datalog, not Prolog", and an example of negation through a helper.)
+
+How much of an oracle keeps a wrong organ out, over all 166 programs of both runs:
+
+| oracle | programs let through | wrong among them |
+|---|---|---|
+| one question and its answer | 11 | 2 |
+| one whole family | 10 | 1 |
+| four families | 9 | 0 |
+
+What it says:
+
+- **The loop works and nothing wrong got in** under four families. Each installed rule is exact on every family, and
+  is kept after the model that wrote it is gone: it costs nothing to ask again.
+- **A small oracle is not a gate.** One answered question let 2 wrong programs through of 11.
+- **The author is the limit.** Chains of parents and one inequality are written; what needs two inequalities (full
+  sibling) or negation through a helper mostly is not. The refusals were Prolog (`\+`, `\=`, `;`, `not (A, B)`),
+  unsafe variables, and rules the counterexample did not get the model to mend. A better prompt did not move this.
+- Whether a bigger author does better was not tried
+  (the 35B here is 35 GB of weights on a 36 GB machine).
+
+Against §7's question (readers' failures closed by authored organs): not measured here. The generated questions come
+from a few phrasings, so a cue would close them trivially; okay-desk measured cues authored by 1.7B on natural
+questions (organs.md §11: 3 of 40 accepted, none fixed anything).
+
+Not built: joining an installed rule to `Kin`'s options so the reader can ask for it; an organ kept on disk with its
+oracle.
