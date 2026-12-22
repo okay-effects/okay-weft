@@ -212,9 +212,12 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
 - [~] **A refusal is said, not guessed** (cb4992a: a refusal's result carries `say` — tell the user, do not answer;
   LoopDoorSuite): not seen live yet — two reruns of assignment through okay-agent got no refusal. Done when: a
   refusal in a live run and the agent saying it.
-- [ ] **A loop longer than its wait**: `loop_solve` waits 300 s, then returns the run id; okay-agent spent its 8 turns
-  polling `loop_status` with no answer (assignment, 407 s). `loop_status` to wait too (a `wait_seconds`, default 120)
-  so one poll covers minutes, not a turn each. Done when: a 400 s loop answered through okay-agent within its turns.
+- [~] **A loop longer than its wait** (5f18932, LoopDoorSuite `follow`): THE CAUSE was okay-agent's MCP call timeout
+  (120 s, okay-agent Mcp.scala): `loop_solve` waited 300 s, so a long loop's call failed and the agent polled
+  `loop_status` (an instant read) until its 8 turns were gone (assignment, 407 s). Now `loop_status` waits for the
+  end (`wait_seconds`) and both waits are 100 s by default. Live 2026-12-22: assignment L2 and L3 through okay-agent
+  right in 55 s and 21 s — the loops were short, the long path not exercised. Done when: a 400 s loop answered
+  through okay-agent within its turns.
 
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
