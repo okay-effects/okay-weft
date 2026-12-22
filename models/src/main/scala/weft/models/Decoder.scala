@@ -11,7 +11,8 @@ final case class DecoderConfig(
     eps: Float, group: Int, bits: Int, eos: Set[Int], tiedHead: Boolean, layerMap: Vector[Int] = Vector.empty,
     rope: RopeSpec = RopeSpec.plain, fused: Boolean = false, kinds: Vector[LayerKind] = Vector.empty,
     attnScale: Float = 0f, gelu: Boolean = false, embedScale: Float = 1f, centred: Boolean = false,
-    moe: Option[MoeSpec] = None, qkFull: Boolean = false, layerScale: Map[Int, Float] = Map.empty):
+    moe: Option[MoeSpec] = None, qkFull: Boolean = false, layerScale: Map[Int, Float] = Map.empty,
+    writes: Vector[ResidualWrite] = Vector.empty):
   /** how layer i (an application) turns positions and which keys it sees */
   def kind(i: Int): LayerKind = if kinds.isEmpty then LayerKind(0, ropeTheta, rope) else kinds(i)
   def scale: Float = if attnScale > 0f then attnScale else (1.0 / math.sqrt(headDim)).toFloat
@@ -118,7 +119,8 @@ object DecoderConfig:
       if gemma then math.sqrt(j("hidden_size").double).toFloat else 1f, gemma, moe, kind == "olmoe",
       // a patch's `layer_scale` (okay_patch): application i's contribution to the residual stream, times a number
       j.field("okay_patch").flatMap(_.field("layer_scale")).map(_.record.map((k, v) => k.toInt -> v.double.toFloat).toMap)
-        .getOrElse(Map.empty))
+        .getOrElse(Map.empty),
+      j.field("okay_patch").fold(Vector.empty)(ResidualWrite.parse))
 
 /** HOW A TOKEN IS CHOSEN: greedily (temperature 0), or drawn from softmax(logits / temperature) among the `topK`
  * likeliest (0: all) and of them the smallest set reaching `topP` (1: all). `seed` makes the run reproducible: step i
@@ -136,7 +138,8 @@ final case class QLinear(w: T, scales: T, biases: T, bias: Option[T] = None, gro
 
 final case class Layer(inNorm: T, postNorm: T, q: QLinear, k: QLinear, v: QLinear, o: QLinear,
     qNorm: Option[T], kNorm: Option[T],
-    mlp: Mlp, preFf: Option[T] = None, postFf: Option[T] = None, resScale: Float = 1f)
+    mlp: Mlp, preFf: Option[T] = None, postFf: Option[T] = None, resScale: Float = 1f,
+    writes: Vector[ResidualWrite] = Vector.empty)
 
 /** a layer's feed-forward: a gated MLP, or experts (their weights stacked [E, N, K'], a router choosing `perToken`) */
 sealed trait Mlp
@@ -304,7 +307,8 @@ final class Decoder private (val config: DecoderConfig, val embed: QLinear, val 
       d <- feedForward[R](l.mlp, m)
       dn0 <- l.postFf.fold(pure(d): T ! R)(w => Tensor.rmsNorm[R](d, w, eps))
       dn <- if l.resScale == 1f then pure(dn0) else Tensor.scale[R](dn0, l.resScale)
-      out <- Tensor.add[R](h, dn)
+      sum <- Tensor.add[R](h, dn)
+      out <- ResidualWrite[R](sum, l.writes, eps)
     yield out
 
   /** one decoder block on `x` [1, n, hidden]: the new hidden states and the layer's updated key and value buffers */
@@ -592,5 +596,9 @@ object Decoder:
       read <- applications.distinct.foldLeft(pure(Map.empty[Int, Layer]): Map[Int, Layer] ! R)((acc, i) =>
         acc.flatMap(m => layer(i).map(l => m + (i -> l))))
       // an application's own layer: the files' layer with the patch's scale of the application's contribution
-      layers = applications.zipWithIndex.map((i, app) => cfg.layerScale.get(app).fold(read(i))(f => read(i).copy(resScale = f)))
+      // an application's writes into the residual, too
+      layers = applications.zipWithIndex.map { (i, app) =>
+        val l = cfg.layerScale.get(app).fold(read(i))(f => read(i).copy(resScale = f))
+        l.copy(writes = cfg.writes.filter(_.layer == app))
+      }
     yield new Decoder(cfg, embed, finalNorm, head, layers, embed.scales.dtype)

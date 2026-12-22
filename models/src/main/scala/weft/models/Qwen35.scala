@@ -556,8 +556,8 @@ object LmFamily:
       case None =>
         // a program as DATA: a built-in family with a patch (the same on the JVM and native)
         val patch = j.field("okay_patch").fold(Patch(None, Set.empty, None))(Patch.parse)
-        require(patch.layerScale.isEmpty || DecoderConfig.families(j("model_type").string),
-          s"layer_scale is for the decoder families, not ${j("model_type").string}")
+        require(patch.layerScale.isEmpty && patch.writes.isEmpty || DecoderConfig.families(j("model_type").string),
+          s"layer_scale and writes are for the decoder families, not ${j("model_type").string}")
         Patch(builtin(configText), patch)
 
   /** the built-in family of the config's `model_type` (a program may delegate to it: it is the architecture's

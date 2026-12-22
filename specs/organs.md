@@ -309,3 +309,17 @@ The bar is empirical: it holds for questions like the calibration's, and it is o
 
 Not built: a handler of `Weigh` on a real model (the next step: the frame reader's scoring behind it), and the first
 real engines behind `Organ` (okay-calc, okay-datalog).
+
+## 12. `Write` as built (2026-12-22: `weft.models.ResidualWrite`)
+
+It is not a new `Tensor` operation, as §6 proposed: the sum, the product and the RMS norm already say it, so every
+backend that has them has writes, and there is nothing new to agree on.
+
+- A write is data: the application (layer), a vector, a strength, an optional `ref_rms`. It reaches a model through
+  `okay_patch.writes` in its config, or `DecoderConfig.writes`; the decoder families only.
+- `ResidualWrite.admit(asked, policy)` returns what the policy lets through and a journal of every write asked.
+- Every write of a layer measures the stream as the layer left it, so their order does not change their scales.
+- Laws held on the reference backend (`ResidualWriteSuite`): no write and a refused write are bit for bit the stream;
+  the sum by hand; the per-position scale by hand; order; a wrong width refused.
+- Narrower than §6: a write reaches every position its layer computes (no chosen position). Not yet run on a real
+  model; E3 and E2 are not measured.

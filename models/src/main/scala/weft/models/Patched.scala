@@ -14,10 +14,14 @@ import weft.*
  *   `layer_scale`  {"<layer>": number}: that layer's (application's) attention and MLP outputs times the number before they join
  *              the residual stream — 0 skips the layer, 1 is as it was; the decoder families (Qwen3, Qwen2, Llama, Mistral, Phi, Gemma, MoE)
  *   `token_bias`  {"<token id>": number}: added to those tokens' logits (last): −20 forbids a token, +3 favours it
+ *   `writes`   [{"layer", "vector", "strength", "ref_rms"}]: added to the residual stream after that layer
+ *              (`ResidualWrite`); the decoder families
  * The family it changes is the config's `model_type` (`LmFamily.builtin`). */
 final case class Patch(eos: Option[Set[Int]], addEos: Set[Int], logitScale: Option[Float],
-    softcap: Option[Float] = None, bias: Map[Int, Float] = Map.empty, layerScale: Map[Int, Float] = Map.empty):
-  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty && softcap.isEmpty && bias.isEmpty && layerScale.isEmpty
+    softcap: Option[Float] = None, bias: Map[Int, Float] = Map.empty, layerScale: Map[Int, Float] = Map.empty,
+    writes: Vector[ResidualWrite] = Vector.empty):
+  def isEmpty: Boolean = eos.isEmpty && addEos.isEmpty && logitScale.isEmpty && softcap.isEmpty && bias.isEmpty && layerScale.isEmpty &&
+    writes.isEmpty
   /** whether the logits are changed (else the model is the family's own) */
   def changesLogits: Boolean = logitScale.isDefined || softcap.isDefined || bias.nonEmpty
 
@@ -31,12 +35,13 @@ object Patch:
     val bias = j.field("token_bias").map(_.record.map((k, v) =>
       k.toIntOption.filter(_ >= 0).getOrElse(throw IllegalArgumentException(s"token_bias names token ids, not $k")) ->
         v.double.toFloat).toMap).getOrElse(Map.empty)
-    val unknown = j.record.map(_._1).filterNot(Set("eos", "add_eos", "logit_scale", "logit_softcap", "token_bias", "layer_scale"))
-    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale, logit_softcap, token_bias, layer_scale — not ${unknown.mkString(", ")}")
+    val unknown = j.record.map(_._1).filterNot(
+      Set("eos", "add_eos", "logit_scale", "logit_softcap", "token_bias", "layer_scale", "writes"))
+    require(unknown.isEmpty, s"a patch says eos, add_eos, logit_scale, logit_softcap, token_bias, layer_scale, writes — not ${unknown.mkString(", ")}")
     val layers = j.field("layer_scale").map(_.record.map((k, v) =>
       k.toIntOption.filter(_ >= 0).getOrElse(throw IllegalArgumentException(s"layer_scale names layers (applications), not $k")) ->
         v.double.toFloat).toMap).getOrElse(Map.empty)
-    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale, cap, bias, layers)
+    Patch(ints("eos"), ints("add_eos").getOrElse(Set.empty), scale, cap, bias, layers, ResidualWrite.parse(j))
 
   /** the patch's changes to the logits `x` [.., vocab]: scale, then the soft cap (c·tanh(x/c) = 2c·σ(2x/c) − c), then the bias */
   def logits[R[_]](p: Patch, x: T)(using In[Tensor, R], In[Throws % ShapeError, R]): T ! R =
