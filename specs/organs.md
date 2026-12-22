@@ -418,10 +418,11 @@ What it says:
   is kept after the model that wrote it is gone: it costs nothing to ask again.
 - **A small oracle is not a gate.** One answered question let 8 wrong programs through of 31.
 - **The author is the limit.** Chains of parents and one inequality are written; what needs two inequalities (full
-  sibling) or negation through a helper mostly is not by 4B (Qwen4-35B writes them, mostly at once). The refusals were Prolog (`\+`, `\=`, `;`, `not (A, B)`),
+  sibling) or negation through a helper mostly is not by 4B (Qwen4-35B writes them, mostly at once). The refusals were
+  Prolog (`\+`, `\=`, `;`, `not (A, B)`),
   unsafe variables, and rules the counterexample did not get the model to mend. A better prompt did not move this.
-- Whether a bigger author does better was not tried
-  (the 35B here is 35 GB of weights on a 36 GB machine).
+- A bigger author does much better: Qwen4-35B wrote 7 of 11 in each run (about 12 minutes a run). Its first runs died
+  of a leak in the MLX backend (hot experts' slot ids kept for good), since fixed.
 
 Against §7's question (readers' failures closed by authored organs): not measured here. The generated questions come
 from a few phrasings, so a cue would close them trivially; okay-desk measured cues authored by 1.7B on natural
