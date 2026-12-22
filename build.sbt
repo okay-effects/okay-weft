@@ -118,7 +118,7 @@ lazy val graphMcp = crossProject(JVMPlatform, NativePlatform).crossType(CrossTyp
   .settings(name := "okay-weft-graph-mcp",
     resolvers ++= Seq("okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
       "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven"),
-    libraryDependencies += "io.github.okay-effects" %%% "okay-mcp" % "0.1.0")
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-mcp" % "0.1.0", munit.value))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 

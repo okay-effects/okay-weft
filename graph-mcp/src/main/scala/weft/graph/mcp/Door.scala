@@ -37,7 +37,13 @@ object Door:
       |Use model nodes to READ the problem and choose or apply a formula; use calc for ALL arithmetic. Statuses: Proved, Refuted (a check
       |said no), Failed (a dependency or the node failed); look into a Failed or doubtful node with graph_recall.""".stripMargin
 
-  val specs: List[ToolSpec] = List(
+  /** THE TOOLS LISTED: the loop's first and alone, the orchestrator before it (graph_*) only with WEFT_DOOR_GRAPH=1 —
+   * an agent offered both called graph_solve and polled graph_status for 30 minutes on a puzzle the loop solves in
+   * one call (okay-orchestra RESULTS "agent-light"). A hidden tool still answers when called by name */
+  def graphShown: Boolean = sys.env.get("WEFT_DOOR_GRAPH").contains("1")
+  def specs: List[ToolSpec] = loopSpecs ++ (if graphShown then graphSpecs else Nil)
+
+  val graphSpecs: List[ToolSpec] = List(
     ToolSpec("graph_info", "How the inference graph works, the plan's JSON format and the rules the engine keeps. Read this once before writing a plan.",
       schema(Vector.empty)),
     ToolSpec("graph_solve", "Hand a problem to the local planner model: it writes a plan, small models and exact tools run it. Returns the answer, " +
@@ -52,10 +58,15 @@ object Door:
       schema(Vector("run"), string("run", "the run id graph_solve or graph_run returned"))),
     ToolSpec("graph_recall", "The whole reasoning of one node of a run, from disk — when a result is doubtful.",
       schema(Vector("run", "node"), string("run", "the run id"), string("node", "the node's id"))),
-    ToolSpec("graph_runs", "The runs kept, the newest first.", schema(Vector.empty)),
-    ToolSpec("loop_solve", "Solve a task by the LOOP: the model writes the task as a typed model, it is validated " +
-      "against the prose, then an exact solver answers (or, for a table, queries run exactly) and checks refute or " +
-      "prove. Best for word problems with numbers, units, tables, programs to trace. Returns the answer, why (proved " +
+    ToolSpec("graph_runs", "The runs kept, the newest first.", schema(Vector.empty)))
+
+  val loopSpecs: List[ToolSpec] = List(
+    ToolSpec("loop_solve", "Solve a task by the LOOP — CALL IT FIRST for any task whose answer is a number, a unit, " +
+      "a count, a value read off a table, a program's output or one choice among options: do not work it out in your " +
+      "head first (an agent's own arithmetic slips; this answer is exact). The model writes the task as a typed " +
+      "model, it is validated against the prose, then an exact solver answers (or, for a table, queries run " +
+      "exactly) and checks refute or prove. Give it the task's whole text as it was asked. Returns the answer, " +
+      "why (proved " +
       "by a solver, or by a model check, said so), the cycles, tokens and the trace's directory; or the run id to " +
       "follow with loop_status. A refusal (state exited) is the loop saying it could not prove an answer: no guess. " +
       "Report the answer and the numbers in `because` as they came back: they are exact; do not recompute or round " +

@@ -38,7 +38,10 @@ Command line: `weft graph solve "<problem>"`, `weft graph plan "<problem>"` (the
 `--tokens N` the budget.
 
 MCP (stdio): register `bin/weft graph mcp` as an MCP server, for example
-`{"command": "/path/to/okay-weft/bin/weft", "args": ["graph", "mcp"]}`. Tools:
+`{"command": "/path/to/okay-weft/bin/weft", "args": ["graph", "mcp"]}`. It lists `loop_solve` and `loop_status`
+alone (call `loop_solve` first for any task with a number or a choice); the orchestrator's `graph_*` tools below are
+listed only with `WEFT_DOOR_GRAPH=1` in the server's environment (offered both, an agent polled `graph_status` for
+30 minutes on a puzzle the loop solves in one call). Tools:
 
 - `graph_info` - how the graph works, the plan's JSON format, the rules the engine keeps. Read it once before writing a plan.
 - `graph_solve {problem, tokens?, wait_seconds?}` - the local planner model writes a plan, the engine runs it. Returns the
