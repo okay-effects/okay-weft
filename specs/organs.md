@@ -203,10 +203,19 @@ subsets (seeds 7, 8, 9; logs run3-seed*.txt):
   questions rather than the 1004 natural ones (calib/pairs.jsonl). Next: the same on the natural 1004; a host of
   another family; and the frame reader (the LoRA reader, whose "core" is not linear).
 
-**On natural questions: not measured yet.** The test is the teacher's 1004 natural pairs (calib/pairs.jsonl:
-en/ru/uk/pl, never trained on), written over the domain tables. The bench has to put those same tables in the prompt
-(`TEACH_DOMAINS=1`), and it refuses a pair whose program names a table that is not there. The runs are queued
-(okay-desk-private/e1b/chain.sh); their numbers go here.
+**On natural questions (measured 2026-12-22; log run9-natural-generated).** The test is the teacher's 1004 natural
+pairs (calib/pairs.jsonl: en/ru/uk/pl, never trained on), over the domain tables they were written for. Training and
+labels are the 1200 generated pairs; the socket's λ is 100. Whole question right:
+
+| reader on B | labels 25 | 50 | 100 | 200 | 400 | all |
+|---|---|---|---|---|---|---|
+| direct | 23.7% | 39.8% | 44.7% | 54.9% | 57.3% | 62.6% |
+| warm start | **37.4%** | **51.6%** | **52.4%** | **59.5%** | **59.5%** | 62.5% |
+
+With no labels on B, the socket alone reads 47.1%, above the core on its own host (41.3%). So the picture of the
+generated questions holds off their distribution: the core moves without labels, a warm start is ahead of direct
+training while labels are few, and with all labels the two are equal. The bar held: wrong among the answered
+1.6–3.4% for a bar chosen at 5%.
 
 ## 10. Design: moving the frame reader (not built)
 
@@ -274,3 +283,24 @@ backend that has them has writes, and there is nothing new to agree on.
   the sum by hand; the per-position scale by hand; order; a wrong width refused.
 - Narrower than §6: a write reaches every position its layer computes (no chosen position). Not yet run on a real
   model; E3 and E2 are not measured.
+
+### E1b measured (2026-12-22): distilling the frame reader's choices, hard labels
+
+The old reader (Qwen3-0.6B, adapter lora-t8-2e-4-s1) reads 2967 natural questions (data-teacher; their gold programs
+unused); its frames become the training texts of a Qwen3-1.7B reader (2958 of them run). The other arm trains the same
+way on the gold frames of the same questions (2884). One epoch, one seed, batches of 8, lr 2e-4. All three measured on
+the same 1004 natural questions, frames scored by running them:
+
+| reader | en (263) | pl (245) | ru (256) | uk (240) | right of 1004 |
+|---|---|---|---|---|---|
+| old, 0.6B | 251 | 198 | 224 | 204 | 877 |
+| 1.7B from the old reader's choices (no labels) | 243 | 192 | 202 | 194 | 831 |
+| 1.7B from the gold frames | 251 | 215 | 237 | 218 | 921 |
+
+- **The reader moves to a new host with no labels, losing 46 of 1004** (877 → 831, 95% of the teacher's level).
+- **Labels beat the teacher:** the labelled 1.7B is 44 above the old reader, the gain of the bigger host
+  (frames.md §5.7), which distillation cannot give: the student learns the teacher's mistakes.
+- So distillation is the way to move a reader when a new host has no labelled data, or must behave like the old one;
+  where labels exist, train on them.
+- Not measured: soft targets (option scores, §10's first arm), a warm start (distil, then the labels), N labels
+  between none and all, more than one seed.

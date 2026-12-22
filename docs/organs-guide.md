@@ -96,7 +96,12 @@ What this gave:
   72.5% on generated questions);
 - **the bar held** in every run on generated questions: chosen at 5%, measured 1.8–4.6%.
 
-These numbers are on generated questions. On questions people wrote they are not measured yet.
+On 1004 questions people wrote (never trained on), with 25 labels: 37.4% right warm-started against 23.7% from
+scratch; with all labels the two are equal (62.5% and 62.6%). The bar held there too (1.6–3.4% for 5%).
+
+**The frame reader** (the best one, a LoRA) also moves, by learning the old reader's choices: with no labels the
+new model kept 831 of 1004 natural questions right against the old reader's 877; trained on labels it reached 921.
+So distil when the new model has no labelled data, and train on labels when it has them.
 
 Today this is a bench, not yet a library: okay-desk `bench/.../SocketTransfer.scala`.
 
@@ -123,7 +128,6 @@ like the ones it was set on, so collect your users' real questions and recalibra
 
 - **The organ contract as code**: one interface for every engine, with the law checked before install. Today each
   application wires its engines itself, in the same pattern.
-- **Moving the best reader** (the frame reader, a LoRA on the model's own head) to a new model. The measurements
-  above are for linear readers. This is the next line of work.
+- **Moving a reader as a library**: today it is two benches. Soft targets and a warm start for the frame reader.
 - **Writing into the model's residual stream** (`Write`) and **organs the model authors itself** (specs/organs.md §6,
   §7 E2–E4).
