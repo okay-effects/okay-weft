@@ -6,7 +6,9 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
 
 - [x] **O1. The contract as code** (module `organs`, §11): a space of meanings + an exact engine + fast handlers,
   checked by law before install; reading through the `Weigh` effect with a bar; calibration; routing. No model. (DONE 2026-12-22)
-- [ ] O1b. A `Weigh` handler on a real model, and real engines (okay-calc, okay-datalog) behind `Organ`.
+- [x] **O1b. A `Weigh` handler on a real model, and real engines** (`organs-model`, `organs-engines`, `organs-bench`,
+  §13, 2026-12-22): under the bar 4B reads 90 (sums) and 72 (kin) of 120 with 4 and 2 wrong; 0.6B untrained is mostly
+  asked.
 - [x] **O2. Moving the frame reader** (§10, E1b): distil the old reader's choices into the new host. Measured
   2026-12-22: 877 (old) → 831 distilled, 921 labelled. Left: soft targets, warm start.
 - [~] **O3. Write into the residual and authored organs** (§6, E2–E4): the write is built (§12, `ResidualWrite`,

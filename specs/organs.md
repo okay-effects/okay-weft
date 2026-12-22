@@ -321,3 +321,37 @@ the same 1004 natural questions, frames scored by running them:
   where labels exist, train on them.
 - Not measured: soft targets (option scores, §10's first arm), a warm start (distil, then the labels), N labels
   between none and all, more than one seed.
+
+## 13. Real engines, read by real models (O1b, measured 2026-12-22)
+
+**Engines** (module `organs-engines`): `Sums` — which operation and on which two numbers of the text, computed by
+okay-calc (exact rationals); `Kin` — which relatives and of whom, derived by okay-datalog from parent facts the model
+never holds.
+
+**The model's part** (module `organs-model`, `ModelWeigh`): the `Weigh` effect as a program over `Tensor`, on any
+`Lm` and backend. An option's score is the mean log-probability of its tokens after the context; the context is fed
+once, every option goes on from that state. Its law is checked on the reference backend against a model small enough
+to count by hand.
+
+**Measure** (`organsBench`, 240 generated questions an organ, en and ru for sums; the bar calibrated at 5% wrong on
+half, 120 read; untouched 4-bit Qwen3, zero-shot, the fields asked one by one):
+
+| model | organ | no bar: right / wrong | under the bar: right / wrong / asked | time, 240 |
+|---|---|---|---|---|
+| 0.6B | sums | 70 / 50 | 19 / 0 / 101 | 12 s |
+| 0.6B | kin | 24 / 96 | 0 / 0 / 120 (no bar holds) | 14 s |
+| 1.7B | sums | 93 / 27 | 53 / 3 / 64 | 28 s |
+| 1.7B | kin | 72 / 48 | 17 / 0 / 103 | 22 s |
+| 4B | sums | 112 / 8 | 90 / 4 / 26 | 70 s |
+| 4B | kin | 96 / 24 | 72 / 2 / 46 | 58 s |
+
+What it says:
+
+- The contract works end to end: a wrong value never comes from the engine; every wrong answer is a wrong reading.
+- The bar turns a poor reader into a silent one, not into a wrong one: 0.6B on kin answers nothing rather than guess.
+- Untrained, the reader decides the size of model needed: 4B reads 80–93%, 0.6B 20–58%. Making 0.6B enough is the
+  training measured in §9–§10 (and okay-desk's), not this contract.
+- Wrong among the answered under the bar: 0–5.4% (1.7B sums 3 of 56, the one above 5%).
+
+Not claimed: the questions are generated from 12 and 10 phrasings, and the calibration and the test share them, so
+the bound says nothing about other phrasings or people's own words. Which phrasings are misread was not looked at.

@@ -19,7 +19,8 @@ the vocabulary is the okay-effects family's (`../okay-effects/CONCEPT.md`).
 
 ## Build and test
 
-- `sbt test` runs everything; modules: `core` (no native code), `mlxBackend`, `models`, `app` (real models; needs the
+- `sbt test` runs everything; modules: `core` (no native code), `mlxBackend`, `models`, `organs`, `organsEngines`, `organsModel`, `organsBench` (specs/organs.md),
+  `app` (real models; needs the
   MLX native libs, `MLX_SCALA_LIB`, and the 4-bit Qwen models in the HuggingFace cache), `inlay`, `llmBridge`.
 - A change to an operation: the reference first, then MLX, and an agreement test in `MlxSuite`.
 - MLX streams belong to the thread that made them: load and run a model on one thread (see `WeftBackend`).

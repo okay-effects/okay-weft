@@ -130,8 +130,11 @@ There, as code:
 - **The organ contract** (`weft.organs`, specs/organs.md §11): laws checked before an organ can be read, the model as
   the `Weigh` effect, the bar, a person's word to resume, routing among organs.
 - **A write into the residual stream** (`weft.models.ResidualWrite`, §12), with a policy and a journal.
+- **The model's part on a real model** (`organs-model`, `ModelWeigh`) and two engines, exact arithmetic and kinship
+  over facts (`organs-engines`), §13. Untouched 4B under the bar answers 94 and 74 of 120 with 4 and 2 wrong; an
+  untouched 0.6B mostly asks.
 
 Not yet:
-- a `Weigh` handler on a real model and real engines behind `Organ`: today each application still wires its own;
+- training that makes a small model enough for a new organ (the readers of §2–§3 are not yet wired to `Weigh`);
 - moving a reader as a library (it is two benches), soft targets and a warm start for the frame reader;
 - a write tried on a real model (E2, E3), and **organs the model authors itself** (E4).

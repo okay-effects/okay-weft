@@ -131,8 +131,42 @@ lazy val organs = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
+/** REAL ENGINES AS ORGANS: exact arithmetic (okay-calc) and kinship over facts (okay-datalog), with their cases */
+lazy val organsEngines = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-engines"))
+  .dependsOn(organs)
+  .settings(name := "okay-weft-organs-engines",
+    resolvers ++= Seq("okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
+      "okay-calc" at "https://okay-effects.github.io/okay-calc/maven",
+      "okay-frames" at "https://okay-effects.github.io/okay-frames/maven"),
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-calc" % "0.1.0",
+      "io.github.okay-effects" %%% "okay-datalog" % "0.1.0", munit.value))
+  .jvmSettings(jvmNative)
+  .nativeSettings(nativeLinking)
+
+/** THE `Weigh` EFFECT ON A MODEL: an organ read by any `Lm` on any backend */
+lazy val organsModel = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-model"))
+  .dependsOn(organs, models)
+  .settings(name := "okay-weft-organs-model",
+    resolvers ++= Seq("okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+      "okay-frames" at "https://okay-effects.github.io/okay-frames/maven"),
+    libraryDependencies += munit.value)
+  .jvmSettings(jvmNative)
+  .nativeSettings(nativeLinking)
+
+/** the organs read by real models on the GPU, counted (a measure, not published) */
+lazy val organsBench = project.in(file("organs-bench")).dependsOn(app.jvm, organsEngines.jvm, organsModel.jvm)
+  .settings(name := "okay-weft-organs-bench", publish / skip := true,
+    resolvers ++= Seq("mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
+      "okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+      "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven",
+      "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
+      "okay-calc" at "https://okay-effects.github.io/okay-calc/maven",
+      "okay-frames" at "https://okay-effects.github.io/okay-frames/maven"))
+  .settings(jvmNative)
+
 lazy val root = (project in file(".")).aggregate(
   ((core.componentProjects ++ mlxBackend.componentProjects ++ models.componentProjects ++ app.componentProjects ++
-    llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects)
-    .map(p => p: ProjectReference) :+ (inlay: ProjectReference)): _*)
+    llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects ++
+    organsEngines.componentProjects ++ organsModel.componentProjects)
+    .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (organsBench: ProjectReference)): _*)
   .settings(publish / skip := true)
