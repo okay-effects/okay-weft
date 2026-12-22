@@ -299,7 +299,7 @@ backend that has them has writes, and there is nothing new to agree on.
 - Laws held on the reference backend (`ResidualWriteSuite`): no write and a refused write are bit for bit the stream;
   the sum by hand; the per-position scale by hand; order; a wrong width refused.
 - Narrower than §6: a write reaches every position its layer computes (no chosen position). The per-position scale
-  has a ceiling, `maxScale` (§14). Run on a real model for E3 (§14); E2 is not measured.
+  has a ceiling, `maxScale` (§14). Run on a real model for E3 (§14) and E2 (§17).
 
 ### E1b measured (2026-12-22): distilling the frame reader's choices, hard labels
 
@@ -457,3 +457,31 @@ Eight relations written by Qwen4-35B (seven by one run, `only child` by the othe
 - **Growth costs coverage under the bar:** one margin for 15 words, calibrated over old and new together, leaves 4B
   answering 12 old questions of 120 where it answered 72. A bar for each word needs more calibration cases than these
   (19 right answers to pass 5% at all). Not solved.
+
+## 17. E2 measured: a result back as tokens, or as a write (2026-12-22, `organsBench` `BackBench`)
+
+The result (one of 24 single-token names) stands in a slot of a sentence. **By tokens** the slot holds the name. **By
+write** it holds the token ` someone`, and the residual of that one position gets after layer L the name's compiled
+vector: the mean difference of the states with the name and with the blank over six training sentences. Read on six
+other sentences: the likeliest of the 24 names next. No change in the core: the slot is fed in a step of its own,
+through a decoder with the write (a state is a value, and the two decoders share it).
+
+| | 1.7B | 4B |
+|---|---|---|
+| nothing (blank, no write) | 6 of 144 (chance) | 6 |
+| by tokens | 136 | 144 |
+| by one write after an early layer (2, 3) | **139** | **144** |
+| the same vector after every layer from there on | 85 | 90 |
+| two names as tokens (` A and B`, both on top) | 121 | 128 |
+| two names as one summed write in one position | 92 | 120 |
+
+- **A compiled vector carries a result as well as the token does**, when it is written once, early. Written again at
+  every later layer it is much worse.
+- On the training sentences layers from 2 to 25 of 28–36 all read 34–36 of 36; only the best was tried on others.
+- **For one value it saves nothing:** the slot is still one position, and feeding it apart is one more pass.
+- **One position holds two values**, unevenly: 4B 120 against 128 by tokens, 1.7B 92 against 121. That is the only
+  case here where B3 spends less than text (one position for three), and the order of the two is lost in the sum.
+- §2's rule stands: the answer does not travel by B3 when it can travel by text. It now has a number.
+
+Not claimed: single-token values from a table compiled beforehand by running the model on each; latency not measured,
+on okay-mlx or elsewhere; three or more values in one position not tried.

@@ -13,7 +13,9 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
   2026-12-22: 877 (old) → 831 distilled, 921 labelled. Left: soft targets, warm start.
 - [~] **O3. Write into the residual** and authored organs (§6, E2–E4): the write is built (§12, `ResidualWrite`,
   laws on the reference backend, 2026-12-22). E3 measured on 1.7B (§14): the scale needed a ceiling; two activation
-  writes do not compose, with it or without. Left: E2 (needs a write at a chosen position).
+  writes do not compose, with it or without.
+- [x] **E2, back by a write** (§17, 2026-12-22): a compiled vector at one position reads as the token does (139/136,
+  144/144 of 144); two values summed into one position 92/121 and 120/128.
 - [x] **E4, authored organs** (§15, 2026-12-22): the model writes Datalog rules, a gate of example families installs
   them. Qwen3.5-4B wrote 3 of 11, Qwen4-35B 7, all right; no wrong program passed four families. Joined to the reader
   (§16). Left: a `none of these` option, a bar that does not fall with the number of words.
