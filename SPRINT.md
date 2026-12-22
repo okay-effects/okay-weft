@@ -188,9 +188,10 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
 
 - [x] **Exact numbers passed on**: `loop_solve`'s description tells the agent to report the answer and `because` as
   they came back, not recomputed. Checked live once (an NPV through `opencode run`).
-- [ ] **Measured through an agent**: okay-orchestra tasks (tasks1 + s12b samples) asked through `opencode run` with the
-  weft-graph door: how often the agent calls `loop_solve` by itself, whether its final text keeps the loop's answer,
-  wall time split agent vs loop. Done when: a table in okay-orchestra/RESULTS.md.
+- [x] **Measured through an agent** (DONE 2026-12-22, okay-orchestra 7558f1c, RESULTS.md "agent"): the 13 L2 tasks
+  of tasks1 + one s12b through `opencode run` (Agent.scala, Compare.scala): the agent called `loop_solve` by itself on
+  1 of 14 (and kept the loop's right answer there); right 10/13 against plain CoT 11/13 and the loop alone 12/13 — its
+  misses its own arithmetic in short replies; 44–159 s a task, 813 s with the loop (503 s inside it).
 - [ ] **A light agent for "solve and answer"**: the cost is the agent's 17k-token prompt, not the loop. Measure the same
   tasks through okay-agent (short prompt) or a `weft solve` front with the door's tools only. Done when: the same
   table's wall time column for it.
