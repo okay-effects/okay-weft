@@ -256,3 +256,33 @@ socket is fitted and tuned without labels, the labels that exist refine the core
 Next: labels from natural pairs (data-teacher/pairs.jsonl,
 2967) instead of generated ones. Then the frame reader, whose core is a LoRA, where a socket has to be something
 other than a linear map of states.
+
+## 10. Design: moving the frame reader (not built)
+
+The frame reader (okay-desk frames.md §5.13) is a LoRA on the host's own layers. It scores a frame's options with
+the host's language-model head, and it is the best reader there is: about 92% of the 1004 natural questions. Its
+core is not a linear map of states, so §9's socket does not apply directly. Three ways:
+
+| way | what moves | labels | expected cost |
+|---|---|---|---|
+| **a. distil the choices** | the old reader's decisions on unlabelled questions: its option scores per hole become soft targets for a LoRA on the new host | none (the old reader is the teacher); the few labels refine | one pass of the old reader + LoRA training on the new host |
+| b. map the adapter | ΔW = B·A of each adapted layer, carried through per-layer sockets fitted on states (input and output side) | none | per-layer sockets on both sides; dimensions differ (1024 → 2048); untested whether a LoRA survives it |
+| c. a socket into the old reader | the new host's states mapped into the old host's at the adapted layer, the old LoRA and head run on top | none | runs two models' parts at reading time: no gain in size or speed |
+
+Chosen: **a**, the socket in the space of choices rather than of states. It is the analogue of §9 one level up: the
+core is what the old reader decides, and the socket is what makes the new host decide the same. It needs no
+labels, it keeps the frame (the options are the space's, not the host's), and it follows the rule in okay-desk
+guarantees.md ("distil on choices, not states"). It inherits the old reader's ceiling, as §9's socket did, so the
+labels that exist are then used to refine it: the warm start of §9.
+
+Experiment E1b:
+- old reader: round-5 or tries-of-8 frame reader on Qwen3-0.6B;
+- new host: Qwen3-1.7B;
+- arms: LoRA on 1.7B trained (i) from N labels alone, (ii) on the old reader's scores for unlabelled questions,
+  (iii) as (ii) and then the N labels;
+- N in 0, 25, 100, 400, all;
+- measured on the 1004 natural questions: right / asked / wrong at a calibrated bar, against the old reader's own.
+
+Tools that exist: `Lora.stepTree` and `Lora.stepChoices` in mlx-scala (a listwise loss on options, which collapsed
+alone in frames.md §5.12, so it must go beside the generative loss), `MlxReading.scoreTree` for the old reader's
+scores, `FrameData` for the training mix.
