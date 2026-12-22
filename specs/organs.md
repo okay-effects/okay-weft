@@ -600,3 +600,26 @@ the numbers compare directly (`ORGANS_LINES=off` gives the words alone). Right /
 
 Not claimed: the lines were written knowing which words were confused; the test's phrasings are few; one wording of
 the lines was tried.
+
+## 21. A second wording of the lines (2026-12-22, `OpenBench`, Qwen3-4B)
+
+§20's lines were written once. A second wording stated the edges of the confused words instead of their bodies:
+`siblings` "a brother or sister: shares at least one parent (a half sibling counts too)", `grandparents` "... - not
+great-grandparents", `other` "none of the listed relations exactly - a kin relation they do not name, or a narrower
+one than a word means (one side of the family, exactly both parents or exactly one, the eldest only)". The same organ
+(`grown-qwen4.dl`), questions, seeds and calibration as §20. Right / wrong, first wording → second:
+
+| Qwen3-4B | first | second |
+|---|---|---|
+| before growth, no bar: of 56 | 42 / 1 | 36 / 2 |
+| before growth, unoffered read wrongly, no bar: of 64 | 39 | 28 |
+| before growth, 96 a word far+near, unoffered read wrongly | 16 | 11 |
+| after growth, no bar: old 56 | 26 / 0 | 21 / 0 |
+| after growth, no bar: new 64 | 37 / 10 | 34 / 10 |
+| after growth, 96 a word far: old + new of 120 | 55 | 48 |
+| words with a bar | 13 of 15 | 12 of 15 |
+
+- The second wording closes more of the near outside before growth (39 → 28 with no bar, 16 → 11 under the bars),
+  and answers LESS after growth (55 → 48 of 120 under the bars; none wrong in either). Under the bars, where an
+  answer is promised, the first wording is kept - the file is as §20 left it.
+- Not claimed: the first run was in another checkout of the same sources; one seed; 3.5-4B was not run for the second.
