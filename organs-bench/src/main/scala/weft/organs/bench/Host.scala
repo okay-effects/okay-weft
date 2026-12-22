@@ -31,9 +31,14 @@ final class Host(val repo: String):
 
   private def message(role: String, content: String) = Json.obj("role" -> Json.Str(role), "content" -> Json.Str(content))
 
-  def context(task: String)(text: String, chosen: Vector[Choice], hole: Hole): Vector[Int] =
+  /** `lines`: what an option means; a hole whose options have lines lists one a line */
+  def context(task: String, lines: Map[String, String] = Map.empty)(
+      text: String, chosen: Vector[Choice], hole: Hole): Vector[Int] =
+    val options =
+      if !hole.options.exists(lines.contains) then s"Options: ${hole.options.mkString(", ")}"
+      else hole.options.map(o => lines.get(o).fold(s"- $o")(l => s"- $o: $l")).mkString("Options:\n", "\n", "")
     val before = chosen.map(c => s"${c.hole}: ${c.option}\n").mkString
-    val user = s"$task\nQuestion: $text\n${before}Field: ${hole.name}\nOptions: ${hole.options.mkString(", ")}\n" +
+    val user = s"$task\nQuestion: $text\n${before}Field: ${hole.name}\n$options\n" +
       "Answer with one option and nothing else."
     chat.prompt(Vector(message("system", "You read a question's meaning one field at a time."),
       message("user", user)), Nil, Map("enable_thinking" -> false)).toVector

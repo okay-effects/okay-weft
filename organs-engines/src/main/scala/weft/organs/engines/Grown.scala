@@ -44,6 +44,20 @@ object Grown:
     Organ("kin", s"1+${learned.size}", Kin.meanings(Kin.relations ++ learned.map(_.relation.words), open),
       answer(learned))
 
+  /** the lines of the relations an author may add, by their reader's words; with `Kin`'s own */
+  val lines: Map[String, String] = Kin.lines ++ Map(
+    "great-grandparents" -> "the parents of the grandparents, three generations up",
+    "co-parents" -> "the other mother or father of the person's children",
+    "full siblings" -> "only those with both parents the same as the person",
+    "half siblings" -> "only those with exactly one parent the same as the person",
+    "uncles and aunts" -> "the brothers and sisters of the person's parents",
+    "cousins" -> "the children of the person's uncles and aunts",
+    "step-parents" -> "a partner of the person's parent who is not the person's own parent",
+    "parents-in-law" -> "the parents of the person's partner",
+    "childless descendants" -> "only the descendants who have no children",
+    "founding ancestors" -> "only the ancestors whose own parents are unknown",
+    "only children" -> "a child of the person who has no brothers or sisters")
+
   /** how a person asks for each relation an author may add */
   private val phrasings: Map[String, Vector[String]] = Map(
     "great_grandparent" -> Vector("Who are {x}'s great-grandmother and great-grandfather?", "Кто прадеды? Речь о {x}."),

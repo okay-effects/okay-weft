@@ -574,3 +574,29 @@ Not claimed: the calibration's extra phrasings are not the test's; the test's ph
 
 What the errors ask for, not tried: a line of meaning beside each option in the prompt (the words alone do not say
 "both parents" or which way "ancestors" goes).
+
+## 20. A line of meaning beside each word (2026-12-22: `Kin.lines`, `Grown.lines`)
+
+The prompt of a field lists one option a line, «word: what it means», where the word has a line. The lines are
+definitions written after §19's errors were seen; they quote no question. Questions, calibration and seed are §19's, so
+the numbers compare directly (`ORGANS_LINES=off` gives the words alone). Right / wrong, words alone → with lines:
+
+| | 4B | 3.5-4B |
+|---|---|---|
+| after growth, under bars (96 a word, far): of 120 | 46 / 1 → **55 / 0** | 66 / 1 → **85 / 1** |
+| after growth, no bar: old 56 | 35 / 9 → 26 / 0 | 35 / 9 → 31 / 11 |
+| after growth, no bar: new 64 | 32 / 19 → 37 / 10 | 46 / 17 → 55 / 9 |
+| before growth, no bar: old 56 | 35 / 16 → 42 / 1 | 39 / 5 → 33 / 12 |
+| before growth, unoffered read wrongly, no bar: of 64 | 43 → 39 | 37 → 26 |
+| the same under bars (96 a word, far + near) | 5 → **16** | 26 → 12 |
+
+- **Under the bars, where an answer is promised, both readers answer more and no worse**: +9 and +19 of 120.
+- **The direction errors are gone on 4B** (ancestors ↔ descendants, grandchildren → grandparents). On 3.5-4B
+  ancestors → descendants is still there with no bar, and one new confusion came: siblings → full siblings.
+- **The broader word for an unoffered narrower one stays**: a line for `siblings` does not tell the reader that the
+  question's «both parents» is not offered. 4B under bars lets more of them through than before (5 → 16).
+- With no bar the lines are not a gain everywhere (4B old 35 → 26 after growth, 3.5-4B old 39 → 33 before).
+- A reading takes 1.3–2 times as long (a longer prompt).
+
+Not claimed: the lines were written knowing which words were confused; the test's phrasings are few; one wording of
+the lines was tried.

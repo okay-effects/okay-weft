@@ -53,3 +53,8 @@ class AuthoringSuite extends munit.FunSuite:
       case other => fail(other.toString)
     assert(weft.organs.Installed.install(organ, Grown.cases(back, 20, 1) ++ Kin.cases(40, 1), Seq("en")).isRight)
   }
+
+  test("every word a reader may be offered has its line") {
+    val words = Kin.relations ++ relations.map(_.words) :+ weft.organs.Read.other
+    assertEquals(words.filterNot(Grown.lines.contains), Vector.empty[String])
+  }

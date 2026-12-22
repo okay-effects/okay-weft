@@ -50,6 +50,18 @@ object Kin:
       case s"the $relation of $person" if words.contains(relation) => Some(Term(relation, person))
       case _ => None
 
+  /** WHAT EACH WORD MEANS, a line a reader is shown beside it: a word alone does not say «both parents», nor which way
+   * «ancestors» goes (specs/organs.md §20) */
+  val lines: Map[String, String] = Map(
+    "parents" -> "the mother and father of the person",
+    "children" -> "the sons and daughters of the person",
+    "grandparents" -> "the parents of the person's parents, two generations up",
+    "grandchildren" -> "the children of the person's children, two generations down",
+    "siblings" -> "anyone who has at least one parent the same as the person",
+    "ancestors" -> "everyone earlier in the line, up from the person: parents, their parents and so on",
+    "descendants" -> "everyone later in the line, down from the person: children, their children and so on",
+    Read.other -> "none of the other options")
+
   /** the names X with `relation(X, person)`, sorted */
   def answer(f: Family, t: Term): Either[String, Vector[String]] =
     Eval.run(rules, f.map((parent, child) => Fact("parent", Vector(parent, child))))

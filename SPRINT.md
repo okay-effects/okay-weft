@@ -20,7 +20,8 @@ Plan and measures: specs/organs.md. In order; a heavy model job only when no oth
   them. Qwen3.5-4B wrote 3 of 11, Qwen4-35B 7, all right; no wrong program passed four families. Joined to the reader
   (§16). `other` and a bar per word (§18): no wrong answer on far outside questions, 14–19 of 64 on near ones; coverage
   after growth 34–48 of 112 instead of 0–8. §19: with more calibration 46–66 of 120; the errors are the broader word
-  for a narrower relation, and direction turned round. Left: a line of meaning beside each option.
+  for a narrower relation, and direction turned round. §20: a line of meaning beside each word: under bars 55 and 85
+  of 120 (from 46 and 66). Left: a broader word taken for an unoffered narrower one.
 
 ## Now: memory and native (opened 2026-12-09, the owner: "the memory ceiling, cold prefixes to disk, programs as data;
 ## the rest into the sprint and the backlog")

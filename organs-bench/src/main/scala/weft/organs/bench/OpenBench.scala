@@ -19,6 +19,8 @@ import java.nio.file.{Files, Path}
   val (learned, refused) = Grown.load(Files.readString(Path.of(file)))
   require(refused.isEmpty, refused.mkString("; "))
   val eps = sys.env.get("ORGANS_EPS").flatMap(_.toDoubleOption).getOrElse(0.05)
+  // ORGANS_LINES=off: the words alone, as §18–§19 read them
+  val lines = if sys.env.get("ORGANS_LINES").contains("off") then Map.empty[String, String] else Grown.lines
 
   val names = Vector("Anna", "Boris", "Vera", "Gleb", "Dina", "Egor", "Ivan", "Olga", "Petr", "Maria", "John", "David",
     "Sarah", "Michael", "Laura", "James", "Emma", "Daniel", "Linda", "Robert", "Alice", "George", "Helen", "Kevin",
@@ -102,7 +104,7 @@ import java.nio.file.{Files, Path}
       val seen = scala.collection.mutable.Map.empty[String, Option[(String, Double, Kin.Term)]]
       def read(text: String, asked: String, meant: Option[Kin.Term]): Option[Got] =
         seen.getOrElseUpdate(text, host.on(ModelWeigh[host.App, host.Below, Reply[Kin.Family, Kin.Term, Vector[String]]](
-          host.lm)(host.context(task), host.option)(
+          host.lm)(host.context(task, lines), host.option)(
           Read[Kin.Family, Kin.Term, Vector[String], host.App](installed, family, text, Bar.none, "en"))) match
             case Reply.Answered(t, _, _, trace) => Some((trace.chosen.head.option, trace.least, t))
             case _ => None).map((word, least, term) => Got(asked, word, least, meant.contains(term)))

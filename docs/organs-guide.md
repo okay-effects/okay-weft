@@ -127,6 +127,7 @@ like the ones it was set on, so collect your users' real questions and recalibra
 ## 7. What is there, and what is not yet
 
 There, as code:
+- **Give each word a line of meaning** in the prompt (§20, `Kin.lines`): more answers under the bar at the same errors.
 - **The way out of a space** (`Read.other`) and a **bar for each word** (`Bar.perWord`), §18: use both for an organ
   people may ask anything.
 - **The organ contract** (`weft.organs`, specs/organs.md §11): laws checked before an organ can be read, the model as
