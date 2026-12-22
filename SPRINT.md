@@ -199,10 +199,16 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
   by itself on 10 of 14 against opencode's 1 — the short prompt is what makes an agent use the loop. The guess "the
   cost is the prompt" was half right: wall a task median 116 s against 121 s, the loop itself (plan + run on Qwen4)
   60–250 s; one run lost 2047 s calling `graph_solve` and polling `graph_status`.
-- [ ] **The door says when, and hides the old one**: `graph_solve`/`graph_status` (the orchestrator before the loop)
-  cost the light agent 30 min on assignment; the door's description to name `loop_solve` as THE tool for a task with
-  a number or a choice, the older tools behind a flag. Done when: the 14 through okay-agent with no `graph_solve`
-  call, and opencode calls the loop on more than 1 of 14.
+- [~] **The door says when, and hides the old one** (0e93159, okay-orchestra 7ddc7c4 "agent-door2"): the door lists
+  the loop's tools alone (`graph_*` with WEFT_DOOR_GRAPH=1), `loop_solve` says call it first. okay-agent: 12/13, the
+  loop on 13 of 14, no `graph_solve`, ~65 s a task — DONE for it. opencode: 0 of 13, 9/13 — the description does not
+  move it; its 13k-token coding prompt wins.
+- [ ] **opencode puts the loop in its way**: an opencode agent of its own (`agent` in opencode.json: a short prompt
+  "a task with a number or a choice goes to loop_solve first; a refusal is said, not guessed", the door's tools and
+  little else), asked with `opencode run --agent solve`. Done when: the 13 L2 through it, the loop called on most.
+- [ ] **A refusal is said, not guessed**: okay-agent got `exited` from the loop on assignment and guessed (wrong).
+  The door's result for a refusal to carry an instruction ("tell the user it could not be proved; do not answer"),
+  measured on assignment.
 
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
