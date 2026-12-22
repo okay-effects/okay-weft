@@ -93,10 +93,10 @@ What this gave:
 - with **25 labels**, 46.8% of questions read fully right, against 21.7% when trained from scratch; trained from
   scratch, the new model needs about 200 labels to get there;
 - with **all labels**, the warm-started reader was still at or above the one trained from scratch (75.3% against
-  72.5% on generated questions, equal on natural ones);
-- with **few labels from another distribution**, it does not collapse: from scratch, a reader fell to 0.8% and
-  11.1% in single runs, and started from the core it stayed at 17–38%;
-- **the bar held** in every run: chosen at 5%, measured 1.6–4.6%.
+  72.5% on generated questions);
+- **the bar held** in every run on generated questions: chosen at 5%, measured 1.8–4.6%.
+
+These numbers are on generated questions. On questions people wrote they are not measured yet.
 
 Today this is a bench, not yet a library: okay-desk `bench/.../SocketTransfer.scala`.
 
