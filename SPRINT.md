@@ -194,9 +194,15 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
   of tasks1 + one s12b through `opencode run` (Agent.scala, Compare.scala): the agent called `loop_solve` by itself on
   1 of 14 (and kept the loop's right answer there); right 10/13 against plain CoT 11/13 and the loop alone 12/13 — its
   misses its own arithmetic in short replies; 44–159 s a task, 813 s with the loop (503 s inside it).
-- [ ] **A light agent for "solve and answer"**: the cost is the agent's 17k-token prompt, not the loop. Measure the same
-  tasks through okay-agent (short prompt) or a `weft solve` front with the door's tools only. Done when: the same
-  table's wall time column for it.
+- [x] **A light agent for "solve and answer"** (DONE 2026-12-22, okay-orchestra 0310dde, RESULTS.md "agent-light"):
+  the same 14 through okay-agent (1.9k-token prompt, the same door): 11/13 (12 in substance), `loop_solve` called
+  by itself on 10 of 14 against opencode's 1 — the short prompt is what makes an agent use the loop. The guess "the
+  cost is the prompt" was half right: wall a task median 116 s against 121 s, the loop itself (plan + run on Qwen4)
+  60–250 s; one run lost 2047 s calling `graph_solve` and polling `graph_status`.
+- [ ] **The door says when, and hides the old one**: `graph_solve`/`graph_status` (the orchestrator before the loop)
+  cost the light agent 30 min on assignment; the door's description to name `loop_solve` as THE tool for a task with
+  a number or a choice, the older tools behind a flag. Done when: the 14 through okay-agent with no `graph_solve`
+  call, and opencode calls the loop on more than 1 of 14.
 
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
