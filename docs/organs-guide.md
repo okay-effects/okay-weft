@@ -124,10 +124,14 @@ E1_NATURAL=<test pairs.jsonl> E1_LAMBDA=100 E1_WARM_STEPS=300 \
 What cannot be promised: that a question unlike anything calibrated is read right. The bar is valid for questions
 like the ones it was set on, so collect your users' real questions and recalibrate from them.
 
-## 7. Not built yet
+## 7. What is there, and what is not yet
 
-- **The organ contract as code**: one interface for every engine, with the law checked before install. Today each
-  application wires its engines itself, in the same pattern.
-- **Moving a reader as a library**: today it is two benches. Soft targets and a warm start for the frame reader.
-- **Writing into the model's residual stream** (`Write`) and **organs the model authors itself** (specs/organs.md §6,
-  §7 E2–E4).
+There, as code:
+- **The organ contract** (`weft.organs`, specs/organs.md §11): laws checked before an organ can be read, the model as
+  the `Weigh` effect, the bar, a person's word to resume, routing among organs.
+- **A write into the residual stream** (`weft.models.ResidualWrite`, §12), with a policy and a journal.
+
+Not yet:
+- a `Weigh` handler on a real model and real engines behind `Organ`: today each application still wires its own;
+- moving a reader as a library (it is two benches), soft targets and a warm start for the frame reader;
+- a write tried on a real model (E2, E3), and **organs the model authors itself** (E4).
