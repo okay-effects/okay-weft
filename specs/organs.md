@@ -217,6 +217,23 @@ generated questions holds off their distribution: the core moves without labels,
 training while labels are few, and with all labels the two are equal. The bar held: wrong among the answered
 1.6–3.4% for a bar chosen at 5%.
 
+**Natural labels** (run9-natural-teacher: the 2967 natural pairs of data-teacher as training and labels, the same 1004
+as the test, λ = 100):
+
+| reader on B | labels 25 | 50 | 100 | 200 | 400 | all |
+|---|---|---|---|---|---|---|
+| direct | 29.1% | 41.7% | 58.1% | 67.3% | 73.2% | 77.4% |
+| warm start | **56.1%** | **58.8%** | **67.1%** | **72.1%** | **74.7%** | **78.5%** |
+
+The core reads 60.1% on its own host, the socket alone 66.3% on B. The warm start is ahead at every N, as on
+generated questions. Training data of the users' own kind matters more than anything here: the core goes from 41.3%
+to 60.1%.
+
+**λ without labels, confirmed** (run10): a socket fitted on the generated questions, its error on 502 unlabelled
+natural questions lowest at λ = 30 (0.504, against 0.52 at 10 and 100), where reading is also best (47.2%; 46.0% at
+10, 46.4% at 100). The error is a criterion only for a socket that was not fitted on the pool: with the pool in the
+fit it is small whatever the λ.
+
 ## 10. Design: moving the frame reader (not built)
 
 The frame reader (okay-desk frames.md §5.13) is a LoRA on the host's own layers. It scores a frame's options with
