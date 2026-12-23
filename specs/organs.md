@@ -667,3 +667,29 @@ the asked person. These changes were made after seeing the failures.
 Not claimed: the asker's examples come from the reference rules, so this shows the loop with a perfect asker; the
 phrasings the new words are calibrated on were written by hand, a product would have to collect them; one run, one
 author.
+
+## 23. The door: any agent, through the gateway (2026-12-23)
+
+`organs-door` (`weft.organs.door`) is the organs as tools. The agent gives the facts with each question; no model holds
+them and none writes an answer.
+
+| tool | what it does |
+|---|---|
+| `organ_ask` | a question + facts → `answered` (with `understood`, the meaning said back), `unsure` or `not_understood` |
+| `organ_list` | the domains, the predicates of their facts, their relations |
+| `organ_define` | a domain over the agent's own predicates, with relations as rules for `rel(X, Y)` |
+| `organ_grow` | a question not understood + examples → an author writes rules; installed only if they give the examples |
+| `organ_calibrate` | cases of known meaning → a bar for each word, tied to the reader that scored them |
+
+A domain is a file `~/.cache/weft/organs/<name>.json` (`WEFT_ORGANS_DIR`); `family` is built in. The models are two
+functions (`Models.score`, `Models.write`), so the door is tested without one (`DoorSuite`). okay-mlx gives them and
+serves the tools on its `/mcp`: the reader is Qwen3.5-4B, the author the model loaded.
+
+Seen live (okay-mlx on a test port, the reader 3.5-4B, uncalibrated; a smoke run, not a measure):
+- `family`, 6 questions: 3 right (one in Russian), 2 of relations it has not said so, 1 read wrongly («who is Egor
+  descended from» → descendants, margin 0.21; `understood` shows it).
+- A domain defined with the words `reports` and `managers` was read as `other` for every question; with `direct
+  reports`, `boss`, `colleagues`: 5 of 5 right, a near word («peers») and a foreign one («salary») not understood.
+  **The words of a domain are part of its quality.**
+- `organ_grow` with the 4B as author refused both relations tried: its rules did not give the examples, and nothing was
+  installed. §22's growth was with Qwen4-35B as author.

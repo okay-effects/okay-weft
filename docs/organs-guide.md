@@ -148,3 +148,19 @@ Not yet:
 - a result brought back by a write is measured (§17): as good as the token for one value, which saves nothing. Organs the model authors itself work as a loop (E4, §15) but a 4B model
   writes the simple ones (3 of 11), Qwen4-35B 7. A write was tried on a real
   model (E3, §14): it switches a mode weakly, and two writes do not combine — use a prompt for modes.
+
+## 8. From any agent (through okay-mlx)
+
+The gateway serves the organs on `http://127.0.0.1:8090/mcp`. Add it to the agent once:
+
+    opencode:     "mcp": { "okay-mlx": { "type": "remote", "url": "http://127.0.0.1:8090/mcp" } }
+    Claude Code:  claude mcp add --transport http okay-mlx http://127.0.0.1:8090/mcp
+
+Then the agent has `organ_ask`, `organ_list`, `organ_define`, `organ_grow`, `organ_calibrate` (specs/organs.md §23).
+For your own data: `organ_define` once (your predicates and the relations, named by the nouns people say), then
+`organ_ask` with the facts. Read `understood` before using an answer: without `organ_calibrate` the reader can pick the
+wrong relation.
+
+    organ_ask {"organ":"family","question":"Who are the grandchildren of Olga?",
+               "facts":[["parent","Olga","Anna"],["parent","Anna","Vera"]]}
+    → {"state":"answered","understood":"the grandchildren of Olga","answer":["Vera"], …}

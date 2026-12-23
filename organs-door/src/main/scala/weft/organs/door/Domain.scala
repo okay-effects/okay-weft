@@ -15,7 +15,7 @@ final case class Relation(word: String, line: String, rules: String, examples: V
 /** A DOMAIN (specs/organs.md §23): the predicates its facts are told in, the relations asked of them, and a bar for
  * each word once calibrated. The facts themselves come with every question: the domain holds none */
 final case class Domain(name: String, about: String, base: Vector[(String, String)], relations: Vector[Relation],
-    bar: Map[String, Double] = Map.empty):
+    bar: Map[String, Double] = Map.empty, reader: String = ""):
   def words: Vector[String] = relations.map(_.word)
 
 object Domain:
@@ -80,7 +80,7 @@ object Domain:
 
   def json(d: Domain): Json = Json.obj("name" -> Str(d.name), "about" -> Str(d.about),
     "base" -> Obj(d.base.map((p, line) => p -> Str(line))),
-    "relations" -> Arr(d.relations.map(r => Json.obj("word" -> Str(r.word), "meaning" -> Str(r.line),
+    "reader" -> Str(d.reader), "relations" -> Arr(d.relations.map(r => Json.obj("word" -> Str(r.word), "meaning" -> Str(r.line),
       "rules" -> Str(r.rules), "examples" -> Arr(r.examples.map(e => Json.obj("facts" -> triples(e.facts),
         "of" -> Str(e.of), "expected" -> strings(e.expected))))))),
     "bar" -> Obj(d.bar.toVector.sortBy(_._1).map((w, m) => w -> (if m.isInfinite then Str("never") else Json.Num(m)))))
@@ -96,7 +96,7 @@ object Domain:
       case (w, Json.Num(m)) => w -> m.toDouble
       case (w, Str("never")) => w -> Double.PositiveInfinity
     }.toMap }
-    relations.map(Domain(text(j, "name"), text(j, "about"), base.getOrElse(Vector.empty), _, bar.getOrElse(Map.empty)))
+    relations.map(Domain(text(j, "name"), text(j, "about"), base.getOrElse(Vector.empty), _, bar.getOrElse(Map.empty), text(j, "reader")))
 
   /** the domain there from the start: a family told as who is whose parent */
   val family: Domain =

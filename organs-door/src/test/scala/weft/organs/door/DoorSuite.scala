@@ -8,6 +8,7 @@ class DoorSuite extends munit.FunSuite:
   /** a reader that takes the option the question says, else `other`; an author that says what it is told */
   private final class Fake(answers: Vector[String]) extends Models:
     var written = 0
+    def reader = "fake"
     def score(messages: Vector[Json], options: Vector[String]): Vector[Double] =
       val text = messages.last.field("content").map(_.string).getOrElse("")
       val question = text.linesIterator.find(_.startsWith("Question: ")).get.drop(10).toLowerCase

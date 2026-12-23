@@ -14,6 +14,8 @@ import java.nio.file.{Files, Path}
 trait Models:
   def score(messages: Vector[Json], options: Vector[String]): Vector[Double]
   def write(messages: Vector[Json], attempt: Int): String
+  /** the model that scored last: a bar is fitted on one reader and says nothing of another */
+  def reader: String
 
 /**
  * THE ORGANS AS TOOLS FOR AN AGENT (specs/organs.md §23): the agent gives facts and a question; a model reads which
@@ -50,10 +52,10 @@ final class Door(dir: Path, models: Models):
   def call(name: String, args: Json): (String, Boolean) =
     val got = try name match
       case "organ_list" => list(args)
-      case "organ_define" => synchronized(define(args))
+      case "organ_define" => Door.synchronized(define(args))
       case "organ_ask" => ask(args)
-      case "organ_grow" => synchronized(grow(args))
-      case "organ_calibrate" => synchronized(calibrate(args))
+      case "organ_grow" => Door.synchronized(grow(args))
+      case "organ_calibrate" => Door.synchronized(calibrate(args))
       case other => Left(s"unknown tool: $other")
     catch case e: Exception => Left(s"$name failed: ${e.getMessage}")
     got.fold(why => (why, true), j => (j.render, false))
@@ -134,7 +136,7 @@ final class Door(dir: Path, models: Models):
         s"${before}Field: ${hole.name}\n$options\nAnswer with one option and nothing else."))
 
   /** the reply, and the two likeliest relations with how far apart they were */
-  private def reading(d: Domain, facts: Vector[Triple], question: String, bar: Bar)
+  private def reading(d: Domain, facts: Vector[Triple], question: String)
       : Either[String, (Reply[Vector[Triple], Term, Vector[String]], Vector[String])] =
     val engine = (f: Vector[Triple], t: Term) => Domain.solve(d, t.relation, f, t.person)
     // the laws of the space, on a case of its own
@@ -149,7 +151,7 @@ final class Door(dir: Path, models: Models):
           if hole.name == "relation" then ranked = hole.options.zip(scores).sortBy(-_._2).map(_._1)
           scores
         val reply = run(Weigh.handler(weigher)(
-          Read[Vector[Triple], Term, Vector[String], Weigh](installed, facts, question, bar, "en")))
+          Read[Vector[Triple], Term, Vector[String], Weigh](installed, facts, question, Bar.none, "en")))
         (reply, ranked.take(2))
       }
 
@@ -161,21 +163,24 @@ final class Door(dir: Path, models: Models):
       _ <- Either.cond(d.relations.nonEmpty, (), s"`${d.name}` has no relation yet: organ_define or organ_grow")
       _ <- facts.find(f => !d.base.exists(_._1 == f.predicate)).toLeft(()).left.map(f =>
         s"`${d.name}` has no predicate `${f.predicate}`: its facts are ${d.base.map(_._1).mkString(", ")}")
-      bar = if d.bar.isEmpty then Bar.none else Bar(Double.PositiveInfinity, d.bar)
       _ <- Either.cond(named(facts, question).nonEmpty, (),
         "no name of the facts is in the question: name who it is about as the facts do")
-      got <- reading(d, facts, question, bar)
+      got <- reading(d, facts, question)
     yield
       val (reply, ranked) = got
+      val calibrated = d.bar.nonEmpty && d.reader == models.reader
+      val barred = Bar(Double.PositiveInfinity, d.bar)
       def margin(x: Double) = if x.isInfinite then Str("forced") else Json.Num(math.rint(x * 100) / 100)
+      def unsure(trace: weft.organs.Trace) = Json.obj("state" -> Str("unsure"), "candidates" -> Arr(ranked.map(Str(_))),
+        "margin" -> margin(trace.least),
+        "say" -> Str("The reader is not sure what was asked. Ask the person, or say it in other words."))
       reply match
+        case Reply.Answered(_, _, _, trace) if calibrated && !barred.passes(trace.chosen, trace.least) => unsure(trace)
         case Reply.Answered(term, said, value, trace) => Json.obj("state" -> Str("answered"),
           "understood" -> Str(said), "answer" -> Arr(value.map(Str(_))), "margin" -> margin(trace.least),
-          "calibrated" -> Json.Bool(d.bar.nonEmpty), "say" -> Str("The answer is exact for `understood`. Check " +
+          "calibrated" -> Json.Bool(calibrated), "reader" -> Str(models.reader), "say" -> Str("The answer is exact for `understood`. Check " +
             "that `understood` is what was asked; if not, do not use the answer."))
-        case Reply.Asked(_, hole, trace) => Json.obj("state" -> Str("unsure"), "field" -> Str(hole.name),
-          "candidates" -> Arr(ranked.map(Str(_))), "margin" -> margin(trace.margins.lastOption.getOrElse(0.0)),
-          "say" -> Str("The reader is not sure what was asked. Ask the person, or say it in other words."))
+        case Reply.Asked(_, _, trace) => unsure(trace)
         case Reply.Unread(why, _) => Json.obj("state" -> Str("not_understood"), "why" -> Str(why),
           "say" -> Str("No relation of this organ is what was asked. Do not answer it from the organ. organ_grow " +
             "adds the relation from examples of what it holds."))
@@ -193,7 +198,8 @@ final class Door(dir: Path, models: Models):
        |Otherwise define the ONE new relation the question asks for, in exactly this form:
        |name: a short plural English name, not one of the list
        |meaning: one line saying who is meant; call the asker's subject `the person`, never by name
-       |then Datalog rules for the predicate rel(X, Y), which holds when X is such a relative of Y.
+       |then Datalog rules for the predicate rel(X, Y). Mind the direction: Y is the one the question names, X is one of
+       |the answers. rel(X, Y) holds exactly when X is one of what the question asks about Y.
        |This is Datalog, not Prolog: head :- body. Variables start with a capital letter. `not` takes exactly one atom,
        |as in `not p(X)`; `A != B` compares. To negate a combination, define a helper predicate and negate it. Every
        |variable of a head, of a `not` and of a `!=` must appear in a plain atom of the body. Never define
@@ -275,11 +281,11 @@ final class Door(dir: Path, models: Models):
     yield
       val eps = args.field("eps").collect { case Json.Num(n) => n.toDouble }.getOrElse(0.05)
       val samples = cases.flatMap { (facts, q, word) =>
-        reading(d, facts, q, Bar.none).toOption.collect { case (Reply.Answered(t, _, _, tr), _) =>
+        reading(d, facts, q).toOption.collect { case (Reply.Answered(t, _, _, tr), _) =>
           (t.relation, tr.least, t.relation == word) }
       }
       val bar = Bar.perWord(samples, eps).words
-      save(d.copy(bar = d.words.map(w => w -> bar.getOrElse(w, Double.PositiveInfinity)).toMap))
+      save(d.copy(bar = d.words.map(w => w -> bar.getOrElse(w, Double.PositiveInfinity)).toMap, reader = models.reader))
       val open = d.words.filter(w => bar.get(w).exists(!_.isInfinite))
       Json.obj("organ" -> Str(d.name), "cases" -> Json.num(cases.size), "read" -> Json.num(samples.size),
         "right" -> Json.num(samples.count(_._3)), "answers" -> Arr(open.map(Str(_))),
@@ -331,7 +337,9 @@ object Door:
     spec("organ_list", "The organs there are: the facts each takes and the relations it can answer.", Vector.empty,
       "organ" -> organName),
     spec("organ_define", "Make or extend an organ for your own facts: the predicates they are told in and, if you " +
-      "know them, relations as Datalog rules for rel(X, Y) (X is such a relative of Y).", Vector("organ", "base"),
+      "know them, relations as Datalog rules for rel(X, Y) (Y is the one a question names, X an answer). Name each " +
+      "relation by the noun people would say (`boss`, `direct reports`): a small model chooses it by that word " +
+      "and its meaning line.", Vector("organ", "base"),
       "organ" -> string("a new or existing organ's name"), "about" -> string("what its questions are about"),
       "base" -> Json.obj("type" -> s("object"), "description" -> s("{predicate: what predicate(A, B) means}")),
       "relations" -> array("[{word, meaning, rules}]")),
