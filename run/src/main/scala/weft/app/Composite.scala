@@ -145,14 +145,18 @@ object Composite:
   def route(text: String, chat: weft.graph.Chat): Boolean =
     def ask(system: String, kinds: String) =
       chat.ask(system, s"The message:\n\n$text", 4, kinds, Some("options"))._1.trim.toLowerCase
-    // the second question's `pass` is asked once more: on a loaded gateway the same message came out either way
-    // (batched numerics), and a `solve` it gives a message that needs no tools is a task on cases.tsv
+    // each question's answer away from the loop is asked once more and holds only if it comes again: on a loaded
+    // gateway the same message came out either way (batched numerics). A wrong `pass` is safe, a wrong `solve` on
+    // a message that needs tools is not; the tools question was `yes` on every such message of cases.tsv
+    def twice(system: String, kinds: String, away: String): (String, String) =
+      val a = ask(system, kinds)
+      if !a.startsWith(away) then (a, "-") else (a, ask(system, kinds))
     try
-      val tools = ask(toolsSystem, "yes,no")
-      val first = if tools.startsWith("yes") then "-" else ask(routeSystem, "solve,pass")
-      val again = if tools.startsWith("yes") || first.startsWith("solve") then "-" else ask(routeSystem, "solve,pass")
-      System.err.println(s"[composite] router: tools $tools, task $first, again $again")
-      first.startsWith("solve") || again.startsWith("solve")
+      val (tools, toolsAgain) = twice(toolsSystem, "yes,no", "yes")
+      val needsTools = tools.startsWith("yes") && toolsAgain.startsWith("yes")
+      val (task, taskAgain) = if needsTools then ("-", "-") else twice(routeSystem, "solve,pass", "pass")
+      System.err.println(s"[composite] router: tools $tools/$toolsAgain, task $task/$taskAgain")
+      !needsTools && (task.startsWith("solve") || taskAgain.startsWith("solve"))
     catch case e: Exception => { System.err.println(s"[composite] router: $e — passed"); false }
 
   /** the loop on the user's text, waited for to the end */
