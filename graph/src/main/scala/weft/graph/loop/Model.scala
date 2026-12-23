@@ -153,7 +153,9 @@ enum Constraint:
   case Increasing(strict: Boolean)
 
 final case class Counting(length: Int, low: Int, high: Int, constraints: List[Constraint], ask: Ask, unused: List[Unused] = Nil)
-    extends Problem
+    extends Problem:
+  override def mentions: List[Mention] = super.mentions ++   // "no two neighbouring numbers are equal"
+    Option.when(constraints.contains(Constraint.NoEqualNeighbours))(Mention.Number("neighbours", "2"))
 
 // ---- a table (data analysis) and the escape: stated facts as a typed graph ------------------------------------------
 

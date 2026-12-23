@@ -4,6 +4,21 @@ class ValidateSuite extends munit.FunSuite:
   private def q(s: String) = Q.parse(s).get
   private val ask = Ask("slot", AskKind.Index(0))
 
+  test("the two of 'no two neighbours are equal' is in the constraint"):
+    val m = Counting(7, 1, 6, List(Constraint.SumIs(17), Constraint.NoEqualNeighbours), Ask("how many", AskKind.Count))
+    def issues(rule: String) =
+      Validate.check(m, s"Count the sequences of 7 integers, each from 1 to 6, whose sum is 17 and in which $rule equal.")
+    assertEquals(issues("no two neighbouring numbers are"), Nil)
+    assertEquals(issues("neighbours are never"), Nil)
+
+  test("the main memory written as a cache that never hits is refuted: it would be paid twice"):
+    val q = (t: String) => Q.parse(t).get
+    val m = MemoryHierarchy(List(Level("L1", 0.9, q("1 ns")), Level("Main", 0, q("80 ns"))), q("80 ns"),
+      Ask("average access time", AskKind.Quantity("ns", 0.01)))
+    val prose = "L1 hit rate 0.9, access time 1 ns. Main memory takes 80 ns. Average access time?"
+    assert(Validate.check(m, prose).exists(_.toString.contains("never hits")))
+    assertEquals(Validate.check(m.copy(levels = m.levels.take(1)), prose), Nil)
+
   test("a good hashing model passes"):
     val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1."
     val m = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)

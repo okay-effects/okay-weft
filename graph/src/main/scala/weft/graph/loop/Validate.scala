@@ -131,10 +131,10 @@ object Validate:
     // how the answer is to be written ("2 significant digits") is no figure of the task: circuits were refused for it
     val figures = scan(raw"(?i)\b\d+ (significant|decimal) (digits?|figures?|places?)".r.replaceAllIn(prose, "")).nums
     val missing = figures.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
-      Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
+      Issue(Incomplete, "prose", s"the prose states $n (a digit or a word), the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
-      small(n) || inProse(n) || inProse(norm(n * 100)) || m.path == "parents" ||
+      small(n) || inProse(n) || inProse(norm(n * 100)) || m.path == "parents" || m.path == "neighbours" ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
     val invented = heldScans.flatMap((m, sc) => sc.nums.filterNot(said(m, _)).map(n =>
       Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
@@ -238,7 +238,10 @@ object Validate:
           "the program never sets `answer`: append the line `answer = <the name that holds what is asked>`")
     case m: MemoryHierarchy =>
       ensure(m.levels.nonEmpty, "levels", "at least one cache level") ++ m.levels.zipWithIndex.flatMap((l, i) =>
-        ensure(l.hitRate >= 0 && l.hitRate <= 1, s"levels[$i].hitRate", "a hit rate is a fraction (0.95 for 95%)"))
+        ensure(l.hitRate >= 0 && l.hitRate <= 1, s"levels[$i].hitRate", "a hit rate is a fraction (0.95 for 95%)") ++
+          // the memory written as a level too was paid twice, and the answer said to be exact
+          ensure(l.hitRate != 0, s"levels[$i]", "a level that never hits is the memory itself: remove it, " +
+            "`memoryTime` holds its time"))
     case g: Genetics =>
       ensure(g.count >= 0 && g.count <= g.offspring, "count", s"${g.count} of ${g.offspring} offspring") ++
         ensure(g.phenotype.nonEmpty, "phenotype", "the phenotype names at least one gene") ++

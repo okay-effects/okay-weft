@@ -29,6 +29,8 @@ object Modeller:
       "\"python\" is that program in Python, ONE LINE AN ITEM, indented with spaces, step by step as the task says " +
       "it (// for integer division), no comments; its LAST line is `answer = ` and the name that holds what is asked (a " +
       "counter for how often a statement runs); never the answer itself. "),
+    "memory-hierarchy" -> ("The levels of a \"memory-hierarchy\" are its caches only; the main memory is " +
+      "`memoryTime`, never a level. "),
     "circuit" -> ("A \"circuit\" is closed: \"ground\" is the node where the source's other end and the last parts " +
       "meet; every node joins two parts or more. "))
 

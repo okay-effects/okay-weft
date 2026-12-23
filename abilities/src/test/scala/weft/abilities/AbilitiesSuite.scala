@@ -58,7 +58,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("a task in words goes to the loop, one with facts to the domain told in them; both are said the same way"):
     val a = abilities()
     val prose = use(a, "solve", """{"task":"What is 6 * 7?"}""")
-    assertEquals(prose.linesIterator.toVector, Vector("6 * 7", "SURE: exact", "ANSWER: 42"))
+    assertEquals(prose.linesIterator.toVector, Vector("6 * 7", s"SURE: ${Sure.Read.say}", "ANSWER: 42"))
     val related = use(a, "solve", s"""{"task":"Who are the grandchildren of g?","facts":$family}""")
     assertEquals(related.linesIterator.toVector.map(_.takeWhile(_ != ':')), Vector("UNDERSTOOD", "SURE", "ANSWER"))
     assert(related.endsWith("ANSWER: c, d"), related)
@@ -107,7 +107,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("a message before the model: answered whole, its parts computed and told, or left"):
     def look(text: String, rules: String = "", by: String = "solver") =
       abilities(rules, s"""{"answer":"37","because":[],"by":"$by"}""").look(text)
-    assertEquals(look("solve this"), Seen.Answer("SURE: exact\nANSWER: 37"))
+    assertEquals(look("solve this"), Seen.Answer(s"SURE: ${Sure.Read.say}\nANSWER: 37"))
     assertEquals(offered, List("counting")) // the task is written in the forms of its calculator alone
     assertEquals(look("fix the build"), Seen.Nothing)
     assertEquals(look("write tests for the count"), Seen.Nothing) // its subject, and nothing to be told
@@ -154,6 +154,13 @@ class AbilitiesSuite extends munit.FunSuite:
         assertEquals(asked, Vector("pay on 12000 at 6%?", "hosts of a /22?"))
         assert(t.startsWith("COMPUTED: 2 of") && t.contains("PART: hosts of a /22?\n") && t.contains("RESULT: 42"), t)
       case other => fail(other.toString)
+
+  test("how a task was understood is said in words that can be checked"):
+    val model = Json.fromText("""{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},
+      {"name":"L2","hitRate":0.6,"time":"12 ns"}],"memoryTime":"80 ns","ask":{"what":"average time","kind":{}},
+      "unused":[]}""")
+    assertEquals(Abilities.shown(model), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
+      "(name L2, hitRate 0.6, time 12 ns); memoryTime: 80 ns; asked: average time")
 
   test("compute runs the model's own program, or says why not"):
     val a = abilities()

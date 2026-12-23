@@ -122,7 +122,7 @@ object Loop:
             store.write(s"$dir/analysis.json", analysisJson(analysis).render)
             analysis match
               case Analysis.Answer(v, because) =>
-                finish(store, id, Result.Answered(v, because, n), if exact.isRight then "solver" else "model")
+                finish(store, id, Result.Answered(v, because, n), if exact.isRight then "solver" else "model", Some(p))
               case Analysis.Exit(r) => finish(store, id, Result.Exited(r, n))
               case Analysis.Diagnose(summary, causes) =>
                 if n >= maxCycles || causes.isEmpty then finish(store, id, Result.Exited(summary, n))
@@ -159,9 +159,9 @@ object Loop:
     case Analysis.Exit(r) => obj("analysis" -> str("exit"), "reason" -> str(r))
 
   /** `by`: what proved the answer, a solver or a model's check of a model's hypothesis */
-  private def finish(store: Store, id: String, r: Result, by: String = ""): Result =
+  private def finish(store: Store, id: String, r: Result, by: String = "", of: Option[Problem] = None): Result =
     store.write(s"$id/result.json", (r match
-      case Result.Answered(v, b, n) => obj("answer" -> str(v.toString), "because" -> arr(b.map(str)*), "by" -> str(by),
-        "cycles" -> num(n))
+      case Result.Answered(v, b, n) => obj(Vector("answer" -> str(v.toString), "because" -> arr(b.map(str)*),
+        "by" -> str(by), "cycles" -> num(n)) ++ of.map(p => "model" -> ModelJson.encode(p))*)
       case Result.Exited(why, n) => obj("exit" -> str(why), "cycles" -> num(n))).render)
     r

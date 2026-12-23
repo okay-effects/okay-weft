@@ -24,7 +24,10 @@ final class Prose(run: String => Json) extends Ability:
       case Some(a) =>
         // `h1`: the loop's own name of a hypothesis, nothing to a reader
         val because = r.field("because").map(_.list.toVector.map(words)).getOrElse(Vector.empty)
-        Reply.Answered("", because.filterNot(_.matches("h\\d+")), words(a), Sure.Checked)
+        // the engine is exact, the model of the words was only checked for what can be checked: a memory written as a
+        // cache was once "exact" and wrong. So how the task was understood is shown, and the answer is exact for that
+        Reply.Answered(r.field("model").fold("")(Abilities.shown), because.filterNot(_.matches("h\\d+")), words(a),
+          Sure.Read)
       case None => Reply.Cannot(r.field("exit").orElse(r.field("state")).fold("no answer")(words))
 
 /** A DOMAIN OF ORGANS AS AN ABILITY: facts as data, the meaning CHOSEN among the domain's relations, the answer
@@ -322,6 +325,23 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       a => confirm(a("ability").string, a("relation").string)))
 
 object Abilities:
+  /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */
+  private[abilities] def shown(model: Json): String =
+    def say(j: Json): String = j match
+      case Json.Str(s) => s
+      case Json.Arr(xs) if xs.forall { case _: Json.Obj | _: Json.Arr => false; case _ => true } =>
+        xs.map(say).mkString(", ")
+      case Json.Arr(xs) => xs.map(x => s"(${say(x)})").mkString(" ")
+      case Json.Obj(fs) => fs.map((k, v) => s"$k ${v match { case _: Json.Obj => s"(${say(v)})"; case _ => say(v) }}")
+        .mkString(", ")
+      case other => other.render
+    model match
+      case Json.Obj(fs) =>
+        val held = fs.filterNot((k, _) => Set("class", "ask", "unused")(k)).map((k, v) => s"$k: ${say(v)}")
+        s"${model.field("class").fold("")(say)}; ${held.mkString("; ")}; asked: " +
+          model.field("ask").flatMap(_.field("what")).fold("")(say)
+      case other => say(other)
+
   /** a name is in the text, as it is or, in a language that inflects names, with another ending (Анны, Анна) */
   private[abilities] def says(text: String, name: String): Boolean =
     Door.says(text, name) || name.length > 2 && name.exists(_ > 0x24f) && {
