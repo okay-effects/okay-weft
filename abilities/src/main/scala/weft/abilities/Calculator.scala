@@ -90,7 +90,8 @@ object Calculator:
     "dry.` work.\n\n" +
     "`alone`: does it ask to be told one value and nothing more? A value is a number, a name, a word, a list of " +
     "names, a printed output. It does not matter how hard the value is to find.\n" +
-    "yes: it has one question, and the reply can be the value alone.\n" +
+    "yes: it has one question, and the reply can be the value alone. The facts and statements before the question do " +
+    "not count, however many.\n" +
     "no: it also asks why, or to explain, fix, suggest, compare or decide, or it asks for several different things.\n" +
     "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Four friends sit in a row, Kim is not at an " +
     "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no. `How long is the fence and " +
