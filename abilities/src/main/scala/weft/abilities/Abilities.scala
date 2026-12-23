@@ -80,9 +80,11 @@ enum Seen:
  * to weigh options, which any model can — and to write rules, where examples are the judge.
  *
  * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
- * written — one option of a few, a list of parts.
+ * written — one option of a few, a list of parts. `note`: which calculator was chosen and why a solver refused, for a log;
+ * never the message.
  */
-final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed):
+final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed,
+    note: String => Unit = _ => ()):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -138,7 +140,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       else Reply.Cannot("no program could be written that computes it")
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
-      case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write)
+      case no: Reply.Cannot if facts.isEmpty => note(s"${by.name} refused"); Programs.written(task.text, models.write)
           .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
       case other => other
@@ -167,6 +169,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     chosen(text).filter(_ => option(Calculator.wants, s"The message:\n\n$text\n\n${Calculator.wanted}",
       Vector("result", "work")) == "result")
       .map(Need(_, option(Abilities.alone, s"The message:\n\n$text", Vector("yes", "no")) == "yes"))
+      .map { n => note(s"${n.by.name}, ${if n.whole then "the whole answer" else "a part"}"); n }
 
   private def told(d: Domain, text: String): Vector[Vector[String]] =
     val said = models.write(Vector(

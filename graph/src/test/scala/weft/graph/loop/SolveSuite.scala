@@ -143,8 +143,18 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(t("Which region has the highest average amount?"), Some("North"))
     assertEquals(t("Which region has the smallest average amount?"), Some("South"))
     assertEquals(t("the total amount in the region with the largest total"), Some("60.00"))
+    assertEquals(t("What is the total amount of product B in the region that has the largest total?"), Some("50.00"))
     for what <- List("the total of amounts over 20", "the total of A and C", "the total without product C",
         "Which region has the most sales, by number of rows?") do assertEquals(t(what), None, what)
+
+  test("an answer asked in percent is one, whichever way the unit is said; a sum of money is none"):
+    def in(unit: String, what: String) = Solve(Elasticity(-0.5, 50, 45, 500, Ask(what, AskKind.Quantity(unit, 0.02))))
+      .map(_.answer.show)
+    assertEquals(in("%", "What is the percent change in revenue?"), Right("-5.5%"))
+    assertEquals(in("percent", "the change in revenue"), Right("-5.5%"))
+    assert(in("%", "the new quantity").isLeft)
+    assertEquals(of(RealValue(1000, 0.05, 0.02, 3, _))("the real (purchasing-power) value of the deposit"),
+      Some("1090.86"))
 
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)

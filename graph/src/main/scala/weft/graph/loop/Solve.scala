@@ -33,7 +33,14 @@ object Solve:
 
   def apply(p: Problem): Either[String, Solution] = safely(p).flatMap(sol => p.ask.kind match
     case AskKind.Typed(ty) => coerce(ty, sol.answer).map(a => sol.copy(answer = a))
+    // a figure in percent is one already (`pct`); a chance is a fraction; any other number is no percent
+    case AskKind.Quantity(u, _) if isPercent(u) => (sol.answer, p) match
+      case (_: Val.VPct, _) => Right(sol)
+      case (v, _: Genetics) => coerce(Ty.Pct, v).map(a => sol.copy(answer = a))
+      case (v, _) => Left(s"the answer ${v.show} is no percent")
     case _ => Right(sol))
+
+  private[loop] def isPercent(unit: String): Boolean = Set("%", "percent", "per cent", "percents")(unit.trim.toLowerCase)
 
   private def solve(p: Problem): Either[String, Solution] = p match
     case h: Hashing => hashing(h)
@@ -415,7 +422,9 @@ object Solve:
       else if word("total") || word("sum") || word("add") || word("altogether") then Some(xs.sum)
       else None
     groupCol match
-      case Some((gc, gi)) if low.contains("with the") && ranking.isDefined =>
+      case Some((gc, gi)) if ranking.isDefined && (low.contains("with the") ||
+          raw"\b(in|within|for|of|from|inside) (the|that) ${java.util.regex.Pattern.quote(gc.name.toLowerCase)}\b".r
+            .findFirstIn(low).isDefined) =>
         // the aggregate inside the group that has the largest (or smallest) total, the slice not counted in the ranking
         topGroup(t.rows, gi).flatMap { g =>
           facts += s"the $gc with the ${if wantsSmall then "smallest" else "largest"} total is $g"
@@ -432,10 +441,14 @@ object Solve:
   private def pct(d: Double, ask: Ask, why: String*): Either[String, Solution] =
     if d.isNaN || d.isInfinite then left("the formula has no value for these numbers")
     else ask.kind match
-      case AskKind.Typed(Ty.Pct) => Right(Solution(Val.VPct(okay.calc.Rational.of(BigDecimal(d / 100).round(new java.math.MathContext(9)))), why.toList))
+      case AskKind.Typed(Ty.Pct) | AskKind.Quantity(Percent(), _) => Right(Solution(Val.VPct(okay.calc.Rational.of(BigDecimal(d / 100).round(new java.math.MathContext(9)))), why.toList))
       case _ => Right(Solution(dnum(d, ask), why.toList))
-  private def percent(ask: Ask): Boolean = has(ask, "percent", "%") || ask.kind == AskKind.Typed(Ty.Pct)
-  private def has(ask: Ask, words: String*): Boolean = words.exists(ask.what.toLowerCase.contains)
+  private object Percent { def unapply(unit: String): Boolean = isPercent(unit) }
+  private def percent(ask: Ask): Boolean = has(ask, "percent", "%") || (ask.kind match
+    case AskKind.Typed(Ty.Pct) | AskKind.Quantity(Percent(), _) => true
+    case _ => false)
+  /** "purchasing-power" is "purchasing power" */
+  private def has(ask: Ask, words: String*): Boolean = words.exists(ask.what.toLowerCase.replace('-', ' ').contains)
   private def one(d: Double, ask: Ask, why: String*): Either[String, Solution] =
     if d.isNaN || d.isInfinite then left("the formula has no value for these numbers") else Right(Solution(dnum(d, ask), why.toList))
 
