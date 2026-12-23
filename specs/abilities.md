@@ -145,6 +145,23 @@ gateway's APIs. Its laws (`AbledSuite`): a client never sees a call of the model
 client's tools pass as before; a side request (a title) and a request with a format are left as they came; a failure
 is told to the model; the rounds of a turn are bounded.
 
+**The whole turn**, on 212 tasks not seen before (okay-orchestra seeds s12-s14, levels 1-3, each task's last run; level 2
+whole on the last build, levels 1 and 3 partly on the builds before it), two at a time, Qwen4-35B:
+
+| | tasks |
+|---|---|
+| exact and right | 196 |
+| said to be exact and wrong | 0 |
+| told by the model from a program's output, right | 16 (speed and pressure: they have no solver) |
+| told by the model, wrong | 0 |
+
+Level 2 at its first run: 46 of 70 exact; now 64, the median 23 s for 28. What the difference was:
+- seven formulas behind one name, `business`, were passed over for `arithmetic`: a calculator has the name of what it
+  computes ("projectile" lost a ball to "beam", "thrown-ball" does not);
+- a task that now reached its solver showed what the solver let through: 9% held as 9 was "exact" (refused now, by the
+  percent the words state), an increase told for a yearly percent, a total of all rows for the total of one product;
+- two loops started at one instant had one id, and each could be told the other's answer.
+
 Seen (Qwen4-35B, opencode's default agent, a smoke run and no measure): asked by the gateway, 2 of 2 tasks right, in 24
 and 17 s; left to call by itself, it called on 0 of 4 and got 2 wrong. So the gateway asks; the model's own call is an
 addition.
