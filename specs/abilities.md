@@ -78,9 +78,9 @@ prompt and to write a call; it is asked, at the right moment, to recognise what 
 
 **Before the model answers** (`Abilities.look`) it is shown the CALCULATORS there are (`Calculator`), a line each: what
 comes out, from which data. It names the one that gives what the message asks for or a part of it, or `none`. It is not
-asked "is there something to compute here": that question has no measure, this one has the list. A calculator named, two
+asked "is there something to compute here": that question has no measure, this one has the list. In the same reply, two
 more choices: does the sender want the RESULT, or only work done about it ("write tests for the hash table"); is the
-result all that is asked.
+result all that is asked. One reply of three fields under a grammar, so the message is read once (`Calculator.needs`).
 
 | chosen | what happens |
 |---|---|
@@ -133,6 +133,16 @@ about code or with nothing to compute):
 | which calculator, asked BEFORE the message | 80 of 85 | 27 of 39: the first of the list taken for many |
 | which calculator, asked AFTER the message | 81 of 85, none missed | 39 of 39, also with the list reversed |
 | the same, then "result or work?" | 103 of 105, none missed | 39 of 39 |
+
+One reply for the three choices, against three questions (2026-12-23, the same model, two at a time):
+
+| | three questions | one reply |
+|---|---|---|
+| needed or not, 127 messages (most of those above, and 27 as people put them) | 126 | 127 |
+| the right calculator | 39 of 39 | 39 of 39 |
+| more than one value asked, taken for one (half an answer told as the whole) | 3 of 18 | 0 of 18 |
+| one value asked, taken for more | 1 of 28 | 1 of 28 |
+| time a message | 1.35 s | 1.01 s |
 
 Asking instead whether the message gives the data the calculator needs lost 11 tasks. The two wrong ones are work taken
 for a question; they cost time. The texts were changed on most of these messages: 20 were new to them. Small sets, by

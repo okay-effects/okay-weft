@@ -16,7 +16,7 @@ class AbilitiesSuite extends munit.FunSuite:
       val asked = messages.last("content").string.toLowerCase
       // the calculator, and what is wanted: told by the words of the message
       if options.contains("arithmetic") then
-        val message = asked.stripSuffix(Calculator.which.toLowerCase)
+        val message = asked.stripSuffix(Calculator.which.toLowerCase).stripSuffix(Calculator.need.toLowerCase)
         val name = if message.contains(" parent ") then "family" else if message.contains("part:") then "arithmetic"
           else if message.contains("fix the build") then "none" else "counting"
         return options.map(o => if o == name then 1.0 else 0.0)
@@ -45,6 +45,11 @@ class AbilitiesSuite extends munit.FunSuite:
         case Ty.Enum(options) =>
           val scores = Fake(rules).score(messages, options.toVector)
           options(scores.indexOf(scores.max))
+        // what the message needs, in one reply: each field as its options are weighed
+        case Ty.Record(fields) if fields.map(_._1) == List("calculator", "wants", "alone") =>
+          Json.Obj(fields.toVector.collect { case (name, Ty.Enum(options)) =>
+            val scores = Fake(rules).score(messages, options.toVector)
+            name -> Json.Str(options(scores.indexOf(scores.max))) }).render
         case _ => parts)
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))

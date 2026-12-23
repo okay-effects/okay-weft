@@ -75,11 +75,27 @@ object Calculator:
   /** more parts than this are left to the model */
   val most = 4
 
-  /** a message ABOUT a calculator's subject may only want work done on it ("write tests for the hash table") */
-  val wants: String = "You say what the sender of a message to an assistant wants.\n" +
+  /** WHAT A MESSAGE NEEDS, as one reply of three fields: the calculator; whether its result is wanted or only work done
+   * about it ("write tests for the hash table"); whether that is all. One reply and not three: the message is read
+   * once, and each field is written knowing the one before. The list and the meanings are the same for every message, the
+   * question comes after it (`offered`) */
+  def needs(all: Vector[Calculator]): String = offered(all) +
+    "\nYou reply about a message with JSON of three fields.\n\n" +
+    "`calculator`: which calculator gives what the message asks for, or a part of it.\n\n" +
+    "`wants`: what the sender wants.\n" +
     "result: to be told something that is worked out from what the message says; also when they want an explanation, " +
     "advice or a fix besides.\n" +
     "work: only that code, tests, documents, settings or files be written, changed or looked into.\n" +
     "`Does the tank run dry before noon, and how to avoid it?` result. `Write a function that says when a tank runs " +
-    "dry.` work."
-  val wanted: String = "What does the sender want: `result` or `work`? Answer with one word."
+    "dry.` work.\n\n" +
+    "`alone`: does it ask to be told one value and nothing more? A value is a number, a name, a word, a list of " +
+    "names, a printed output. It does not matter how hard the value is to find.\n" +
+    "yes: it has one question, and the reply can be the value alone.\n" +
+    "no: it also asks why, or to explain, fix, suggest, compare or decide, or it asks for several different things.\n" +
+    "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Four friends sit in a row, Kim is not at an " +
+    "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no. `How long is the fence and " +
+    "what does it cost?` no."
+  val need: String = "Which calculator gives what this message asks for, or a part of it; what does the sender want, " +
+    "`result` or `work`; is one value all that is asked, `yes` or `no`? Reply with the JSON and nothing else."
+  def needed(names: List[String]): Ty = Ty.Record(List("calculator" -> Ty.Enum(names),
+    "wants" -> Ty.Enum(List("result", "work")), "alone" -> Ty.Enum(List("yes", "no"))))
