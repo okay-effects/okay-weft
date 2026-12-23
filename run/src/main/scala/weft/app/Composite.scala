@@ -1,7 +1,6 @@
 package weft.app
 
 import okay.effects.json.Json
-import java.io.OutputStream
 import java.net.{HttpURLConnection, URI}
 import java.nio.charset.StandardCharsets.UTF_8
 
@@ -18,7 +17,7 @@ object Composite:
 
   /** the two wire formats a turn comes in */
   enum Wire:
-    case OpenAi, Anthropic
+    case OpenAi, Anthropic, Responses
 
   // ---- the turn, as data (no network: CompositeSuite) ----
 
@@ -45,7 +44,8 @@ object Composite:
     val messages = req.field("messages").map(_.list).getOrElse(Vector.empty)
     val tools = req.field("tools").exists(_.list.nonEmpty)
     val hasSystem = wire match
-      case Wire.OpenAi => messages.exists(_.field("role").exists(r => r.string == "system" || r.string == "developer"))
+      case Wire.OpenAi | Wire.Responses =>
+        messages.exists(_.field("role").exists(r => r.string == "system" || r.string == "developer"))
       case Wire.Anthropic => req.field("system").exists(s => textOf(s).nonEmpty || (s match
         case Json.Arr(xs) => xs.nonEmpty
         case _ => false))
@@ -167,7 +167,41 @@ object Composite:
         n = in.read(buf)
     x.close()
 
-  /** a turn of either wire: routed, solved or passed */
+  /** a long answer (the loop, or the gateway for the Responses wire): a stream's head at once and an SSE comment
+   * every 10 s while it is computed (every SSE reader skips one), then the answer */
+  private def beating(x: Http.Exchange, stream: Boolean)(compute: => String): Unit =
+    val out = x.out
+    if stream then
+      x.header("Content-Type", "text/event-stream"); x.header("Cache-Control", "no-cache")
+      x.respond(200, 0); out.flush()
+    @volatile var done = false
+    val beat = Thread(() =>
+      try
+        while !done do
+          Thread.sleep(10000)
+          if !done && stream then out.synchronized { out.write(": keep-alive\n\n".getBytes(UTF_8)); out.flush() }
+      catch case _: Exception => ())
+    beat.setDaemon(true); beat.start()
+    val answer = try compute finally done = true
+    out.synchronized {
+      if !stream then { x.header("Content-Type", "application/json"); x.respond(200, answer.getBytes(UTF_8).length) }
+      out.write(answer.getBytes(UTF_8)); out.flush()
+    }
+    x.close()
+
+  /** the gateway's chat completion of a request (not streamed) */
+  def complete(chat: Json, gw: String = backend): Json =
+    val c = URI.create(gw + "/v1/chat/completions").toURL.openConnection().asInstanceOf[HttpURLConnection]
+    c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json")
+    c.setRequestProperty("User-Agent", "okay-composite")
+    c.setConnectTimeout(10000); c.setReadTimeout(0); c.setDoOutput(true)
+    c.getOutputStream.write(chat.render.getBytes(UTF_8)); c.getOutputStream.close()
+    val status = c.getResponseCode
+    val body = String((if status >= 400 then c.getErrorStream else c.getInputStream).readAllBytes(), UTF_8)
+    if status >= 400 then throw new RuntimeException(s"gateway $status: ${body.take(300)}")
+    Json.fromText(body)
+
+  /** a turn of either wire: routed, solved or passed (the Responses wire translated to chat both ways) */
   def turn(x: Http.Exchange, wire: Wire, gw: String = backend): Unit =
     // WEFT_COMPOSITE_DUMP=<dir>: each turn's request written there (what a client really sends)
     sys.env.get("WEFT_COMPOSITE_DUMP").foreach { d =>
@@ -179,38 +213,30 @@ object Composite:
     val client = x.requestHeader("user-agent").map(_.takeWhile(c => c != ' ' && c != '/')).getOrElse("?")
     val model = req.field("model").map(_.string).getOrElse(id)
     val stream = req.field("stream").exists(_.boolean)
-    val task = candidate(req, wire)
+    val chatReq = if wire == Wire.Responses then Responses.toChat(req) else req
+    val task = candidate(chatReq, if wire == Wire.Responses then Wire.OpenAi else wire)
     val t0 = System.nanoTime()
     val routed = task.exists(t => route(t, new weft.graph.Chat(gw, behind)))
     task.foreach(_ => System.err.println(f"[composite] [$client] ${if routed then "solve" else "pass"} " +
       f"(routed in ${(System.nanoTime() - t0) / 1e9}%.1f s)"))
-    if !routed then pass(x, parsed.fold(x.body)(r => forward(r).render.getBytes(UTF_8)), gw)
-    else
-      val out = x.out
-      if stream then
-        x.header("Content-Type", "text/event-stream"); x.header("Cache-Control", "no-cache")
-        x.respond(200, 0); out.flush()
-      // a live stream while the loop runs: an SSE comment every 10 s (every SSE reader skips one)
-      @volatile var done = false
-      val beat = Thread(() =>
-        try
-          while !done do
-            Thread.sleep(10000)
-            if !done && stream then out.synchronized { out.write(": keep-alive\n\n".getBytes(UTF_8)); out.flush() }
-        catch case _: Exception => ())
-      beat.setDaemon(true); beat.start()
-      val state = try solve(task.get, gw) finally done = true
+    if !routed then
+      if wire != Wire.Responses then pass(x, parsed.fold(x.body)(r => forward(r).render.getBytes(UTF_8)), gw)
+      else beating(x, stream) {
+        val chat = try complete(forward(chatReq), gw) catch case e: Exception =>
+          System.err.println(s"[composite] [$client] gateway: $e")
+          Json.obj("choices" -> Json.arr(Json.obj("message" -> Json.obj("content" -> Json.str(s"(gateway: $e)")))))
+        Responses.answer(model, Responses.outputOf(chat, Responses.customTools(req)), chat, stream)
+      }
+    else beating(x, stream) {
+      val state = solve(task.get, gw)
       val text = answerText(state)
       System.err.println(f"[composite] [$client] loop ${state.field("state").map(_.string).getOrElse("?")} in " +
-        f"${(System.nanoTime() - t0) / 1e9}%.0f s: ${text.linesIterator.nextOption.getOrElse("").take(80)}")
-      val answer = wire match
+        f"${(System.nanoTime() - t0) / 1e9}%.0f s: ${text.linesIterator.nextOption().getOrElse("").take(80)}")
+      wire match
         case Wire.OpenAi => openAiAnswer(model, text, stream)
         case Wire.Anthropic => anthropicAnswer(model, text, stream)
-      out.synchronized {
-        if !stream then { x.header("Content-Type", "application/json"); x.respond(200, answer.getBytes(UTF_8).length) }
-        out.write(answer.getBytes(UTF_8)); out.flush()
-      }
-      x.close()
+        case Wire.Responses => Responses.answer(model, Vector(Responses.messageItem(text)), Json.obj(), stream)
+    }
 
   def models(x: Http.Exchange): Unit =
     val theirs = scala.util.Try {
@@ -225,8 +251,10 @@ object Composite:
   /** `weft composite check <request.json>…` (a WEFT_COMPOSITE_DUMP file, its wire in its name): the candidate's text,
    * or why it is none */
   def check(files: Seq[String]): Unit = files.foreach { f =>
-    val req = Json.fromText(java.nio.file.Files.readString(java.nio.file.Path.of(f)))
-    val wire = if f.contains("Anthropic") then Wire.Anthropic else Wire.OpenAi
+    val raw = Json.fromText(java.nio.file.Files.readString(java.nio.file.Path.of(f)))
+    val req = if f.contains("-Responses.") then Responses.toChat(raw) else raw
+    if f.contains("-Responses.") then java.nio.file.Files.writeString(java.nio.file.Path.of(f + ".chat"), req.render)
+    val wire = Wire.values.find(w => f.contains(s"-$w.")).getOrElse(Wire.OpenAi)
     val last = req.field("messages").map(_.list).getOrElse(Vector.empty).lastOption
     println(s"== $f ($wire): model ${req.field("model").map(_.render).getOrElse("-")}, " +
       s"tools ${req.field("tools").map(_.list.size).getOrElse(0)}, last ${last.flatMap(_.field("role")).map(_.render)}")
@@ -239,6 +267,7 @@ object Composite:
     val server = Http("127.0.0.1", port)
     server.context("/v1/models", models)
     server.context("/v1/chat/completions", x => turn(x, Wire.OpenAi))
+    server.context("/v1/responses", x => turn(x, Wire.Responses))
     server.context("/v1/messages", x => if x.path.startsWith("/v1/messages/count_tokens") then pass(x, x.body)
       else turn(x, Wire.Anthropic))
     server.context("/", x => pass(x, x.body))

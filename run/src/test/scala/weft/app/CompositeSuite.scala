@@ -80,3 +80,39 @@ class CompositeSuite extends munit.FunSuite:
       assertEquals(String(c.getInputStream.readAllBytes(), UTF_8), """{"choices":[{"message":{"content":"title"}}]}""")
       assert(got.get.contains(s""""model":"${Composite.behind}"""") && got.get.contains("ua=opencode/2.3"), got.get)
     finally { front.stop(); gateway.stop() }
+
+/** OPENAI'S RESPONSES WIRE (codex) as chat completions both ways */
+class ResponsesSuite extends munit.FunSuite:
+  private val req = Json.fromText("""{"model":"okay/composite","instructions":"You are codex.","stream":true,
+    "input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]},
+      {"type":"message","role":"user","content":[{"type":"input_text","text":"run ls"}]},
+      {"type":"reasoning","summary":[]},
+      {"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":[\"ls\"]}"},
+      {"type":"function_call_output","call_id":"c1","output":"a.txt"},
+      {"type":"message","role":"user","content":[{"type":"input_text","text":"What is 23^360 mod 7?"}]}],
+    "tools":[{"type":"function","name":"shell","parameters":{"type":"object"}},
+      {"type":"custom","name":"apply_patch","description":"patch","format":{"type":"grammar"}},
+      {"type":"web_search"}]}""")
+
+  test("a request as chat: instructions, developer as system, calls and outputs, the last user's text"):
+    val chat = Responses.toChat(req)
+    val roles = chat("messages").list.map(_("role").string)
+    assertEquals(roles, Vector("system", "system", "user", "assistant", "tool", "user"))
+    assertEquals(chat("messages").list(3)("tool_calls").list.head("function")("name").string, "shell")
+    assertEquals(chat("messages").list(4)("tool_call_id").string, "c1")
+    assertEquals(chat("tools").list.map(_("function")("name").string), Vector("shell", "apply_patch"))
+    assertEquals(Composite.candidate(chat, Composite.Wire.OpenAi), Some("What is 23^360 mod 7?"))
+
+  test("a chat answer as output items: text a message, a call a function call, a custom tool's its input"):
+    val chat = Json.fromText("""{"choices":[{"message":{"role":"assistant","content":"ok","tool_calls":[
+      {"id":"c2","type":"function","function":{"name":"shell","arguments":"{}"}},
+      {"id":"c3","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}}]}}],
+      "usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}""")
+    val out = Responses.outputOf(chat, Responses.customTools(req))
+    assertEquals(out.map(_("type").string), Vector("message", "function_call", "custom_tool_call"))
+    assertEquals(out(2)("input").string, "*** Begin Patch")
+    val events = Responses.answer("m", out, chat, stream = true)
+    assert(events.startsWith("event: response.created"), events.take(80))
+    val done = events.split("\n\n").last.linesIterator.toVector.last.stripPrefix("data: ")
+    assertEquals(Json.fromText(done)("response")("usage")("total_tokens").int, 7)
+    assertEquals(Json.fromText(Responses.answer("m", out, chat, false))("output").list.size, 3)
