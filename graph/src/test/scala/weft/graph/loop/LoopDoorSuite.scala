@@ -45,3 +45,20 @@ class LoopDoorSuite extends munit.FunSuite:
     assertEquals(LoopDoor.follow(id, 200, dir).field("state").map(_.string), Some("running"), "gave up at its wait")
     new Thread(() => { Thread.sleep(300); gate.countDown() }).start()
     assertEquals(LoopDoor.follow(id, 10000, dir).field("state").map(_.string), Some("answered"))
+
+  test("loops started at one instant: each runs and has its own answer"):
+    val dir = java.nio.file.Files.createTempDirectory("loopdoor")
+    val lost = java.util.concurrent.ConcurrentLinkedQueue[String]()
+    for n <- 1 to 1500 do
+      val start = new java.util.concurrent.CyclicBarrier(2)
+      val pair = List(10 -> "3", 11 -> "4").map { (key, slot) =>
+        val told = s"A table has 7 slots, h(k) = k mod 7, linear probing step 1. Insert key $key. Its slot?"
+        val of = Hashing(7, List(key), ProbeRule.Linear(1), 7, Ask("its slot", AskKind.Index(0)))
+        val t = new Thread(() => {
+          start.await()
+          val r = LoopDoor.solve(told, 10000, dir, new ChatHost((_, _, _) => (ModelJson.encode(of).render, 10)))
+          if !r.field("answer").map(_.string).contains(slot) then lost.add(s"round $n: ${r.render.take(300)}")
+        })
+        t.start(); t }
+      pair.foreach(_.join())
+    assert(lost.isEmpty, s"${lost.size} lost, first: ${lost.peek}")
