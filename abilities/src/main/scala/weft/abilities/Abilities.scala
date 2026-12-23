@@ -195,7 +195,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** A MESSAGE BEFORE THE MODEL ANSWERS IT: answered whole when the engines can; else what they could compute is told
    * to the model, which answers the rest and may ask `solve` again */
-  def look(text: String): Seen = need(text).fold(Seen.Nothing) { case Need(by, whole) =>
+  def look(text: String): Seen = Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { case Need(by, whole) =>
     val said = Programs.inside(text) match
       case Some(t) => if whole then ran(text, t) else partly(t)
       case None if whole => worded(Task(text), by)

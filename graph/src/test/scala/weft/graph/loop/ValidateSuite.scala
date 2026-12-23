@@ -116,6 +116,20 @@ class ValidateSuite extends munit.FunSuite:
     for u <- List("years", "cm2", "today's money", "real dollars", "N/cm2", "days") do assert(!unitIssue(u), u)
     assert(unitIssue("furlongs"))
 
+  test("a percent held as a whole number is refused, in every class that has a rate"):
+    val ask = Ask("worth in today's money", AskKind.Quantity("", 0.01))
+    def wrong(p: Problem, prose: String) = Validate.percents(p, prose).map(_.path)
+    val deposit = "A deposit of 5000 earns 9% a year; inflation is 4% a year. Worth after 4 years? (1% tolerance)"
+    assertEquals(wrong(RealValue(5000, 9, 4, 4, ask), deposit), List("nominalRate", "inflation"))
+    assertEquals(wrong(RealValue(5000, 0.09, 0.04, 4, ask), deposit), Nil)
+    assertEquals(wrong(RealValue(5000, 0.09, 1, 4, ask), deposit), List("inflation"))
+    assertEquals(wrong(RealValue(5000, 1.2, 1, 4, ask), "earns 120 percent, inflation 100%"), Nil)
+    assertEquals(wrong(Npv(1000, List(500), 5, ask), "pay 1000, get 500, rate 5 percent"), List("rate"))
+    assertEquals(wrong(Npv(1000, List(500), 0.05, ask), "pay 1000, get 500, rate 0.05"), Nil)
+    def loan(r: Double) = Loan(q("1200"), List(RateSpan(1, r)), q("100"), Nil, 6, ask)
+    assertEquals(wrong(loan(0.5), "a loan of 1200 at 0.5% a year"), List("rates[0].annualRate"))
+    assertEquals(wrong(loan(0.005), "a loan of 1200 at 0.5% a year"), Nil)
+
   test("the answer's tolerance the prose states is held by the ask"):
     val prose = "A simply supported beam of length 3 m carries a point load of 1000 N at mid-span. Rectangular section " +
       "20 mm wide, 40 mm high, E = 70 GPa. Maximum deflection in mm? Answer with the number (2% tolerance)."

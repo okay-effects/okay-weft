@@ -58,7 +58,30 @@ object Validate:
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
 
-  def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p)
+  def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p) ++
+    percents(p, prose)
+
+  // ---- a percent held as a fraction ---------------------------------------------------------------------------------
+
+  private val percent = raw"(\d+(?:[.,]\d+)?)\s*(?:%|percent|per cent|процент)".r
+
+  /** the values of a model that are fractions of one */
+  private def rates(p: Problem): List[(String, Double)] = p match
+    case n: Npv => List("rate" -> n.rate)
+    case r: RealValue => List("nominalRate" -> r.nominalRate, "inflation" -> r.inflation)
+    case b: Breakeven => List("taxRate" -> b.taxRate)
+    case l: Loan => l.rates.zipWithIndex.map((r, i) => s"rates[$i].annualRate" -> r.annualRate)
+    case m: MemoryHierarchy => m.levels.zipWithIndex.map((l, i) => s"levels[$i].hitRate" -> l.hitRate)
+    case _ => Nil
+
+  /** "9%" held as 9 is 900% (a deposit of 5000 was worth 80000, said to be exact), "0.5%" held as 0.5 is 50%. A rate of
+   * 100% or more must be stated as one */
+  def percents(p: Problem, prose: String): List[Issue] =
+    val stated = percent.findAllMatchIn(prose.toLowerCase).map(m => norm(BigDecimal(m.group(1).replace(',', '.')))).toSet
+    rates(p).flatMap { (path, r) =>
+      val x = norm(BigDecimal(r).abs)
+      ensure(stated(norm(x * 100)) || x < 1 && !stated(x) || path.endsWith("hitRate") && x == 1, path,
+        s"$r is ${norm(x * 100).bigDecimal.toPlainString}%: a rate is a fraction, 9% is written 0.09") }
 
   // ---- typed ------------------------------------------------------------------------------------------------------
 

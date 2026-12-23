@@ -32,6 +32,9 @@ object Modeller:
     "memory-hierarchy" -> ("The levels of a \"memory-hierarchy\" are its caches only; the main memory is " +
       "`memoryTime`, never a level. "),
     "loan" -> ("The rates of a \"loan\" are fractions (6% is 0.06), the first of them from month 1. "),
+    "npv" -> ("The rate of an \"npv\" is a fraction (9% is 0.09). "),
+    "real-value" -> ("The rates of a \"real-value\" are fractions (9% is 0.09). "),
+    "breakeven" -> ("The tax rate of a \"breakeven\" is a fraction (20% is 0.2), 0 when none is said. "),
     "circuit" -> ("A \"circuit\" is closed: \"ground\" is the node where the source's other end and the last parts " +
       "meet; every node joins two parts or more. "))
 
