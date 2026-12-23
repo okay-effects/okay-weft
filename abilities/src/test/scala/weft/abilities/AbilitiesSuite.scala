@@ -144,3 +144,7 @@ class AbilitiesSuite extends munit.FunSuite:
       use(a, "solve", s"""{"task":"Who are the grandchildren of g?","facts":$family}"""),
       use(a, "teach", lesson(examples)), use(a, "solve", s"""{"task":"Who are the cousins of c?","facts":$family}"""))))
     assert(said(0).endsWith("ANSWER: c, d") && said(1).startsWith("LEARNED") && said(2).endsWith("ANSWER: d"), said)
+
+  test("a name inflected is still in the text; one that is not is not"):
+    assert(Abilities.says("У Анны дочь Вера", "Анна") && Abilities.says("внуки Ольги", "Ольга"))
+    assert(!Abilities.says("У Анны дочь Вера", "Андрей") && !Abilities.says("Anna has Vera", "Ann"))

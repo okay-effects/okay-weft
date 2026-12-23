@@ -79,7 +79,7 @@ enum Seen:
 final class Abilities(root: Path, models: Models, loop: String => Json):
   import Json.{Arr, Obj, Str}
 
-  private val door = Door(root, models)
+  private val door = Door(root, models, plain = true)
   private val unconfirmedFile = root.resolve("unconfirmed.txt")
 
   /** the relations taught and not confirmed by a person, `domain/word` */
@@ -148,13 +148,16 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
 
   private def told(d: Domain, text: String): Vector[Vector[String]] =
     val said = models.write(Vector(
-      message("system", "You write down the facts a text states, one a line, and nothing else."),
-      message("user", s"Only these forms:\n${d.base.map(_._2).mkString("\n")}\nEvery fact the text states, also one " +
-        s"said the other way round. Names exactly as the text writes them. No fact the text does not state.\n\n" +
+      message("system", "You copy facts out of a text, one a line, and nothing else."),
+      message("user", s"Forms:\n${d.base.map(_._2).mkString("\n")}\n\nGo through the text statement by statement. For " +
+        "each statement that says one of these forms directly, write the fact; a statement may say it in other words " +
+        "(\"X's child is Y\", \"Y was born to X\"): put the names in the order of the form. Never write what only " +
+        "follows from several statements, and nothing from the question. Names as the text writes them, in their " +
+        "basic form (the nominative).\n\nText:\n" +
         text)), 1)
     "([A-Za-z_][A-Za-z0-9_-]*)\\(([^()]*)\\)".r.findAllMatchIn(said).toVector
       .map(m => m.group(1) +: m.group(2).split(',').toVector.map(_.trim.stripPrefix("\"").stripSuffix("\"")))
-      .filter(f => d.base.exists(_._1 == f.head) && f.size == 3 && f.tail.forall(Door.says(text, _))).distinct
+      .filter(f => d.base.exists(_._1 == f.head) && f.size == 3 && f.tail.forall(Abilities.says(text, _))).distinct
 
   private def message(role: String, content: String) = Json.obj("role" -> Str(role), "content" -> Str(content))
 
@@ -277,6 +280,13 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
       a => confirm(a("ability").string, a("relation").string)))
 
 object Abilities:
+  /** a name is in the text, as it is or, in a language that inflects names, with another ending (Анны, Анна) */
+  private[abilities] def says(text: String, name: String): Boolean =
+    Door.says(text, name) || name.length > 2 && name.exists(_ > 0x24f) && {
+      val stem = name.init.toLowerCase
+      text.toLowerCase.split("[^\\p{L}]+").exists(w => w.startsWith(stem) && w.length <= name.length + 2)
+    }
+
   /** options weighed, `Models.score` */
   type Score = (Vector[Json], Vector[String]) => Vector[Double]
 

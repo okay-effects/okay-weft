@@ -23,7 +23,7 @@ trait Models:
  * model. A question no word covers is said so, and `organ_grow` adds the word from the agent's examples.
  * Domains are files `<dir>/<name>.json`.
  */
-final class Door(dir: Path, models: Models):
+final class Door(dir: Path, models: Models, plain: Boolean = false):
   import Json.{Arr, Obj, Str}
 
   private def path(name: String): Path = dir.resolve(s"$name.json")
@@ -129,6 +129,13 @@ final class Door(dir: Path, models: Models):
       if hole.name != "relation" then s"Options: ${hole.options.mkString(", ")}"
       else hole.options.map(o => lines.get(o).filter(_.nonEmpty).fold(s"- $o")(l => s"- $o: $l"))
         .mkString("Options:\n", "\n", "")
+    // "of" as a field was read by Qwen4 as the question itself: it chose the answer (2 of 5 right, this way 5 of 5). The
+    // measured readers keep the words their bars were measured with
+    if plain && hole.name != "relation" then
+      return Vector(message("system", "You read a question's meaning one field at a time."),
+        message("user", s"Question: $question\nDo not answer the question. It asks for \"the " +
+          s"${chosen.headOption.fold("relation")(_.option)} of X\". Which name in the question's last sentence is X?\n" +
+          s"Options: ${hole.options.mkString(", ")}\nAnswer with one option and nothing else."))
     val before = chosen.map(c => s"${c.hole}: ${c.option}\n").mkString
     Vector(message("system", "You read a question's meaning one field at a time."),
       message("user", s"A question about ${d.about}. Say which relation it asks for and of whom. The relation is " +
