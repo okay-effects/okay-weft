@@ -201,34 +201,46 @@ Rules of the gate, from the measurements of organs.md §15:
 One store for every model on the gateway: an ability learned under one model serves the next. What is per model is the
 bar alone.
 
-### 4.1 Calculators the model makes, and the catalogue (*not built*)
+### 4.1 Calculators the model makes, and the catalogue
 
 A program written for one message mixes the reading, the numbers and the formula, and nobody checked it. A calculator is
 the formula alone: its inputs typed, with units, filled from the message by the model and compared with the message's
-words. So it is checked once and used many times.
+words. So it is checked once and used many times. (`Made`, `Making`, `Taught` in `abilities/`.)
 
-**An entry** is data: name, one line of what it computes, area, inputs (name, unit), output (name, unit), the formula (an
-expression of okay-calc), questions it was made from, examples with answers, state, who confirmed it.
+**An entry** is data, a file in the organs' folder under `calculators/`: name, area, one line of what it computes, inputs
+(name, meaning, unit), output (the same), the formula (an expression of okay-calc, over SI values), the question it was
+made from, what a person confirmed, why it was suspended.
 
-**States.** *draft* (not used) -> *provisional* (used, said so in every answer) -> *confirmed* (as a built-in one) ->
-*suspended* (not offered). The confirmation is of the formula's hash: a changed formula is provisional again.
+**Made** by `teach` with the question alone. The model writes the entry, told why when code refuses it, three times at most.
 
-**Draft to provisional: by code, no model asked.** The units of the formula give the output's unit; every example given is
-right; two formulas written apart agree on random inputs; it is not one already there (same inputs and output, equal on
-random inputs). Units miss a lost factor (1/2 in m v^2 / 2), and one model may be wrong twice in the same way: so what
-passes is provisional and never more.
+**States.** *provisional* (used, said so in every answer) -> *confirmed* (as a built-in one) -> *suspended* (not offered).
+The confirmation is a copy of the definition: a changed formula, input or unit is provisional again.
 
-**Provisional to confirmed: a person.** Shown: the formula, the inputs with units, one worked example with small numbers,
-where it was used. Uses without a complaint prove nothing and confirm nothing. The model has no tool for it, and words in
-a message do not count, for a message may hold somebody else's text: the act is made outside the chat (the panel, the
-command line). Today's `confirm` over MCP is told "only when the person says so", which is too weak: to be moved.
-A result said to be wrong suspends the calculator at once; no confirmation is needed for that.
+**To provisional: by code, no model asked.** The formula has exactly the inputs, none of the question's values and no factor
+that converts units (1000, 3600: the values are converted before it); its units give the output's unit; a formula written
+apart, by a model that has not seen the first, gives the same on 12 sets of values; the answer, when one was given, is
+right; it is not one already there under other names. Units miss a lost factor (1/2 in m v^2 / 2), and one model may be
+wrong twice in the same way: so what passes is provisional and never more.
+
+**Used** only when it takes the whole message: every number of the message must be an input. "60 km/h for 30 min, then
+stands for 10 min" is refused by distance = speed * time and goes to a program.
+
+**To confirmed: a person**, in a terminal: `okay-mlx taught` lists what waits, `okay-mlx confirm <name>` shows the formula,
+the inputs and a worked example and asks for the name typed again. Uses without a complaint prove nothing and confirm
+nothing. No model has a tool for it, and words in a message do not count, for a message may hold somebody else's text.
+(An agent with a shell could still run the command: *open*, a panel with a person's session would close it.)
+A result said to be wrong suspends the calculator at once (`suspend`, a tool too): that only takes away.
+
+**Measured** (2026-12-23): of six questions three were made, right all three, and three refused (a value misread each time;
+fixed after, not yet measured); four natural questions over them in two languages right in 12-14 s (30-70 s by a program before); the six
+speed and pressure tasks of the measure in §3 became exact.
 
 **Choosing.** One list while it is short: 28 are chosen among well (§3). Longer: two questions, the area, then the
 calculator within it, whose list ends in "another area" (back to the first question, once). Two steps multiply their
 errors, so the second list also has calculators whose input units are all in the message, whatever their area. The switch
 is made when the measure of §3, in both languages, says that the one list is worse, not at a number fixed ahead.
-What is provisional and long unused leaves the offered list and stays in the catalogue.
+What is provisional and long unused leaves the offered list and stays in the catalogue. (*Two steps, and leaving when
+unused: not built.*)
 
 ## 5. MCP, both ways
 

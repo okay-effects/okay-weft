@@ -84,6 +84,10 @@ class MadeSuite extends munit.FunSuite:
     assert(making(empty(), List(distance), "t * v").make(train, Some("400 m")).left.exists(_.contains("400")))
     assert(making(empty(), List(distance), "t * v").make(train, Some("316.7 m")).isRight)
 
+  test("a value's number is found behind a sign, not in its unit"):
+    assertEquals(List("$187.40", "4 cm2", "9.81 m/s^2", "$1,200", "none", ":").map(Making.leading),
+      List(Some("187.4"), Some("4"), Some("9.81"), Some("1200"), None, None))
+
   test("a number said in a word is stated"):
     val share = Made("bill-share", "everyday", "what each pays of a bill shared equally", Vector(Place("bill", "the bill",
       "money"), Place("people", "how many share it", "")), Place("each", "what each pays", "money"), "bill / people")

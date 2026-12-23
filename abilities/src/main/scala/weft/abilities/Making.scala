@@ -58,13 +58,12 @@ final class Making(catalogue: Catalogue, reply: Abilities.Typed, taken: Set[Stri
     val said = ask(ty, message("system", Making.filling(m)), message("user", text))
     val values = m.inputs.map(p => p.name -> said.field(p.name).collect { case Str(s) => s.trim }.getOrElse(""))
     val stated = Programs.stated(text) ++ Making.words(text)
-    val held = values.map((_, v) => Programs.numbers(Plain.figures(v)))
-    val missing = values.zip(held).filter((v, ns) => v._2.isEmpty || v._2.equalsIgnoreCase("none") || ns.isEmpty)
-    // "m/s^2" and "cm2" have a digit of their own: a value begins with its number
-    val first = values.map((_, v) => Programs.numbers(Plain.figures(v).takeWhile(c => c.isDigit || ".-".contains(c))))
+    // "m/s^2" and "cm2" have a digit of their own: a value's number is its first
+    val first = values.map((_, v) => Making.leading(v))
+    val missing = values.zip(first).collect { case (v, None) => v }
     val invented = first.flatten.filterNot(stated)
     val left = Programs.numbers(Making.unpowered(Plain.figures(text))) -- first.flatten
-    if missing.nonEmpty then Left(missing.map(v => s"${v._1._1}: '${v._1._2}'").mkString("not found in the message: ", ", ", ""))
+    if missing.nonEmpty then Left(missing.map((n, v) => s"$n: '$v'").mkString("not found in the message: ", ", ", ""))
     else if invented.nonEmpty then Left(s"the message does not state ${invented.mkString(", ")}")
     else if left.nonEmpty then Left(s"the message also states ${left.toVector.sorted.mkString(", ")}, which " +
       s"${m.name} has no place for")
@@ -111,7 +110,17 @@ object Making:
       "never converted (`95 km/h`, `12 min`); the unit in Latin symbols whatever the message's language. A plain number " +
       "or money has the number alone, in digits also when the message has a word (four: 4); a percent keeps its %. Write `none` for an input the message does not state.\n" +
       s"$unitOf: the unit the message asks the answer in, in Latin symbols, or empty when it names none.\nReply with " +
-      "JSON only."
+      // as the grammar writes it, with no spaces: a model that expected one wrote ":" for a value
+      "JSON only, in one line without spaces around the marks: " +
+      m.inputs.map(p => s"\"${p.name}\":\"${shape(p)}\"").mkString("{", ",", s",\"$unitOf\":\"\"}") +
+      " (the values here only show the form)."
+
+  private def shape(p: Place) = if p.unit.isEmpty || Plain.isMoney(p.unit) then "0" else s"0 ${p.unit}"
+
+  /** the number a value begins with, "$187.40" too, as `Programs.numbers` writes it */
+  private[abilities] def leading(value: String): Option[String] =
+    val plain = raw"[1-9]\d{0,2}(?:,\d{3})+".r.replaceAllIn(Plain.figures(value), _.matched.replace(",", ""))
+    raw"\d+(?:\.\d+)?".r.findFirstIn(plain).flatMap(Programs.numbers(_).headOption)
 
   /** the numbers a message says in words */
   private def words(text: String): Set[String] =
