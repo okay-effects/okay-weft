@@ -145,7 +145,14 @@ object Composite:
   def route(text: String, chat: weft.graph.Chat): Boolean =
     def ask(system: String, kinds: String) =
       chat.ask(system, s"The message:\n\n$text", 4, kinds, Some("options"))._1.trim.toLowerCase
-    try !ask(toolsSystem, "yes,no").startsWith("yes") && ask(routeSystem, "solve,pass").startsWith("solve")
+    // the second question's `pass` is asked once more: on a loaded gateway the same message came out either way
+    // (batched numerics), and a `solve` it gives a message that needs no tools is a task on cases.tsv
+    try
+      val tools = ask(toolsSystem, "yes,no")
+      val first = if tools.startsWith("yes") then "-" else ask(routeSystem, "solve,pass")
+      val again = if tools.startsWith("yes") || first.startsWith("solve") then "-" else ask(routeSystem, "solve,pass")
+      System.err.println(s"[composite] router: tools $tools, task $first, again $again")
+      first.startsWith("solve") || again.startsWith("solve")
     catch case e: Exception => { System.err.println(s"[composite] router: $e — passed"); false }
 
   /** the loop on the user's text, waited for to the end */
