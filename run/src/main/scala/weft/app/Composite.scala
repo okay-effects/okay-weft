@@ -62,10 +62,12 @@ object Composite:
   val routeSystem: String =
     "You sort a message sent to an assistant. Answer `solve` when the message is a self-contained task with an " +
       "exact answer computable from data given in the message itself: a number, a quantity with a unit, a count, a " +
-      "value read off a table given in it, a program's output given its code, one choice among options it lists " +
-      "(a puzzle). Answer `pass` for anything else: work on files, a repository or a workspace; code to write, fix, " +
-      "review or explain; questions about the assistant's environment or tools; writing, summarising, explaining, " +
-      "opinions, a conversation; a task whose data is not in the message."
+      "value read off a table given in it, a program's output given its code, or a logic puzzle — people or " +
+      "things, the facts about them (\"X is not the poet\", \"Y is left of Z\") and a question about who has what " +
+      "— whose answer is one of the names, jobs or options it lists. Answer `pass` for anything else: work on " +
+      "files, a repository or a workspace; code to write, fix, review or explain; questions about the assistant's " +
+      "environment or tools; writing, summarising, explaining, opinions, a conversation; a task whose data is not " +
+      "in the message."
 
   /** the loop's state as the assistant's message: the answer first, then why; a refusal said, never a guess */
   def answerText(state: Json): String =
@@ -129,11 +131,32 @@ object Composite:
 
   // ---- the network ----
 
-  /** the router: the model behind chooses `solve` or `pass` under the options grammar; an error passes */
+  /** the first question: whether doing what the message asks needs the agent's tools (a file to make, a command to
+   * run, even when its content is computed): such a message is the agent's, whatever else it holds */
+  val toolsSystem: String =
+    "You read a message sent to an assistant that has tools (files, a shell, a repository). Answer `yes` when " +
+      "doing what the message asks needs those tools: to read, create, change, save, run or show a file, a script, " +
+      "a command, a test, a repository or a workspace — even when what it should produce is computed. Answer `no` " +
+      "when the message can be answered from its own text alone."
+
+  /** THE ROUTER: two questions to the model behind, each one word under the options grammar — does the message need
+   * the agent's tools (yes: pass), and if not, is it a task with an exact answer (solve) or not (pass). One question
+   * held both and mixed them up (a file to write with numbers in it went to the loop); an error passes */
   def route(text: String, chat: weft.graph.Chat): Boolean =
+    def ask(system: String, kinds: String) =
+      chat.ask(system, s"The message:\n\n$text", 4, kinds, Some("options"))._1.trim.toLowerCase
+    // each question's answer away from the loop is asked once more and holds only if it comes again: on a loaded
+    // gateway the same message came out either way (batched numerics). A wrong `pass` is safe, a wrong `solve` on
+    // a message that needs tools is not; the tools question was `yes` on every such message of cases.tsv
+    def twice(system: String, kinds: String, away: String): (String, String) =
+      val a = ask(system, kinds)
+      if !a.startsWith(away) then (a, "-") else (a, ask(system, kinds))
     try
-      val (r, _) = chat.ask(routeSystem, s"The message:\n\n$text", 4, "solve,pass", Some("options"))
-      r.trim.toLowerCase.startsWith("solve")
+      val (tools, toolsAgain) = twice(toolsSystem, "yes,no", "yes")
+      val needsTools = tools.startsWith("yes") && toolsAgain.startsWith("yes")
+      val (task, taskAgain) = if needsTools then ("-", "-") else twice(routeSystem, "solve,pass", "pass")
+      System.err.println(s"[composite] router: tools $tools/$toolsAgain, task $task/$taskAgain")
+      !needsTools && (task.startsWith("solve") || taskAgain.startsWith("solve"))
     catch case e: Exception => { System.err.println(s"[composite] router: $e — passed"); false }
 
   /** the loop on the user's text, waited for to the end */
