@@ -150,7 +150,8 @@ final class Door(dir: Path, models: Models):
           val scores = models.score(prompt(d, q, chosen, hole), hole.options)
           if hole.name == "relation" then ranked = hole.options.zip(scores).sortBy(-_._2).map(_._1)
           scores
-        val reply = run(Weigh.handler(weigher)(
+        // a run of its own: the caller may be a program itself (a gateway serving a request)
+        val reply = Cek.runIsolated(Weigh.handler(weigher)(
           Read[Vector[Triple], Term, Vector[String], Weigh](installed, facts, question, Bar.none, "en")))
         (reply, ranked.take(2))
       }

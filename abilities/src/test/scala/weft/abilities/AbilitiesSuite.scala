@@ -1,6 +1,7 @@
 package weft.abilities
 
 import okay.effects.json.Json
+import okay.scala3.{Pure, map, pure, run}
 import weft.organs.door.Models
 
 import java.nio.file.Files
@@ -116,3 +117,10 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(r.linesIterator.toVector.patch(2, Nil, 1), Vector("UNDERSTOOD: the grandchildren of Olga",
       "FROM: parent(Olga, Anna), parent(Anna, Vera)", "ANSWER: Vera"))
     assertEquals(asked, Vector.empty)
+
+  test("used inside a running program, as a gateway uses it"):
+    val a = abilities()
+    val said = run(pure[Unit, Pure](()).map(_ => Vector(
+      use(a, "solve", s"""{"task":"Who are the grandchildren of g?","facts":$family}"""),
+      use(a, "teach", lesson(examples)), use(a, "solve", s"""{"task":"Who are the cousins of c?","facts":$family}"""))))
+    assert(said(0).endsWith("ANSWER: c, d") && said(1).startsWith("LEARNED") && said(2).endsWith("ANSWER: d"), said)
