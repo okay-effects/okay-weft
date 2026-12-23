@@ -128,7 +128,9 @@ object Validate:
       case _ => Set.empty
     def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || asked(norm(n)) ||
       heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
-    val missing = inProse.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
+    // how the answer is to be written ("2 significant digits") is no figure of the task: circuits were refused for it
+    val figures = scan(raw"(?i)\b\d+ (significant|decimal) (digits?|figures?|places?)".r.replaceAllIn(prose, "")).nums
+    val missing = figures.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
       Issue(Incomplete, "prose", s"the prose states $n, the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
@@ -176,7 +178,9 @@ object Validate:
     case c: Circuit =>
       val degree = c.parts.flatMap(x => List(x.between.a, x.between.b)).groupBy(identity).view.mapValues(_.size)
       ensure(degree.contains(c.ground), "ground", s"the ground '${c.ground}' is not a node of the circuit") ++
-        degree.collect { case (n, 1) => Issue(Inconsistent, "parts", s"node '$n' has one part: a loose end") } ++
+        degree.collect { case (n, 1) => Issue(Inconsistent, "parts",
+          s"node '$n' has one part: a loose end (the current must return: join it to the node where the " +
+            s"circuit closes)") } ++
         c.parts.zipWithIndex.flatMap((x, i) => ensure(x.between.a != x.between.b, s"parts[$i]", s"${x.name} connects a node to itself")) ++
         ensure(c.parts.exists(_.kind == PartKind.Source), "parts", "a circuit has a source")
     case s: Scheduling =>
@@ -230,7 +234,8 @@ object Validate:
       ensure(p.angleDegrees >= 0 && p.angleDegrees <= 90, "angleDegrees", "an angle above the horizontal is 0..90")
     case p: Program =>
       weft.graph.Prog.parse(p.source).left.toOption.toList.map(e => Issue(Inconsistent, "python", s"does not parse: $e")) ++
-        ensure(raw"\banswer\s*=".r.findFirstIn(p.code).nonEmpty, "python", "the program never sets `answer`")
+        ensure(raw"\banswer\s*=".r.findFirstIn(p.code).nonEmpty, "python",
+          "the program never sets `answer`: append the line `answer = <the name that holds what is asked>`")
     case m: MemoryHierarchy =>
       ensure(m.levels.nonEmpty, "levels", "at least one cache level") ++ m.levels.zipWithIndex.flatMap((l, i) =>
         ensure(l.hitRate >= 0 && l.hitRate <= 1, s"levels[$i].hitRate", "a hit rate is a fraction (0.95 for 95%)"))

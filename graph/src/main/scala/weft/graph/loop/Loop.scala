@@ -67,8 +67,9 @@ trait Host:
   def amend(p: Problem, cause: String): Option[Problem]
 
 object Loop:
+  /** `classes`: what the task may be of; `proved`: only an answer a solver proves is wanted */
   def run(id: String, prose: String, host: Host, store: Store, maxCycles: Int = 3,
-      classes: List[String] = Problem.classes): Result =
+      classes: List[String] = Problem.classes, proved: Boolean = false): Result =
     store.write(s"$id/problem.txt", prose)
     def cycle(n: Int, amendedFrom: Option[(Problem, String)]): Result =
       val dir = s"$id/cycle-$n"
@@ -93,6 +94,8 @@ object Loop:
             val exact = Solve(p)
             val hyps = exact match
               case Right(s) => List(Hypothesis("h1", List("*"), s"the answer is ${s.answer}", Some(s.answer)))
+              // only a proved answer is wanted: none can come of a model's guesses, which take minutes
+              case Left(_) if proved => Nil
               case Left(_) => host.hypothesise(p)
             hyps.foreach(h => store.write(s"$dir/hypotheses/${h.id}.json", obj("id" -> str(h.id), "about" -> arr(h.about.map(str)*),
               "claim" -> str(h.claim), "expects" -> h.expects.fold(Json.Null: Json)(e => str(e.toString))).render))
@@ -114,7 +117,8 @@ object Loop:
             val verdicts = first ++ checked(more)
             // 4. analysis, a step of its own
             val analysis = verdicts.collectFirst { case Verdict.Proved(i, v, ev) => Analysis.Answer(v, i :: ev) }
-              .getOrElse(if verdicts.isEmpty then Analysis.Exit("no hypothesis could be made") else host.diagnose(p, verdicts))
+              .getOrElse(if verdicts.isEmpty then Analysis.Exit(exact.left.toOption.filter(_ => proved)
+                .getOrElse("no hypothesis could be made")) else host.diagnose(p, verdicts))
             store.write(s"$dir/analysis.json", analysisJson(analysis).render)
             analysis match
               case Analysis.Answer(v, because) =>

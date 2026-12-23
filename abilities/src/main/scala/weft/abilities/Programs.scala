@@ -66,6 +66,6 @@ object Programs:
       }
     attempt(1, Vector.empty)
 
-  private def numbers(s: String): Set[String] =
+  private[abilities] def numbers(s: String): Set[String] =
     // a name's digits (`x1`) are taken with the name: Scala Native's regular expressions have no look-behind
     "[A-Za-z_][A-Za-z_0-9]*|\\d+(?:\\.\\d+)?".r.findAllIn(s).filter(_.head.isDigit).toSet

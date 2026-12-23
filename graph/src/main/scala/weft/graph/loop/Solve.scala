@@ -76,9 +76,14 @@ object Solve:
       facts :+= s"key $k -> slot $slot after $probes probe(s)"
     val asked = raw"\d+".r.findAllIn(h.ask.what).map(_.toInt).find(h.keys.contains)
     val slotOf = h.keys.zip(facts).toMap
-    val chosen = asked.flatMap(k => raw"slot (\d+)".r.findFirstMatchIn(slotOf(k)).map(_.group(1).toInt)).getOrElse(last)
+    val key = asked.getOrElse(h.keys.last)
+    // the key's own fact holds both numbers: its slot and its probes; the question says which
+    val probes = raw"(?i)\b(probes|collisions)\b".r.findFirstIn(h.ask.what).isDefined
+    val about = (if probes then raw"after (\d+)" else raw"slot (\d+)").r
+    val chosen = about.findFirstMatchIn(slotOf(key)).get.group(1).toInt
     Right(Solution(Val.int(chosen), facts :+ "table: " + table.map(_.fold("_")(_.toString)).mkString(" ") +
-      "; the answer is the slot of the last key inserted"))
+      s"; the answer is the ${if probes then "number of probes" else "slot"} of the " +
+      (if asked.isEmpty then "last key inserted" else s"key $key")))
 
   // ---- counting -----------------------------------------------------------------------------------------------------
 
@@ -117,7 +122,13 @@ object Solve:
       case List(m) =>
         val knights = s.people.filter(p => (m >> idx(p) & 1) == 1); val knaves = s.people.filterNot(knights.contains)
         val low = s.ask.what.toLowerCase
-        val asksKnaves = low.contains("knave") && !low.contains("knight") || low.indexOf("knave") >= 0 && low.indexOf("knave") < low.indexOf("knight")
+        // the first of the two kinds the question names, by any of its words; one it does not name is not guessed
+        val liar = raw"\b(knaves?|liars?|lies|lie|lying|lied|dishonest)\b".r.findFirstMatchIn(low).map(_.start)
+        val honest = raw"\b(knights?|truth\w*|honest)\b".r.findFirstMatchIn(low).map(_.start)
+        if liar.isEmpty && honest.isEmpty then
+          return left(s"cannot tell which of the two kinds '${s.ask.what}' asks for; " +
+            s"knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}")
+        val asksKnaves = liar.exists(l => honest.forall(l < _))
         val chosen = if asksKnaves then knaves else knights
         val counted = s.ask.kind == AskKind.Count || s.ask.kind == AskKind.Typed(Ty.Int)
         val answer = s.ask.kind match

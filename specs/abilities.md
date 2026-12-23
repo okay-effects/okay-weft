@@ -85,13 +85,22 @@ result all that is asked.
 | chosen | what happens |
 |---|---|
 | a calculator, its result is all that is asked | the engine's answer is the turn's answer |
-| a calculator, more is asked | what it computes is told to the model, which answers the rest |
+| a calculator, more is asked | the PARTS of the message are listed, each a calculator and a task put for it; what they compute is told to the model, which answers the rest |
 | none, or only work is wanted | the model answers as it would |
 
 The calculator also fixes the FORM the task is written in: the model sees the fields of that one class of problem and
 the grammar allows no other, instead of all the classes at once. What the message lacks is found there, by the validator.
-`run-program` runs the program in the message; `arithmetic`, the last, has no form: a program is written for it. A new
+`run-program` runs the program in the message; `arithmetic`, the last, has no form: a program is written for it. A list
+line promises only what its solver answers ("payments of a loan" was promised and only the balance was solved: 240 s and
+no answer); a solver that cannot tell what is asked says so ("who lies?" was answered with those who do not). A new
 class of the loop must have a calculator (a test says so); a domain that is taught is one.
+
+**Several calculators.** A message may ask a loan's balance, a break-even and an opinion. The model writes the list under
+a grammar: at least one part (an empty list was the easy way out), four at most, the same calculator as often as needed.
+Each task is complete in itself; one with a number the message does not state is dropped. The tasks are told with their
+results (`PART: ...`), for that is how the message was understood. A part that needs another's result is not listed: the
+model asks `solve` or `compute` for it. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
+calculators, no number invented (it tells nothing of the names).
 
 An answer no solver proved is not told at all, to the user or to the model: `cannot`. Marked "NOT exact" it was
 repeated as a fact (33.44 for 29.65). 

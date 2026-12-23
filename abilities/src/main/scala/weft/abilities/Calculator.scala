@@ -1,5 +1,7 @@
 package weft.abilities
 
+import weft.graph.loop.Ty
+
 /** A CALCULATOR as a model is offered it: a kind of task that is solved exactly, told in one line — what comes out, from
  * which data. The model never says whether "there is something to compute"; it says which of THESE computes it, or none.
  *
@@ -21,12 +23,12 @@ object Calculator:
     of("genetics", "chance of offspring with a phenotype from given parents"),
     of("memory-hierarchy", "average access time of caches with given hit rates and times"),
     of("subnet", "network, broadcast or host count of a given IPv4 address and prefix"),
-    of("hashing", "where given keys land in a hash table with a given probing rule"),
+    of("hashing", "where given keys land in a hash table with a given probing rule, after how many probes"),
     of("mod-pow", "a power modulo a number, all given"),
     of("counting", "how many sequences over a range meet given conditions"),
     of("grid-paths", "how many paths cross a given grid with blocked cells"),
     of("scheduling", "the shortest time for given jobs with durations and order on given workers"),
-    of("loan", "balance or payments of a loan with given sum, rate and term"),
+    of("loan", "what is still owed on a loan with given sum, rate and monthly payment"),
     Calculator("business", "net present value, real value, growth rate, order quantity, break-even, elasticity or " +
       "market equilibrium from given numbers",
       List("npv", "real-value", "growth", "eoq", "breakeven", "elasticity", "equilibrium")),
@@ -50,6 +52,20 @@ object Calculator:
       "looked up\n"
   val which: String = "Which calculator gives what this message asks for, or a part of it? Answer with its name and " +
     "nothing else."
+
+  /** a message may need several calculators, or one several times: its parts, a calculator and a task each.
+   * One part is always there (`first`): a list was left empty by a model that wanted to begin with a word */
+  val parts: String = "Which calculators give what this message asks for? List the parts they compute, each with its " +
+    "calculator and its task: one question, complete in itself, with every value and condition it needs copied from " +
+    "the message as written there. The same calculator may come twice. A part that needs the result of another, an " +
+    "explanation, advice or a change of code is not listed: it is done later. Never write a result. Reply with JSON " +
+    "only: {\"first\": {\"calculator\": \"subnet\", \"task\": \"...\"}, \"others\": [{\"calculator\": ..., " +
+    "\"task\": ...}]}; one part leaves others empty."
+  def listed(names: List[String]): Ty =
+    val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
+    Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))
+  /** more parts than this are left to the model */
+  val most = 4
 
   /** a message ABOUT a calculator's subject may only want work done on it ("write tests for the hash table") */
   val wants: String = "You say what the sender of a message to an assistant wants.\n" +

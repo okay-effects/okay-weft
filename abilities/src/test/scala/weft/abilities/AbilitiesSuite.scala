@@ -2,6 +2,7 @@ package weft.abilities
 
 import okay.effects.json.Json
 import okay.scala3.{Pure, map, pure, run}
+import weft.graph.loop.Ty
 import weft.organs.door.Models
 
 import java.nio.file.Files
@@ -33,12 +34,18 @@ class AbilitiesSuite extends munit.FunSuite:
   private val cousins = "cousins: children of the siblings of a parent of the person\n" +
     "rel(X, Y) :- parent(P, Y), parent(G, P), parent(G, S), S != P, parent(S, X)."
   private var asked = Vector.empty[String]
+  private var parts = "" // what the model lists as the parts of a message
   private var offered = List.empty[String]
-  override def beforeEach(c: BeforeEach): Unit = asked = Vector.empty
+  override def beforeEach(c: BeforeEach): Unit = { asked = Vector.empty; parts = "" }
   private def abilities(rules: String = cousins,
       loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
     Abilities(Files.createTempDirectory("abilities"), Fake(rules),
-      (t, classes) => { asked :+= t; offered = classes; Json.fromText(loop) }, Fake(rules).score)
+      (t, classes) => { asked :+= t; offered = classes; Json.fromText(loop) },
+      (messages, ty) => ty match
+        case Ty.Enum(options) =>
+          val scores = Fake(rules).score(messages, options.toVector)
+          options(scores.indexOf(scores.max))
+        case _ => parts)
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
 
@@ -136,6 +143,17 @@ class AbilitiesSuite extends munit.FunSuite:
   test("every calculator's forms are the loop's, and every form but the escape has a calculator"):
     val used = Calculator.solvers.flatMap(_.classes)
     assertEquals(used.sorted, weft.graph.loop.Problem.classes.filter(_ != "other").sorted.toVector)
+
+  test("a message that asks several things: each part put as a task, by its calculator; an invented number drops one"):
+    def part(c: String, t: String) = s"""{"calculator":"$c","task":"$t"}"""
+    parts = s"""{"first":${part("loan", "pay on 12000 at 6%?")},
+      "others":[${part("subnet", "hosts of a /22?")},${part("loan", "pay on 13000 at 6%?")}]}"""
+    val text = "12000 at 6%: what do I pay, how many hosts has a /22, and is it wise?"
+    abilities().look(text) match
+      case Seen.Findings(t) =>
+        assertEquals(asked, Vector("pay on 12000 at 6%?", "hosts of a /22?"))
+        assert(t.startsWith("COMPUTED: 2 of") && t.contains("PART: hosts of a /22?\n") && t.contains("RESULT: 42"), t)
+      case other => fail(other.toString)
 
   test("compute runs the model's own program, or says why not"):
     val a = abilities()

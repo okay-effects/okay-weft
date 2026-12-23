@@ -12,6 +12,14 @@ class LoopSuite extends munit.FunSuite:
     def diagnose(p: Problem, v: List[Verdict]) = Analysis.Diagnose("all refuted", List("c1"))
     def amend(p: Problem, cause: String) = amends
 
+  test("only a proved answer wanted: no model guesses when no solver takes the question"):
+    val loan = """{"class":"loan","principal":"12000","rates":[{"fromMonth":1,"annualRate":0.06}],"monthlyPayment":"0",
+      "oneOffs":[],"months":24,"ask":{"what":"the monthly payment","kind":{"t":"Count"}},"unused":[]}"""
+    val prose = "I borrow 12000 at 6% a year for 24 months."
+    Loop.run("p1", prose, host((_, _, _) => loan), Store.memory, proved = true) match
+      case Result.Exited(why, _) => assert(why.contains("not the balance"), why)
+      case other => fail(other.toString)
+
   test("a valid model of an exact class is answered by the solver, with every step on disk"):
     val store = Store.memory
     val r = Loop.run("r1", prose, host((_, _, _) => model(List(10, 17, 3))), store)

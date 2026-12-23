@@ -1,7 +1,7 @@
 package weft.abilities
 
 import okay.effects.json.Json
-import weft.graph.loop.LoopDoor
+import weft.graph.loop.{LoopDoor, Ty}
 import weft.organs.door.{Domain, Door, Models}
 
 import java.nio.file.{Files, Path}
@@ -71,10 +71,10 @@ enum Seen:
  * missing. Which ability a task is for follows from its data; the model is asked only for what `Models` has —
  * to weigh options, which any model can — and to write rules, where examples are the judge.
  *
- * `loop`: a task and the classes it may be of, solved. `choice`: one option taken among a few (`Models.score` weighs
- * them; a gateway with grammars has a cheaper way).
+ * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
+ * written — one option of a few, a list of parts.
  */
-final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, choice: Abilities.Score):
+final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -141,8 +141,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     Calculator.arithmetic
 
   private def option(system: String, user: String, options: Vector[String]): String =
-    val scores = choice(Vector(message("system", system), message("user", user)), options)
-    options(scores.indexOf(scores.max))
+    reply(Vector(message("system", system), message("user", user)), Ty.Enum(options.toList))
 
   /** which calculator a message is for */
   private def chosen(text: String): Option[Calculator] =
@@ -187,10 +186,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   /** A MESSAGE BEFORE THE MODEL ANSWERS IT: answered whole when the engines can; else what they could compute is told
    * to the model, which answers the rest and may ask `solve` again */
   def look(text: String): Seen = need(text).fold(Seen.Nothing) { case Need(by, whole) =>
-    val reply = Programs.inside(text) match
+    val said = Programs.inside(text) match
       case Some(t) => if whole then ran(text, t) else partly(t)
-      case None => worded(Task(text), by)
-    reply match
+      case None if whole => worded(Task(text), by)
+      case None => several(text).getOrElse(worded(Task(text), by))
+    said match
       case a: Reply.Answered if whole => Seen.Answer(a.text)
       case Reply.Answered(understood, because, answer, sure) =>
         val found = Option.when(understood.nonEmpty)(s"UNDERSTOOD: $understood") ++: because :+ s"RESULT: $answer"
@@ -199,6 +199,27 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       case _: Reply.Cannot if !whole => Seen.Nothing
       case other => Seen.Findings(other.text)
   }
+
+  /** the parts of a message, each put as a task and computed by its calculator. A task that has a number the message
+   * does not is not the message's; each task is told as it was put, for that is how the message was understood */
+  private def several(text: String): Option[Reply.Partly] =
+    val all = calculators
+    val said = reply(Vector(message("system", Calculator.offered(all)),
+      message("user", s"The message:\n\n$text\n\n${Calculator.parts}")), Calculator.listed(all.map(_.name).toList))
+    val parts = scala.util.Try(Json.fromText(said)).toOption.toVector.flatMap(j =>
+      j.field("first").toVector ++ j.field("others").toVector.flatMap(_.list))
+    val stated = Programs.numbers(text) ++ Set("0", "1", "2")
+    val computed = for
+      p <- parts.take(Calculator.most)
+      by <- all.find(c => p.field("calculator").contains(Str(c.name)))
+      task <- p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
+      found <- worded(Task(task), by) match
+        case Reply.Answered(_, because, answer, _) => Some(because :+ s"RESULT: $answer")
+        case Reply.Partly(how, found, _) => Some(how +: found)
+        case _ => None
+    yield s"PART: $task" +: found
+    Option.when(computed.nonEmpty)(
+      Reply.Partly(s"${computed.size} of the message's parts, each by a calculator", computed.flatten, Sure.Read))
 
   private def rest(p: Reply.Partly): Seen =
     Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
@@ -308,8 +329,8 @@ object Abilities:
       text.toLowerCase.split("[^\\p{L}]+").exists(w => w.startsWith(stem) && w.length <= name.length + 2)
     }
 
-  /** options weighed, `Models.score` */
-  type Score = (Vector[Json], Vector[String]) => Vector[Double]
+  /** the reply of a model that can only write a text of the type: an option of `Ty.Enum` as it is, else its JSON */
+  type Typed = (Vector[Json], Ty) => String
 
   /** fewer examples let wrong rules through: one family 5 of 28, four none of 23 (organs.md §15) */
   val enough = 4
@@ -329,4 +350,5 @@ object Abilities:
   def loop(url: String, model: String, seconds: Int = 120): (String, List[String]) => Json = (text, classes) =>
     val until = System.nanoTime() + seconds * 1_000_000_000L
     LoopDoor.solve(text, seconds * 1000L,
-      host = weft.graph.loop.ChatHost(weft.graph.Chat(url, model), until = Some(until)), classes = classes)
+      host = weft.graph.loop.ChatHost(weft.graph.Chat(url, model), until = Some(until)),
+      classes = classes, proved = true)

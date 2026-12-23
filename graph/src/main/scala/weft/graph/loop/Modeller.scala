@@ -23,16 +23,23 @@ object Modeller:
 
   val maxTries = 3
 
+  /** what a class needs said about it, to a writer that may write it */
+  private val notes: List[(String, String)] = List(
+    "program" -> ("A task that states a program (what it prints, how often a statement runs) is a \"program\": " +
+      "\"python\" is that program in Python, ONE LINE AN ITEM, indented with spaces, step by step as the task says " +
+      "it (// for integer division), no comments; its LAST line is `answer = ` and the name that holds what is asked (a " +
+      "counter for how often a statement runs); never the answer itself. "),
+    "circuit" -> ("A \"circuit\" is closed: \"ground\" is the node where the source's other end and the last parts " +
+      "meet; every node joins two parts or more. "))
+
   def system(classes: List[String] = Problem.classes): String =
     "Write a MODEL of the task below as one JSON object, nothing else. First pick the problem class (\"class\"), then " +
       "put into the model EVERY number and name the task states, each with its unit as the task writes it. A value the " +
-      "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks. " +
+      "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks, in " +
+      "English. " +
       "Write each value in the form of its type: a fraction as 9/16 (or a decimal), a percent with %, an address with " +
       "dots (10.0.0.1), a date as yyyy-mm-dd, a quantity with its unit (12 V); an amount of money is a plain number. " +
-      "A task that states a program (what it prints, how often a statement runs) is a \"program\": \"python\" is that " +
-      "program in Python, ONE LINE AN ITEM, indented with spaces, step by step as the task says it (// for integer " +
-      "division), no comments, setting answer to what is asked (a counter for how often a statement runs); never the " +
-      "answer itself. " +
+      notes.collect { case (c, note) if classes.contains(c) => note }.mkString +
       "Classes: " + classes.mkString(", ") + "." +
       (if classes.contains("other") then " Use \"other\" only when no class fits." else "")
 

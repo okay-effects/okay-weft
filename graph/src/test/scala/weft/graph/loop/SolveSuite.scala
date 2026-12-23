@@ -5,6 +5,17 @@ class SolveSuite extends munit.FunSuite:
   private val ask = Ask("x", AskKind.Count)
   private def num(p: Problem) = Solve(p).map(_.answer.toString)
 
+  test("what the question asks for is answered, by any of its words; what it does not name is not guessed"):
+    def who(what: String) = Solve(Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)),
+      Says("B", Statement.ExactlyKnights(2))), Ask(what, AskKind.Choice(List("A", "B"))))).map(_.answer.toString)
+    assertEquals(who("Who lies?"), Right("B"))
+    assertEquals(who("Who tells the truth?"), Right("A"))
+    assert(who("Who is it?").isLeft)
+    def key(what: String) = Solve(Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, Ask(what, AskKind.Count)))
+      .map(_.answer.toString)
+    assertEquals(key("the slot of key 17"), Right("4"))
+    assertEquals(key("how many probes does key 3 take"), Right("2"))
+
   test("hashing: collisions probe linearly; the answer is the last key's slot"):
     assertEquals(num(Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)), Right("5"))   // 10->3, 17->3 busy->4, 3->3,4 busy->5
 
