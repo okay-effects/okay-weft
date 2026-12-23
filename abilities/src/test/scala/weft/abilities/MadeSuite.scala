@@ -50,6 +50,7 @@ class MadeSuite extends munit.FunSuite:
     val d = distance.copy(cases = Vector(Case(train, Vector("v" -> "95 km/h", "t" -> "12 s"), "")))
     c.put(d)
     assertEquals(c.all, Vector(d))
+    assertEquals(Made.json(d)("cases").list.head("gives").string, "316.667 m")
     assertEquals(c.find(d.name).map(_.state), Some(Made.State.Provisional))
     assertEquals(c.confirm(d.name).map(m => (m.state, m.sure)), Some((Made.State.Confirmed, Sure.Read)))
     c.put(c.find(d.name).get.copy(formula = "2 * v * t"))

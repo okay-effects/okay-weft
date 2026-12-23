@@ -138,7 +138,9 @@ object Made:
   def json(m: Made): Json = Json.obj(Vector("name" -> str(m.name), "area" -> str(m.area), "about" -> str(m.about),
     "inputs" -> Json.Arr(m.inputs.map(place)), "output" -> place(m.output), "formula" -> str(m.formula),
     "cases" -> Json.Arr(m.cases.map(c => Json.obj("question" -> str(c.question), "values" ->
-      Json.Obj(c.values.map((k, v) => k -> str(v))), "answer" -> str(c.answer))))) ++
+      Json.Obj(c.values.map((k, v) => k -> str(v))), "answer" -> str(c.answer),
+      // worked out anew at each writing, for who shows the file to a person (okay-mlx's panel)
+      "gives" -> str(m.answer(c.values).merge))))) ++
     m.confirmed.map("confirmed" -> str(_)) ++ m.suspended.map("suspended" -> str(_))*)
 
   private def text(j: Json, key: String) = j.field(key).collect { case Json.Str(s) => s.trim }.getOrElse("")
