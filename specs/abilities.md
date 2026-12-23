@@ -201,6 +201,35 @@ Rules of the gate, from the measurements of organs.md §15:
 One store for every model on the gateway: an ability learned under one model serves the next. What is per model is the
 bar alone.
 
+### 4.1 Calculators the model makes, and the catalogue (*not built*)
+
+A program written for one message mixes the reading, the numbers and the formula, and nobody checked it. A calculator is
+the formula alone: its inputs typed, with units, filled from the message by the model and compared with the message's
+words. So it is checked once and used many times.
+
+**An entry** is data: name, one line of what it computes, area, inputs (name, unit), output (name, unit), the formula (an
+expression of okay-calc), questions it was made from, examples with answers, state, who confirmed it.
+
+**States.** *draft* (not used) -> *provisional* (used, said so in every answer) -> *confirmed* (as a built-in one) ->
+*suspended* (not offered). The confirmation is of the formula's hash: a changed formula is provisional again.
+
+**Draft to provisional: by code, no model asked.** The units of the formula give the output's unit; every example given is
+right; two formulas written apart agree on random inputs; it is not one already there (same inputs and output, equal on
+random inputs). Units miss a lost factor (1/2 in m v^2 / 2), and one model may be wrong twice in the same way: so what
+passes is provisional and never more.
+
+**Provisional to confirmed: a person.** Shown: the formula, the inputs with units, one worked example with small numbers,
+where it was used. Uses without a complaint prove nothing and confirm nothing. The model has no tool for it, and words in
+a message do not count, for a message may hold somebody else's text: the act is made outside the chat (the panel, the
+command line). Today's `confirm` over MCP is told "only when the person says so", which is too weak: to be moved.
+A result said to be wrong suspends the calculator at once; no confirmation is needed for that.
+
+**Choosing.** One list while it is short: 28 are chosen among well (§3). Longer: two questions, the area, then the
+calculator within it, whose list ends in "another area" (back to the first question, once). Two steps multiply their
+errors, so the second list also has calculators whose input units are all in the message, whatever their area. The switch
+is made when the measure of §3, in both languages, says that the one list is worse, not at a number fixed ahead.
+What is provisional and long unused leaves the offered list and stays in the catalogue.
+
 ## 5. MCP, both ways
 
 An ability has what an MCP tool has (a name, what it is for, typed arguments) and three things it has not: **cases**
