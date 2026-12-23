@@ -162,6 +162,13 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(Abilities.shown(model), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
       "(name L2, hitRate 0.6, time 12 ns); memoryTime: 80 ns; asked: average time")
 
+  test("why no solver answered is told beside what a program computed"):
+    val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"the facts allow nurse, pilot"}""")
+    a.look("solve this") match
+      case Seen.Findings(t) =>
+        assert(t.contains("PRINTED: n: 6") && t.contains("SAID: the facts allow nurse, pilot"), t)
+      case other => fail(other.toString)
+
   test("compute runs the model's own program, or says why not"):
     val a = abilities()
     def compute(p: String) = use(a, "compute", Json.obj("program" -> Json.Str(p)).render)

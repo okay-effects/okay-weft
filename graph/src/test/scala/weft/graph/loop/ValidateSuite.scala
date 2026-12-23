@@ -4,6 +4,13 @@ class ValidateSuite extends munit.FunSuite:
   private def q(s: String) = Q.parse(s).get
   private val ask = Ask("slot", AskKind.Index(0))
 
+  test("people counted from their list, and 'both', are no invented numbers"):
+    val prose = "One of A and B lies always, the other never. A says: B lies. B says: we are both honest. Who lies?"
+    val m = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)),
+      Says("B", Statement.ExactlyKnights(2))), Ask("Who lies?", AskKind.Choice(List("A", "B"))))
+    assertEquals(Validate.check(m, prose), Nil)
+    assert(Validate.check(m, prose.replace("both ", "")).nonEmpty)
+
   test("the two of 'no two neighbours are equal' is in the constraint"):
     val m = Counting(7, 1, 6, List(Constraint.SumIs(17), Constraint.NoEqualNeighbours), Ask("how many", AskKind.Count))
     def issues(rule: String) =

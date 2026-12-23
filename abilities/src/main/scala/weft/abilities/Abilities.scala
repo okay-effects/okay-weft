@@ -132,8 +132,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
-      // no solver takes it: what a program computes of it
-      case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write).getOrElse(no)
+      // no solver takes it: what a program computes of it. Why the solver did not is told too: "the facts allow nurse
+      // and pilot" is an answer of its own, and without it the model named one of them
+      case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write)
+          .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
+          .getOrElse(no)
       case other => other
 
   private def domains: Vector[Domain] = door.domains.flatMap(door.domain(_).toOption).filter(_.relations.nonEmpty)

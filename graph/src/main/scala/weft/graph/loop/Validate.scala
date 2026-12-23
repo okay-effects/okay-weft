@@ -135,6 +135,8 @@ object Validate:
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
       small(n) || inProse(n) || inProse(norm(n * 100)) || m.path == "parents" || m.path == "neighbours" ||
+        // a list's length is counted, not stated; "both" says two
+        m.path.endsWith(".size") || (n == 2 && raw"\bboth\b".r.findFirstIn(lower).nonEmpty) ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
     val invented = heldScans.flatMap((m, sc) => sc.nums.filterNot(said(m, _)).map(n =>
       Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct

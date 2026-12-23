@@ -102,6 +102,15 @@ results (`PART: ...`), for that is how the message was understood. A part that n
 model asks `solve` or `compute` for it. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
 calculators, no number invented (it tells nothing of the names).
 
+**By default.** An agent's request, one that brings tools, has the abilities without a prefix (since 2026-12-23);
+`able/<model>` asks for them by name, `plain/<model>` is the model as it is, `OKAY_MLX_ABLE=0` leaves only the prefix. A
+request with no tools is left alone: a script that measures the model, and the abilities' own questions to it.
+
+**What "exact" means.** The engine is exact for the task AS IT WAS UNDERSTOOD, which is shown. Seen: a memory written as
+one more cache gave 4.8 for 3.2 "exact"; a fact the model added to a puzzle with two answers "proved" one of them. So the
+first is refused by the validator, a model may not amend a task to get a proof, and the solver's reason for a refusal
+("the facts allow nurse, pilot") is told to the model.
+
 An answer no solver proved is not told at all, to the user or to the model: `cannot`. Marked "NOT exact" it was
 repeated as a fact (33.44 for 29.65). 
 
