@@ -117,6 +117,10 @@ object Made:
         val fixed = Programs.numbers(m.formula).intersect(stated).toVector.sorted
         (used -- names).toVector.sorted.map(n => s"'$n' in the formula is no input") ++
           names.filterNot(used).map(n => s"the input '$n' is not in the formula") ++
+          // 1000 between W and kW, 3600 between h and s, 100 of a percent: done to the values before the formula, so
+          // in it they are done twice; both formulas had them, and units cannot tell
+          Programs.numbers(m.formula).intersect(converting).toVector.sorted.map(n => s"the formula holds $n: values " +
+            "come in SI units and percents as fractions already, so it converts nothing") ++
           fixed.map(n => s"the formula holds $n, a value of the question: make it an input") ++
           (Expr.dim(e, m.inputs.map(p => p.name -> p.dim.get).toMap) match
             case Left(why) => Vector(s"the units do not fit: $why")
@@ -124,6 +128,8 @@ object Made:
             case _ => Vector.empty) ++
           Option.when(used == names.toSet && samples(m.inputs).count(s => m(s).isRight) < 4)(
             "the formula has no value for most inputs")
+
+  private val converting = Set("60", "100", "1000", "3600", "60000", "86400", "1000000", "3600000")
 
   // --- as data
 

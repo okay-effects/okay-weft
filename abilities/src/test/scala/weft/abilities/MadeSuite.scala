@@ -27,7 +27,7 @@ class MadeSuite extends munit.FunSuite:
     assertEquals(wrong(distance), Vector.empty)
     assertEquals(wrong(energy), Vector.empty)
     List(distance.copy(formula = "v / t"), distance.copy(formula = "v + t"), distance.copy(formula = "v * 12[s]"),
-      distance.copy(formula = "v * t * w"), distance.copy(formula = "v"), distance.copy(formula = "v % t"),
+      distance.copy(formula = "v * t * w"), distance.copy(formula = "v"), distance.copy(formula = "v % t"), distance.copy(formula = "v * 1000 / 3600 * t"),
       distance.copy(name = "beam"), distance.copy(name = "Travel Distance"), distance.copy(inputs = Vector.empty),
       distance.copy(output = Place("d", "the distance", "parsecs")), distance.copy(formula = ""))
       .foreach(m => assert(wrong(m).nonEmpty, m.toString))
@@ -83,6 +83,13 @@ class MadeSuite extends munit.FunSuite:
     assert(making(empty(), List(distance), "2 * t * v").make(train, None).left.exists(_.contains("apart")))
     assert(making(empty(), List(distance), "t * v").make(train, Some("400 m")).left.exists(_.contains("400")))
     assert(making(empty(), List(distance), "t * v").make(train, Some("316.7 m")).isRight)
+
+  test("a number said in a word is stated"):
+    val share = Made("bill-share", "everyday", "what each pays of a bill shared equally", Vector(Place("bill", "the bill",
+      "money"), Place("people", "how many share it", "")), Place("each", "what each pays", "money"), "bill / people")
+    making(empty(), Nil, "", """{"bill":"90","people":"4"}""").solve(share, "Four of us share a bill of $90.") match
+      case Reply.Answered(_, _, answer, _) => assertEquals(answer, "22.5")
+      case other => fail(other.toString)
 
   test("known already: the one there is told, not a second"):
     val c = empty(); c.put(distance)
