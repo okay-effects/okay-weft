@@ -315,12 +315,14 @@ object Abilities:
       "of 40.` no. `Why do 2 of our 90 servers restart?` no."
 
   val alone: String =
-    "A message was sent to an assistant. Would one bare value (a number, a name, a list of names, a printed output) " +
-      "answer ALL of it? Answer `yes` or `no`.\n" +
+    "A message was sent to an assistant. What does it ask to be told: one value and nothing more? A value is a number, " +
+      "a name, a word, a list of names, a printed output. It does not matter how hard the value is to find. Answer " +
+      "`yes` or `no`.\n" +
+      "yes: it has one question, and the reply can be the value alone.\n" +
       "no: it also asks why, or to explain, fix, suggest, compare or decide, or it asks for several different " +
       "things.\n" +
-      "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `When is it empty, and how can it last " +
-      "longer?` no."
+      "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Four friends sit in a row, Kim is not at an " +
+      "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no."
 
   /** the loop asked of a model behind an endpoint, for `seconds` at most: a user waits */
   def loop(url: String, model: String, seconds: Int = 120): String => Json = text =>

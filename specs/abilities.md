@@ -1,7 +1,7 @@
 # Abilities: one way to extend a local model
 
 Status: the owner's direction, 2026-12-23. Built on branches `abilities`: the module `abilities` here (§2, §3, §4), `Abled`
-in okay-llm (the turn), `AbilityPort` in okay-mlx (`able/<model>`; not yet run live). What is marked *not built* is not.
+in okay-llm (the turn), `AbilityPort` in okay-mlx (`able/<model>`; in the main gateway since 2026-12-23). What is marked *not built* is not.
 It joins [organs.md](organs.md), [loop.md](loop.md), [composite.md](composite.md).
 
 ## 1. The concept
@@ -99,8 +99,10 @@ repeated as a fact (33.44 for 29.65).
   that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong.
 
 Measured (Qwen4-35B, the option held by the grammar): one choice of three passed 6 of 10 coding messages and never
-chose a part (0 of 4); two questions: 17 of 18 on those messages, 17 of 18 on others written before it was run on
-them, all 20 coding messages passed. The two misses leave the task to the model. Small sets, written by one author.
+chose a part (0 of 4). The first question passes all 20 coding messages of two sets, 10 of them written before it was
+run on them, and missed 1 of 16 that have something to compute. The second, first asked as "would one bare value
+answer all of it", took puzzles and physics tasks for more than one value: 21 of 29 right; asked
+as "what does it ask to be told", 29 of 29. It was tuned on those 29. Small sets, by one author.
 
 **While it answers** the model may call `solve` and `teach` itself, again and again, also between the client's tools.
 
