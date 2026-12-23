@@ -156,6 +156,15 @@ lazy val organsDoor = crossProject(JVMPlatform, NativePlatform).crossType(CrossT
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
+/** ABILITIES (specs/abilities.md): what a local model can do exactly, as one thing — the organs and the loop behind one
+ * `solve`, `teach` for what is missing. The gateway that serves it gives the model */
+lazy val abilities = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("abilities"))
+  .dependsOn(organsDoor, graph)
+  .settings(name := "okay-weft-abilities", resolvers ++= (organsDoor.jvm / resolvers).value,
+    libraryDependencies += munit.value)
+  .jvmSettings(jvmNative)
+  .nativeSettings(nativeLinking)
+
 /** THE `Weigh` EFFECT ON A MODEL: an organ read by any `Lm` on any backend */
 lazy val organsModel = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-model"))
   .dependsOn(organs, models)
@@ -180,6 +189,7 @@ lazy val organsBench = project.in(file("organs-bench")).dependsOn(app.jvm, organ
 lazy val root = (project in file(".")).aggregate(
   ((core.componentProjects ++ mlxBackend.componentProjects ++ models.componentProjects ++ app.componentProjects ++
     llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects ++
-    organsEngines.componentProjects ++ organsModel.componentProjects ++ organsDoor.componentProjects)
+    organsEngines.componentProjects ++ organsModel.componentProjects ++ organsDoor.componentProjects ++
+    abilities.componentProjects)
     .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (organsBench: ProjectReference)): _*)
   .settings(publish / skip := true)
