@@ -14,6 +14,40 @@ class ValidateSuite extends munit.FunSuite:
     assertEquals(Validate.check(npv,
       "Pay 1000 now, get 400, 500 and 600 at the ends of years 1, 2 and 3. The rate is 8%."), Nil)
 
+  test("a power of a unit is no figure, years are months times twelve, the ask is in English"):
+    def money(t: String) = Q.parse(t).get
+    val loan = Loan(money("12000 rub"), List(RateSpan(1, 0.06)), money("500"), Nil, 24,
+      Ask("balance", AskKind.Quantity("USD", 0)))
+    val prose = "Взял 12 000 под 6% годовых, плачу по 500 в месяц. Сколько останется через два года?"
+    assertEquals(Validate.check(loan, Plain.figures(prose)), Nil)
+    assert(Validate.check(loan.copy(ask = loan.ask.copy(what = "остаток долга")), Plain.figures(prose))
+      .exists(_.toString.contains("ask.what")))
+    assert(Validate.check(loan.copy(months = 48), Plain.figures(prose)).nonEmpty)
+
+  test("one gene named twice, or none of the offspring where the task says all, is refused"):
+    val prose = "Both parents are Aa. What are the chances that all three of their kids show the recessive trait?"
+    val good = Genetics("Aa", "Aa", List(Trait("A", false)), 3, 3, false, Ask("chance", AskKind.Quantity("", 0)))
+    assertEquals(Validate.check(good, prose), Nil)
+    assert(Validate.check(good.copy(phenotype = List(Trait("A", true), Trait("a", false))), prose).nonEmpty)
+    assert(Validate.check(good.copy(count = 0), prose).nonEmpty)
+    assertEquals(Validate.check(good.copy(count = 0), prose.replace("all", "none of the")), Nil)
+
+  test("the last digit is the rest by ten"):
+    val m = ModPow(7, 2026, 10, Ask("last digit", AskKind.Typed(Ty.Int)))
+    assertEquals(Validate.check(m, "What's the last digit of 7^2026?"), Nil)
+    assert(Validate.check(m, "What is 7^2026?").nonEmpty)
+    assert(Validate.check(m.copy(modulus = 12), "What's the last digit of 7^2026?").nonEmpty)
+
+  test("an equation the task does not write is held when its atoms balance"):
+    def of(k: Int) = Reaction(List(Species("H2", q("2.016 g/mol"), k, Side.Reactant), Species("O2", q("32 g/mol"), 1,
+      Side.Reactant), Species("H2O", q("18.015 g/mol"), 2, Side.Product)), List(Reagent("H2", q("8 g"), 1)), None,
+      Ask("mass of H2O", AskKind.Quantity("g", 0.01)))
+    val prose = "How many grams of water from burning 8 g of hydrogen in plenty of oxygen? H2 is 2.016 g/mol, H2O 18.015."
+    assertEquals(Validate.check(of(2), prose), Nil)
+    assert(Validate.check(of(3), prose).nonEmpty)
+    assertEquals(Formula.atoms("Ca(OH)2"), Some(Map("Ca" -> 1, "O" -> 2, "H" -> 2)))
+    assertEquals(List("water", "Xy2", "(OH", "").map(Formula.atoms), List(None, None, None, None))
+
   test("people counted from their list, and 'both', are no invented numbers"):
     val prose = "One of A and B lies always, the other never. A says: B lies. B says: we are both honest. Who lies?"
     val m = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)),

@@ -53,13 +53,18 @@ object Validate:
   /** the numbers a text states, by value (`3`, `3.0` and `three` are one) */
   def numbers(text: String): Set[BigDecimal] = scan(text).nums
 
+  /** a unit's power is no figure: "9.81 m/s^2" states 9.81 */
+  private val power = raw"(m|s|м|с)\^-?\d".r
+  private def units(text: String): String = power.replaceAllIn(text, m => m.group(1))
+
   private val thousands = raw"\b\d{1,3}(?:,\d{3})+\b".r
 
+  private def shown(b: BigDecimal): String = b.bigDecimal.toPlainString   // 10000, not 1E+4
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
 
   def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p) ++
-    percents(p, prose)
+    percents(p, prose) ++ none(p, prose)
 
   // ---- a percent held as a fraction ---------------------------------------------------------------------------------
 
@@ -74,6 +79,15 @@ object Validate:
     case m: MemoryHierarchy => m.levels.zipWithIndex.map((l, i) => s"levels[$i].hitRate" -> l.hitRate)
     case _ => Nil
 
+  private val noneWords = Set("0", "no", "none", "not", "zero", "neither", "never", "without", "nor", "ни", "не", "нет",
+    "жоден", "żaden", "żadne", "nie")
+  /** "all three show the recessive trait" held as none of the three: exact and wrong */
+  private def none(p: Problem, prose: String): List[Issue] = p match
+    case g: Genetics if g.count == 0 && !g.atLeast =>
+      ensure(raw"\p{L}+|\d+".r.findAllIn(prose.toLowerCase).exists(noneWords), "count",
+        "the task does not say that none of the offspring show it: count is how many do (all three: 3)")
+    case _ => Nil
+
   /** "9%" held as 9 is 900% (a deposit of 5000 was worth 80000, said to be exact), "0.5%" held as 0.5 is 50%. A rate of
    * 100% or more must be stated as one */
   def percents(p: Problem, prose: String): List[Issue] =
@@ -85,15 +99,8 @@ object Validate:
 
   // ---- typed ------------------------------------------------------------------------------------------------------
 
-  /** money has no dimension for okay-calc: the words a task uses for it are a plain amount */
-  private val money = Set("dollar", "dollars", "usd", "$", "euro", "euros", "eur", "pln", "zloty", "zlotys", "zł", "gbp", "pound", "pounds",
-    "coin", "coins", "rub", "uah", "currency", "units", "amount", "amounts")
-  /** money said with a word before or after it is money too: "today's money", "real dollars", "dollars of 2020" */
-  private def isMoney(unit: String): Boolean =
-    val words = unit.trim.toLowerCase.split("[^a-z$zł]+").filter(_.nonEmpty)
-    words.nonEmpty && (words.exists(money) || words.contains("money"))
   private def dimOf(unit: String): Option[Dim] =
-    if isMoney(unit) || Solve.isPercent(unit) then Some(Dim.none) else Q.parse("1 " + unit).map(_.dim)
+    if Plain.isMoney(unit) || Solve.isPercent(unit) then Some(Dim.none) else Q.parse("1 " + unit).map(_.dim)
   private lazy val molar = Dim.mass / Dim.amount
   private lazy val ohm = dimOf("ohm").get
   private lazy val volt = dimOf("V").get
@@ -110,7 +117,11 @@ object Validate:
           (if tol < 0 || tol >= 1 then List(Issue(Typed, "ask.kind.relTolerance",
             "the tolerance is a fraction in [0, 1)")) else Nil)
       case _ => Nil
-    askIssue ++ (p match
+    // the solvers read what is asked by its English words
+    val (own, other) = p.ask.what.filter(_.isLetter).partition(_ < 0x80)
+    val foreign = Option.when(other.length > 2 * own.length)(Issue(Typed, "ask.what",
+      "say it in English: what is asked, names as the task writes them")).toList
+    askIssue ++ foreign ++ (p match
       case r: Reaction =>
         r.species.zipWithIndex.flatMap((s, i) => want(s"species[$i].molarMass", s.molarMass, molar, "a mass per amount (g/mol)")) ++
           r.reagents.zipWithIndex.flatMap((g, i) =>
@@ -138,17 +149,36 @@ object Validate:
 
   def complete(p: Problem, written: String): List[Issue] =
     val held = p.mentions.filter(_.kind == MentionKind.Number)
-    val heldScans = held.map(m => m -> scan(m.text))
+    val heldScans = held.map(m => m -> scan(units(m.text)))
     val heldNums = heldScans.flatMap(_._2.nums).toSet
     val unusedScans = p.unused.map(u => scan(u.text))
     val unusedNums = unusedScans.flatMap(_.nums).toSet
     // "12,000" is one number when the model holds 12000, else it may be a list with no spaces ("101,102")
-    val prose = thousands.replaceAllIn(written, m =>
+    val prose = thousands.replaceAllIn(units(written), m =>
       val whole = m.matched.replace(",", "")
       if heldNums(norm(BigDecimal(whole))) then whole else m.matched)
     val proseScan = scan(prose)
     val inProse = proseScan.nums
     val lower = prose.toLowerCase
+    // small numbers said in a word of another language may be held; they are not asked for
+    val inWords = Plain.said(prose)
+    // "for 2 years", "through a year" held in months
+    val inYears = raw"\p{L}+".r.findAllIn(lower).exists(w =>
+      Set("year", "years", "annum", "лет", "рік", "lat", "lata")(w) ||
+      List("год", "рок", "rok").exists(w.startsWith))
+
+    // the coefficients of an equation the task does not write out are chemistry's: they are right when atoms balance
+    val balances = p match { case r: Reaction => Formula.balanced(r); case _ => false }
+    // a reagent there is plenty of: its mass is used by no formula
+    val plenty = p match
+      case r: Reaction => r.species.zipWithIndex.filter((s, _) => s.side == Side.Reactant &&
+        !r.reagents.exists(_.species == s.name)).map((_, i) => s"species[$i]").toSet
+      case _ => Set.empty[String]
+    // "the last two digits" are the rest by 100
+    val digits = p match
+      case m: ModPow => raw"digits?\b|цифр|cyfr".r.findFirstIn(lower).nonEmpty && Set(1, 2, 3, 4, 5, 6)
+        .exists(k => m.modulus == BigInt(10).pow(k))
+      case _ => false
 
     val heldMonths = heldScans.filter(_._1.path.toLowerCase.contains("month")).flatMap(_._2.nums).toSet
     // the answer's tolerance the ask holds ("2% tolerance" as relTolerance 0.02): the prose's number is in the model
@@ -157,25 +187,32 @@ object Validate:
       case AskKind.Quantity(_, t) => Set(norm(BigDecimal(t)), norm(BigDecimal(t) * 100))
       case _ => Set.empty
     def covered(n: BigDecimal) = heldNums(n) || unusedNums(n) || heldNums(norm(n / 100)) || asked(norm(n)) ||
-      heldMonths(norm(n + 1)) || heldMonths(norm(n - 1))
+      heldMonths(norm(n + 1)) || heldMonths(norm(n - 1)) || inYears && heldMonths(norm(n * 12))
     // how the answer is to be written ("2 significant digits") is no figure of the task: circuits were refused for it
     val figures = scan(raw"(?i)\b\d+ (significant|decimal) (digits?|figures?|places?)".r.replaceAllIn(prose, "")).nums
     val missing = figures.filterNot(n => small(n) || covered(n)).toList.sorted.map(n =>
-      Issue(Incomplete, "prose", s"the prose states $n (a digit or a word), the model neither holds it nor lists it as unused"))
+      Issue(Incomplete, "prose", s"the prose states ${shown(n)} (a digit or a word), the model neither holds it nor lists it as unused"))
     // a fraction for a percent ("6%" held as 0.06) and a neighbouring month ("after month 6" held as 7) are the same fact said another way
     def said(m: Mention, n: BigDecimal): Boolean =
-      small(n) || inProse(n) || inProse(norm(n * 100)) || m.path == "parents" || m.path == "neighbours" ||
+      small(n) || inProse(n) || inWords(n) || inProse(norm(n * 100)) ||
+        m.path.toLowerCase.contains("month") && inYears && n % 12 == 0 && {
+          val years = norm(n / 12); small(years) || inProse(years) || inWords(years) } ||
+        balances && m.path.endsWith(".coefficient") || digits && m.path == "modulus" ||
+        m.path.endsWith(".molarMass") && plenty(m.path.stripSuffix(".molarMass")) ||
+        m.path == "parents" || m.path == "neighbours" ||
         // a list's length is counted, not stated; "both" says two
         m.path.endsWith(".size") || (n == 2 && raw"\bboth\b".r.findFirstIn(lower).nonEmpty) ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
     val invented = heldScans.flatMap((m, sc) => sc.nums.filterNot(said(m, _)).map(n =>
-      Issue(Incomplete, m.path, s"the model holds $n, the prose never states it"))).distinct
+      Issue(Incomplete, m.path, s"the model holds ${shown(n)}, the prose never states it"))).distinct
     val heldOpaque = heldScans.flatMap(_._2.opaque).toSet ++ unusedScans.flatMap(_.opaque)
     val opaqueMissing = (proseScan.opaque -- heldOpaque).toList.sorted.map(k =>
       Issue(Incomplete, "prose", s"the prose states ${k.dropWhile(_ != ':').drop(1)}, the model neither holds it nor lists it as unused"))
     val opaqueInvented = heldScans.flatMap((m, sc) => (sc.opaque -- proseScan.opaque).map(k =>
       Issue(Incomplete, m.path, s"the model holds ${k.dropWhile(_ != ':').drop(1)}, the prose never states it")))
-    val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase)).map(m =>
+    val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase))
+      // hydrogen told by its word, held as H2
+      .filterNot(m => balances && m.path.startsWith("species[")).map(m =>
       Issue(Incomplete, m.path, s"the name '${m.text}' is not in the prose"))
     // a percent the prose states may be dropped for the answer's tolerance or format, not as a figure of the task itself
     val tolerance = List("toleran", "precis", "significant", "digit", "format", "round", "error", "accura")
@@ -233,7 +270,8 @@ object Validate:
         (x.statement match
           case Statement.IsKnight(q, _) => ensure(ps(q), s"says[$i].person", s"'$q' is not one of the people")
           case Statement.ExactlyKnights(n) => ensure(n >= 0 && n <= ps.size, s"says[$i].count", s"$n of ${ps.size} people"))) ++
-        ensure(ps.size == s.people.size, "people", "two people have one name")
+        ensure(ps.size == s.people.size, "people", "two people have one name") ++
+        ensure(s.liars.forall(n => n >= 0 && n <= ps.size), "liars", s"${s.liars.getOrElse(0)} of ${ps.size} people")
     case l: Loan =>
       ensure(l.months > 0, "months", "the loan lasts at least a month") ++
         ensure(l.rates.headOption.exists(_.fromMonth == 1), "rates", "the first rate holds from month 1") ++
@@ -277,6 +315,9 @@ object Validate:
     case g: Genetics =>
       ensure(g.count >= 0 && g.count <= g.offspring, "count", s"${g.count} of ${g.offspring} offspring") ++
         ensure(g.phenotype.nonEmpty, "phenotype", "the phenotype names at least one gene") ++
+        // Aa x Aa, "show the recessive trait" held as A dominant and a recessive: exact and wrong
+        ensure(g.phenotype.map(_.gene.toLowerCase).distinct.size == g.phenotype.size, "phenotype",
+          "one gene is named twice (A and a are one gene): say of each gene once whether its trait is dominant or recessive") ++
         g.phenotype.zipWithIndex.flatMap((t, i) =>
           ensure(t.gene.length == 1 && g.parent1.toLowerCase.contains(t.gene.toLowerCase), s"phenotype[$i].gene",
             s"'${t.gene}' is not a gene letter of the parents"))

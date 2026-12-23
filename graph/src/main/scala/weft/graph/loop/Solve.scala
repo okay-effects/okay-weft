@@ -10,6 +10,11 @@ final case class Solution(answer: Val, facts: List[String])
 object Solve:
   /** the end of a refusal that is a result: the task was solved, and more than one answer fits it */
   val undecided = "what is stated does not decide"
+  /** more than one answer fits. It is the task's own doing only when nothing it states was left out of the model: "one
+   * of them lies" was, and a puzzle with one answer was said to have none */
+  private def open(fits: String, p: Problem): Either[String, Solution] = p.unused match
+    case Nil => left(s"$fits: $undecided")
+    case out => left(s"$fits, but this was left out of the model: ${out.map(_.text).mkString("; ")}")
 
   private def left(why: String): Either[String, Solution] = Left(why)
 
@@ -119,7 +124,7 @@ object Solve:
     val n = s.people.size
     if n > 20 then return left("too many people")
     val idx = s.people.zipWithIndex.toMap
-    val sols = (0 until (1 << n)).filter { mask =>
+    val sols = (0 until (1 << n)).filter(mask => s.liars.forall(_ == n - Integer.bitCount(mask))).filter { mask =>
       def knight(p: String) = (mask >> idx(p) & 1) == 1
       val count = Integer.bitCount(mask)
       s.says.forall { x =>
@@ -147,7 +152,7 @@ object Solve:
         Right(Solution(answer, List(s"exactly one assignment fits every statement: knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}",
           s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if counted then ", counted" else ""}")))
       case Nil => left("no assignment fits the statements: the model contradicts itself")
-      case more => left(s"${more.size} assignments fit the statements: $undecided")
+      case more => open(s"${more.size} assignments fit the statements", s)
 
   // ---- grid paths ---------------------------------------------------------------------------------------------------
 
@@ -325,7 +330,7 @@ object Solve:
         case List(v) => Right(Solution(Val.names(List(v)), List(s"${fits.size} assignment(s) fit every fact; " +
           s"each gives $v")))
         case Nil => left("no assignment fits the facts: the model contradicts itself")
-        case vs => left(s"the facts allow ${vs.mkString(", ")}: $undecided")
+        case vs => open(s"the facts allow ${vs.mkString(", ")}", a)
     }
 
   // ---- IPv4 subnet --------------------------------------------------------------------------------------------------
@@ -397,7 +402,10 @@ object Solve:
     raw"\b(over|above|below|under|than|at least|at most|between|except|excluding|without|single|not)\b".r
       .findFirstIn(low).foreach(w => return left(s"the question has a condition ('$w') a slice of rows cannot tell"))
     val rowsFiltered = t.rows.filter(r => filters.forall((i, v) => cell(r, i) == v))
-    val groupCol = texts.find(c => word(c._1.name) && !filters.exists(_._1 == c._2))
+    val free = texts.filterNot(c => filters.exists(_._1 == c._2))
+    // "In which city": the one column of names, whatever the table's own language calls it
+    val groupCol = free.find(c => word(c._1.name)).orElse(Option.when(free.size == 1 && (word("which") || word("who") ||
+      word("where")))(free.head))
     def value(r: List[Val]): BigDecimal = r(measure._2).number.map(_.toBigDecimal).getOrElse(BigDecimal(0))
     val facts = scala.collection.mutable.ListBuffer(s"the measure is '${measure._1.name}'") ++= filters.map((i, v) => s"slice: ${t.columns(i).name} = $v")
     val ranking = raw"\b(largest|biggest|highest|most|greatest|maximum|max|smallest|lowest|least|minimum|min|fewest)\b".r.findFirstIn(low)

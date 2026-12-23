@@ -35,6 +35,10 @@ object Modeller:
     "npv" -> ("The rate of an \"npv\" is a fraction (9% is 0.09). "),
     "real-value" -> ("The rates of a \"real-value\" are fractions (9% is 0.09). "),
     "breakeven" -> ("The tax rate of a \"breakeven\" is a fraction (20% is 0.2), 0 when none is said. "),
+    "genetics" -> ("\"phenotype\" names each gene of the parents once, by its capital letter, with \"dominant\" true or " +
+      "false for the trait asked; \"count\" is how many of the offspring show it (all three of three: 3). "),
+    "statements" -> ("\"liars\" is how many of the people lie when the task itself says it (one always lies: 1; two of " +
+      "three tell the truth: 1), else null; what a person says about the number goes to \"says\". "),
     "circuit" -> ("A \"circuit\" is closed: \"ground\" is the node where the source's other end and the last parts " +
       "meet; every node joins two parts or more. "))
 
@@ -42,7 +46,7 @@ object Modeller:
     "Write a MODEL of the task below as one JSON object, nothing else. First pick the problem class (\"class\"), then " +
       "put into the model EVERY number and name the task states, each with its unit as the task writes it. A value the " +
       "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks, in " +
-      "English. " +
+      "English whatever the task's language, its unit too (m, not м; money: currency). " +
       "Write each value in the form of its type: a fraction as 9/16 (or a decimal), a percent with %, an address with " +
       "dots (10.0.0.1), a date as yyyy-mm-dd, a quantity with its unit (12 V); an amount of money is a plain number. " +
       notes.collect { case (c, note) if classes.contains(c) => note }.mkString +
@@ -63,7 +67,8 @@ object Modeller:
       val t = attempt(text, prose, last)
       val all = tries :+ t
       if t.ok then Outcome.Built(t.problem.get, all)
-      else if all.size >= maxTries then Outcome.Unreadable(all)
+      // a correction that changed nothing is asked for in the same words again: the reply would be the same
+      else if all.size >= maxTries || last.nonEmpty && t.problem == last then Outcome.Unreadable(all)
       else
         val now = t.problem.orElse(last)
         go(retry(t, now), all, now)

@@ -74,6 +74,7 @@ object Programs:
 
   /** the numbers a message states, in the ways a task may write them again: "12,000" as 12000, "6%" as 0.06 */
   private[abilities] def stated(message: String): Set[String] =
-    numbers(message) ++ numbers("\\d{1,3}(?:,\\d{3})+".r.replaceAllIn(message, _.matched.replace(",", ""))) ++
+    numbers(message) ++ numbers(weft.graph.loop.Plain.figures(message)) ++
+      numbers("\\d{1,3}(?:,\\d{3})+".r.replaceAllIn(message, _.matched.replace(",", ""))) ++
       "(\\d+(?:\\.\\d+)?)\\s*%".r.findAllMatchIn(message).map(m => plain((BigDecimal(m.group(1)) / 100).toString)) ++
       Set("0", "1", "2")

@@ -1,6 +1,16 @@
 package weft.graph.loop
 
 class SolveSuite extends munit.FunSuite:
+  test("one of them lies, said by the task: it is held and decides; left out, nothing is undecided"):
+    // Anna: Boris lies. Boris: Vera lies. Vera: Anna and Boris both lie.
+    val says = List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.IsKnight("A", false)))
+    val who = Ask("who lies", AskKind.Choice(List("A", "B", "C")))
+    val three = Statements(List("A", "B", "C"), says :+ Says("C", Statement.IsKnight("A", true)), who)
+    assertEquals(Solve(three.copy(liars = Some(1))).map(_.answer.show), Right("B"))
+    assert(Solve(three).left.exists(_.endsWith(Solve.undecided)))
+    val left = Solve(three.copy(unused = List(Unused("exactly one of them lies", "not needed"))))
+    assert(left.left.exists(e => !e.endsWith(Solve.undecided) && e.contains("exactly one of them lies")), left.toString)
+
   private def q(s: String) = Q.parse(s).get
   private val ask = Ask("x", AskKind.Count)
   private def num(p: Problem) = Solve(p).map(_.answer.toString)

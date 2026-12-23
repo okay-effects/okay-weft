@@ -20,9 +20,16 @@ class ModellerSuite extends munit.FunSuite:
     assert(seen(1).indexOf("refuted") < seen(1).indexOf("Analysis"))   // the analysis follows the error
 
   test("three refutations make the model unreadable, with every try kept"):
-    val out = Modeller.build(prose, (_, _, _) => wrong)
+    val other = wrong.replace("17", "99")
+    var n = 0
+    val out = Modeller.build(prose, (_, _, _) => { n += 1; if n % 2 == 1 then wrong else other })
     assert(out.isInstanceOf[Modeller.Outcome.Unreadable])
     assertEquals(out.tries.size, 3)
+
+  test("a correction that changes nothing ends the tries"):
+    val out = Modeller.build(prose, (_, _, _) => wrong)
+    assert(out.isInstanceOf[Modeller.Outcome.Unreadable])
+    assertEquals(out.tries.size, 2)
 
   test("a text that is no model is an error in words"):
     val t = Modeller.attempt("I think it is 3", prose)

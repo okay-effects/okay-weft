@@ -68,9 +68,11 @@ trait Host:
 
 object Loop:
   /** `classes`: what the task may be of; `proved`: only an answer a solver proves is wanted */
-  def run(id: String, prose: String, host: Host, store: Store, maxCycles: Int = 3,
+  def run(id: String, told: String, host: Host, store: Store, maxCycles: Int = 3,
       classes: List[String] = Problem.classes, proved: Boolean = false): Result =
-    store.write(s"$id/problem.txt", prose)
+    store.write(s"$id/problem.txt", told)
+    // what the writer and the checks read: "200 000" is one number to both
+    val prose = Plain.figures(told)
     def cycle(n: Int, amendedFrom: Option[(Problem, String)]): Result =
       val dir = s"$id/cycle-$n"
       // 1. the model, refutably (an amended model is validated the same way)

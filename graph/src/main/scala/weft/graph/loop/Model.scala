@@ -19,7 +19,12 @@ final case class Q(text: String, quantity: Quantity):
 object Q:
   /** a quantity from text; none when the number or the unit does not parse (a unit okay-calc does not know is an error to
    * report, not a guess) */
-  def parse(text: String): Option[Q] = Quantity.parse(text.trim).map(Q(text.trim, _))
+  def parse(text: String): Option[Q] =
+    val t = text.trim
+    def of(s: String) = Quantity.parse(s).map(Q(s, _))
+    of(t).orElse(of(raw"(?i)\bohms?\b|Ом".r.replaceAllIn(t.replace("кОм", "kohm"), "ohm")))
+      // an amount of money is a plain number: "40000 rub", "$1200"
+      .orElse(raw"-?\d+(?:\.\d+)?".r.findFirstIn(t).filter(n => Plain.isMoney(t.replace(n, ""))).flatMap(of))
   def count(n: Int): Q = Q(n.toString, Quantity.parse(n.toString).get)
 
 /** WHAT THE TASK ASKS: a quantity (with its unit and the tolerance the problem allows), a count, an index, a choice among
@@ -125,7 +130,9 @@ object Statement:
 
 final case class Says(speaker: String, statement: Statement)
 
-final case class Statements(people: List[String], says: List[Says], ask: Ask, unused: List[Unused] = Nil) extends Problem:
+/** `liars`: how many of the people lie, when the task itself says so (not one of them) */
+final case class Statements(people: List[String], says: List[Says], ask: Ask, unused: List[Unused] = Nil,
+    liars: Option[Int] = None) extends Problem:
   override def graph: Option[Graph] = Some(Graph(people.toSet, says.collect {
     case Says(a, Statement.IsKnight(b, _)) => (a, b, "says-about") }))
 

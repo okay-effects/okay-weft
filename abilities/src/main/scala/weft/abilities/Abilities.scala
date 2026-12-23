@@ -140,7 +140,9 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       else Reply.Cannot("no program could be written that computes it")
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
-      case no: Reply.Cannot if facts.isEmpty => note(s"${by.name} refused"); Programs.written(task.text, models.write)
+      case no: Reply.Cannot if facts.isEmpty =>
+        note(if by.classes.isEmpty then s"${by.name}: a program" else s"${by.name} refused")
+        Programs.written(task.text, models.write)
           .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
       case other => other
@@ -374,7 +376,8 @@ object Abilities:
       "no: it also asks why, or to explain, fix, suggest, compare or decide, or it asks for several different " +
       "things.\n" +
       "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Four friends sit in a row, Kim is not at an " +
-      "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no."
+      "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no. `How long is the " +
+      "fence and what does it cost?` no."
 
   /** the loop asked of a model behind an endpoint, for `seconds` at most: a user waits */
   def loop(url: String, model: String, seconds: Int = 120): (String, List[String]) => Json = (text, classes) =>

@@ -19,6 +19,11 @@ class TableSolveSuite extends munit.FunSuite:
     assertEquals(run("What is the total amount of product C?", Ty.Int), Right("1151"))
     assertEquals(run("How many records are there?", Ty.Int), Right("26"))
     assertEquals(run("What is the largest amount?", Ty.Int), Right("198"))
+  test("the one column of names is the group, whatever the table calls it"):
+    val t = Table(List(Column("Город", Ty.Text), Column("amount", Ty.Int)), List(List(Val.VText("Львов"), Val.int(5)),
+      List(Val.VText("Киев"), Val.int(9)), List(Val.VText("Львов"), Val.int(6))),
+      ask("Which city has the largest total amount?"))
+    assertEquals(Solve(t).map(_.answer.show), Right("Львов"))
   test("a tie for the largest is refused, not guessed"):
     val t = Table(cols, List(row("A", "x", 1), row("B", "x", 1)), ask("Which region has the largest total amount?"))
     assert(Solve(t).left.exists(_.contains("tie")))
