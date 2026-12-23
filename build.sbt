@@ -143,6 +143,19 @@ lazy val organsEngines = crossProject(JVMPlatform, NativePlatform).crossType(Cro
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
+/** THE ORGANS AS TOOLS FOR AN AGENT: facts and a question in, an exact answer out; the models come as two
+ * functions (the gateway that serves them gives them) */
+lazy val organsDoor = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-door"))
+  .dependsOn(organsEngines)
+  .settings(name := "okay-weft-organs-door",
+    resolvers ++= Seq("okay-simple" at "https://okay-effects.github.io/okay-simple/maven",
+      "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
+      "okay-calc" at "https://okay-effects.github.io/okay-calc/maven",
+      "okay-frames" at "https://okay-effects.github.io/okay-frames/maven"),
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1", munit.value))
+  .jvmSettings(jvmNative)
+  .nativeSettings(nativeLinking)
+
 /** THE `Weigh` EFFECT ON A MODEL: an organ read by any `Lm` on any backend */
 lazy val organsModel = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-model"))
   .dependsOn(organs, models)
@@ -167,6 +180,6 @@ lazy val organsBench = project.in(file("organs-bench")).dependsOn(app.jvm, organ
 lazy val root = (project in file(".")).aggregate(
   ((core.componentProjects ++ mlxBackend.componentProjects ++ models.componentProjects ++ app.componentProjects ++
     llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects ++
-    organsEngines.componentProjects ++ organsModel.componentProjects)
+    organsEngines.componentProjects ++ organsModel.componentProjects ++ organsDoor.componentProjects)
     .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (organsBench: ProjectReference)): _*)
   .settings(publish / skip := true)
