@@ -218,6 +218,14 @@ one prefix computed once, interactive first, warm system prompts) is okay-mlx's 
   end (`wait_seconds`) and both waits are 100 s by default. Live 2026-12-22: assignment L2 and L3 through okay-agent
   right in 55 s and 21 s — the loops were short, the long path not exercised. Done when: a 400 s loop answered
   through okay-agent within its turns.
+- [x] **One model for every agent** (DONE 2026-12-23, specs/composite.md; okay-weft cba9850..HEAD, okay-orchestra
+  4ba6340 RESULTS.md "composite"): `weft composite` serves `okay/composite` on OpenAI chat, Anthropic messages and
+  OpenAI Responses; the model behind routes each agent turn (needs tools? then an exact task?), `solve` runs the loop
+  and answers the turn, the rest goes to the gateway as it came. The 13 L2 tasks with nothing configured but the model,
+  four rounds: opencode default 12–13/13, okay-agent 12–13, Claude Code 12–13, codex 11–13 (round 4: 12, 12, 12,
+  13); every miss a task the router passed; coding messages with computed content `pass` in each agent, files right.
+  Open: the router's residual flips under load (code to trace read as "needs tools"); a follow-up turn after a
+  `solve` is the agent's own.
 
 ## Next: the loop of §17.12 — model of the task, hypotheses, checks, analysis (owner's design 2026-12-16)
 
