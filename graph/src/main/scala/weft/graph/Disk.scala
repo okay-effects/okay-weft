@@ -24,4 +24,4 @@ object Disk:
     .getOrElse(Path.of(sys.props("user.home"), ".cache", "weft", "graphs"))
   def fresh(): Disk =
     val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-    new Disk(root.resolve(s"$stamp-${(System.nanoTime() % 100000).toString}"))
+    new Disk(root.resolve(s"$stamp-${System.nanoTime() % 100000}-${java.util.UUID.randomUUID().toString.take(8)}"))

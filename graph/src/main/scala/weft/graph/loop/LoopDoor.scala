@@ -21,12 +21,15 @@ object LoopDoor:
 
   private final case class Running(thread: Thread, host: ChatHost)
   private val running = new ConcurrentHashMap[String, Running]()
+  private val started = java.util.concurrent.atomic.AtomicLong(0)
 
   /** start the loop on a task with a host; wait up to `waitMillis`; the run's state then */
   def solve(prose: String, waitMillis: Long, dir: Path = root, host: => ChatHost = {
     val (url, model) = endpoint; ChatHost(new weft.graph.Chat(url, model)) }): Json =
     val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-    val id = s"$stamp-${(System.nanoTime() % 100000).toString}"
+    // counted: by the clock alone two loops started at one instant were one run, and each could be told the other's
+    // answer (a gateway's batch lets go of two requests at once)
+    val id = s"$stamp-${System.nanoTime() % 100000}-${started.incrementAndGet()}"
     val h = host
     val work: Runnable = () =>
       try Loop.run(id, prose, h, Store.disk(dir))
