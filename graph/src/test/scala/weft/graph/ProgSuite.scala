@@ -141,3 +141,42 @@ class ProgSuite extends munit.FunSuite:
     do assert(val_(src).startsWith("ERROR"), src)
     assert(Prog.parse("answer = sum(").isLeft)
   }
+
+  // expected: CPython 3's own output
+  test("printed as Python prints: a dict in its own order, floats, `end`, a line begun and ended by two prints") {
+    def out(src: String) = Prog.run(src).map(_.printed)
+    assertEquals(out("d = {}\nfor k in 'fedcba': d[k] = 1\nprint(d)"),
+      Right("{'f': 1, 'e': 1, 'd': 1, 'c': 1, 'b': 1, 'a': 1}"))
+    assertEquals(out("print(1/3, 1e-7, 2e16, 0.1+0.2, 5/2, 1e22, 0.0001, 1.5e-5, 123456789.0, 1e15, -0.0)"),
+      Right("0.3333333333333333 1e-07 2e+16 0.30000000000000004 2.5 1e+22 0.0001 1.5e-05 123456789.0 1000000000000000.0 -0.0"))
+    assertEquals(out("for i in range(3): print(i, end=' ')\nprint('x', 2, sep='-')\nprint(5, end='')"), Right("0 1 2 x-2\n5"))
+    assertEquals(out("from collections import Counter\nprint(dict(Counter('mississippi')))"),
+      Right("{'m': 1, 'i': 4, 's': 4, 'p': 2}"))
+  }
+
+  test("trace: the names at the end in the source's order, and how often each loop went round") {
+    val t = Prog.trace("i = 1\nn = 0\nwhile i < 1000:\n    i = i + i // 7 + 1\n    n = n + 1\nprint(n)\n").toOption.get
+    assertEquals(t.names.map((n, v) => n -> Prog.show(v)), Vector("i" -> "1051", "n" -> "40"))
+    assertEquals((t.printed, t.passes), ("40", Vector("while" -> 40L)))
+    assertEquals(Prog.trace("t = 0\nfor a in range(3):\n  for b in range(a):\n    t += b\nfor a in range(2): t += 1").map(_.passes),
+      Right(Vector("for a (loop 1)" -> 3L, "for b" -> 3L, "for a (loop 3)" -> 2L)))
+  }
+
+  test("trace refuses where a change through one name would be seen through another, or a set's order is") {
+    Vector("a=[1]\nb=a\nb.append(3)\nprint(a)", "g=[[0]*2]*2\ng[0][0]=1\nprint(g)", "def f(xs): xs.append(1)\nq=[]\nf(q)\nprint(q)",
+      "rows=[]\nr=[]\nrows.append(r)\nr.append(5)\nprint(rows)", "def f(x, acc=[]):\n  acc.append(x)\n  return acc\nf(1)\nprint(f(2))",
+      "a=[1]\nb=a\nb+=[2]\nprint(a)", "a={'k':[1]}\nx=a['k']\nx.append(2)\nprint(a)", "print({'b','a','c'})",
+      "for x in {'b','a'}: print(x)", "print(list({3,1,2}))", "a=[[1]]\nb=list(a)\nb[0].append(2)\nprint(a)",
+      "a=[[1],[2]]\nfor r in a: r.append(0)\nprint(a)")
+      .foreach(p => assert(Prog.trace(p).isLeft, p))
+  }
+
+  test("trace takes what is only like that") {
+    Vector("a=[1,2]\nb=a[:]\nb.append(3)\nprint(a,b)" -> "[1, 2] [1, 2, 3]",
+      "rows=[]\nfor i in range(2):\n  row=[]\n  row.append(i)\n  rows.append(row)\nprint(rows)" -> "[[0], [1]]",
+      "g=[[0]*2 for _ in range(2)]\ng[0][1]=5\nprint(g)" -> "[[0, 5], [0, 0]]",
+      "a=[1]\nb=a\nb=[2]\nb.append(3)\nprint(a,b)" -> "[1] [2, 3]",
+      "print(sorted({3,1,2}), len({1,2}))" -> "[1, 2, 3] 2",
+      "def total(xs): return sum(xs)\nxs=[1,2]\nprint(total(xs))\nys=[5]\nys.append(1)\nprint(ys)" -> "3\n[5, 1]",
+      "a=[1]\na+=[2]\nprint(a)" -> "[1, 2]").foreach((p, o) => assertEquals(Prog.trace(p).map(_.printed), Right(o), p))
+  }

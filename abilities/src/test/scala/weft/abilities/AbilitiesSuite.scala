@@ -16,6 +16,7 @@ class AbilitiesSuite extends munit.FunSuite:
       // which ability: told by the word the message uses, as the options' own words are in the prompt too
       if options.contains("calculation") then return options.map(o =>
         if asked.linesIterator.drop(1).next().contains(" parent ") == (o == "family") then 1.0 else 0.0)
+      if options.contains("none") then return options.map(o => if asked.contains("what is " + o) then 1.0 else 0.0)
       if options == Vector("yes", "no") then
         val yes = asked.contains("solve") ||
           messages.head("content").string == Abilities.computable && asked.contains("part:")
@@ -99,16 +100,35 @@ class AbilitiesSuite extends munit.FunSuite:
     look("solve this", by = "model") match
       case Seen.Findings(t) => assert(t.startsWith("CANNOT") && !t.contains("37"), t)
       case other => fail(other.toString)
-    asked = Vector.empty
-    look("part: why 37 times?", "- How often does\n  this loop run?\n- What does it print?") match
-      case Seen.Findings(t) => assert(t.contains("QUESTION: What does it print?\nSURE: exact\nANSWER: 37"), t)
+    // more is asked: a program written for it, run, and told with what it gave
+    val source = "```python\nk = 37 + 5\nprint(\"k:\", k)\n```"
+    look("part: why 37 times?", source) match
+      case Seen.Findings(t) =>
+        assert(t.contains("k = 37 + 5") && t.contains("PRINTED: k: 42") && t.contains("does not state: 5"), t)
       case other => fail(other.toString)
-    assertEquals(asked, Vector("How often does\n  this loop run?", "What does it print?"))
-    assertEquals(look("part: why?", "- Why?", by = "model"), Seen.Nothing) // nothing proved: nothing told
     assertEquals(look("part: why?", "NONE"), Seen.Nothing)
-    asked = Vector.empty
-    assertEquals(look("part: why 37 times?", "- What is 38 * 2?"), Seen.Nothing) // a number the message has not
-    assertEquals(asked, Vector.empty)
+    assertEquals(look("part: why?", "```python\nprint(x)\n```"), Seen.Nothing) // it fails, twice
+
+  private val loopCode =
+    "\n```python\ni = 1\nn = 0\nwhile i < 1000:\n    i = i + i // 7 + 1\n    n = n + 1\nprint(n)\n```"
+
+  test("a program in the message is run as it is, no model copying it: the value asked for chosen, or all told"):
+    val a = abilities()
+    assertEquals(a.look("solve: what is printed?" + loopCode),
+      Seen.Answer("UNDERSTOOD: printed, the program given run exactly\nSURE: exact\nANSWER: 40"))
+    a.look("part: why not 36?" + loopCode) match
+      case Seen.Findings(t) =>
+        assert(Vector("PRINTED: 40", "i = 1051, n = 40", "`while` went round 40 times").forall(t.contains), t)
+      case other => fail(other.toString)
+    assertEquals(asked, Vector.empty) // the loop was not needed
+
+  test("compute runs the model's own program, or says why not"):
+    val a = abilities()
+    def compute(p: String) = use(a, "compute", Json.obj("program" -> Json.Str(p)).render)
+    assertEquals(compute("print('total:', sum(min(0.2 * 1.7**k, 10) for k in range(9)))").linesIterator.next(),
+      "PRINTED: total: 29.645021259999996")
+    assert(compute("print(open('x'))").startsWith("NOT RUN"))
+    assert(compute("a=[1]\nb=a\nb.append(2)\nprint(a)").startsWith("NOT RUN"))
 
   test("relations told in words: the facts written down, those not in the words dropped, and said back"):
     val a = abilities("parent(Olga, Anna)\nparent(Anna, Vera)\nparent(Anna, Zoe)\nlikes(Olga, Vera)")

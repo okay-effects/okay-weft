@@ -51,7 +51,8 @@ tools over plain MCP (§7).
 | cases | questions with known answers: the gate that lets it in, and lets a new version in |
 | version | the hash of the above |
 
-An answer is always one of three: **answered** (the value, and the meaning said back in words), **unsure** (what was
+An answer is always one of four: **answered** (the value, and the meaning said back in words), **partly** (not the
+answer, but values computed on the way to it: the model goes on from them), **unsure** (what was
 read, below its bar), **cannot** (no ability means this, or the engine could not prove it). Never a guess.
 
 What exists already has this shape; the difference is how the meaning is produced:
@@ -81,11 +82,21 @@ all the data to compute something it asks about; would one bare value answer all
 | sorted | what happens |
 |---|---|
 | yes, yes: the whole message is one exact task | the engine's answer is the turn's answer |
-| yes, no: more is asked, but something in it can be computed | up to three questions are written out, each solved; what was PROVED is told to the model, which answers the rest |
+| yes, no: more is asked, but something in it can be computed | the program in the message is run, or one is written for it and run; all it gave is told to the model, which answers the rest |
 | no | the model answers as it would |
 
 An answer no solver proved is not told at all, to the user or to the model: `cannot`. Marked "NOT exact" it was
-repeated as a fact (33.44 for 29.65). A question written for a `part` may use no number the message has not.
+repeated as a fact (33.44 for 29.65). 
+
+**Programs** (`Programs`, over the exact machine `weft.graph.Prog`) are how a message is computed from:
+
+- a program IN the message is run as it is, no model copying it (a copy lost `n = n + 1`, and 0 was computed, "exact");
+  told: what it printed, what every name holds at the end, how often each loop went round. No model is asked, so it
+  takes no time;
+- else the model WRITES one short program over the message's data. It is told together with what it printed: the program
+  is how the message was understood. Numbers in it that the message does not state are named;
+- "run exactly" is said only where the machine is Python: `Prog.trace` refuses a program where two names hold one list
+  that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong.
 
 Measured (Qwen4-35B, the option held by the grammar): one choice of three passed 6 of 10 coding messages and never
 chose a part (0 of 4); two questions: 17 of 18 on those messages, 17 of 18 on others written before it was run on
@@ -113,10 +124,12 @@ sure choice (organs.md §18), so many tools are chosen in steps: the ability, th
 
 ## 4. What the model sees
 
-Two tools, however many abilities there are:
+Three tools, however many abilities there are:
 
 - `solve {task, facts?}`: which ability it is, is a reading too (`Abilities.solve`); in words alone, the model writes
   the facts down, a name not in the words is dropped, and the facts are said back.
+- `compute {program}`: the model's own short program, run exactly. One it does call by itself: in 3 of 4 answers of the
+  first run it was offered in, where `solve` was called in 1 of 4.
 - `teach {question, examples}`: after a `cannot`. An author model writes the rules; the examples decide.
 
 A person has two more on `/mcp`: `abilities` (what there is, what waits) and `confirm`.

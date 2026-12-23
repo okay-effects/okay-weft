@@ -2,6 +2,8 @@ package weft.graph
 
 import Prog.*
 
+import scala.collection.immutable.VectorMap
+
 /** THE LIBRARY OF THE PROGRAM LANGUAGE: the builtins a computation needs, `math`, `itertools`, `functools`, `Fraction`,
  * and the methods of strings, lists, dicts and sets. Exact where the values are (ints of any size, fractions). */
 final class Lib(m: Machine):
@@ -12,6 +14,16 @@ final class Lib(m: Machine):
   private def dbl(v: V): Double = v match
     case I(i) => i.toDouble; case F(f) => f; case B(b) => if b then 1 else 0; case Q(n, d) => n.toDouble / d.toDouble
     case x => err(s"${m.typeName(x)} is not a number")
+  /** a sum of floats as Python (3.12 on) makes it: the rounding lost at each step kept and added at the end
+   * (Neumaier) */
+  private def total(xs: Vector[Double]): Double =
+    var sum = 0.0
+    var lost = 0.0
+    xs.foreach { x =>
+      val t = sum + x
+      lost += (if scala.math.abs(sum) >= scala.math.abs(x) then (sum - t) + x else (x - t) + sum)
+      sum = t }
+    if lost.isNaN || lost.isInfinite then sum else sum + lost
   private def b(name: String)(f: List[V] => V): (String, V) = name -> Builtin(name, f)
   private def seq(v: V): Vector[V] = m.iterate(v).toVector
   private def lst(xs: Iterable[V]): V = L(xs.toVector)
@@ -70,7 +82,8 @@ final class Lib(m: Machine):
     case List(x @ (I(_) | B(_))) => I(int(x))
     case List(x) => I(BigDecimal(dbl(x)).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toBigInt)
     case List(x, n) => val k = int(n).toInt
-      x match { case I(i) if k >= 0 => I(i); case _ => F(BigDecimal(dbl(x)).setScale(k, BigDecimal.RoundingMode.HALF_EVEN).toDouble) }
+      x match { case I(i) if k >= 0 => I(i); case _ =>
+        F(BigDecimal.exact(dbl(x)).setScale(k, BigDecimal.RoundingMode.HALF_EVEN).toDouble) }
     case _ => err("round takes one or two arguments")
 
   private def groups(digits: String): String = digits.reverse.grouped(3).mkString(",").reverse
@@ -135,10 +148,20 @@ final class Lib(m: Machine):
     "math" -> Module("math"), "itertools" -> Module("itertools"), "functools" -> Module("functools"),
     "fractions" -> Module("fractions"), "statistics" -> Module("statistics"), "collections" -> Module("collections"),
     // collections: a dict with a default made by the factory (`defaultdict(int)`), a count of each item (`Counter`)
-    b("defaultdict")(a => D(a.headOption.fold(Map.empty[V, V])(f => Map.empty[V, V].withDefault(_ => m.apply(f, Nil))))),
-    b("Counter")(a => D((if a.isEmpty then Map.empty[V, V] else seq(a.head).groupBy(identity).map((k, v) => k -> (I(v.length): V)))
+    b("defaultdict")(a => D(a.headOption.fold(VectorMap.empty[V, V]: Map[V, V])(f =>
+      (VectorMap.empty[V, V]: Map[V, V]).withDefault(_ => m.apply(f, Nil))))),
+    b("Counter")(a => D((
+      if a.isEmpty then VectorMap.empty[V, V]
+      else
+        val xs = seq(a.head)
+        val n = xs.groupBy(identity)
+        xs.distinct.map(k => k -> (I(n(k).length): V)).to(VectorMap))
       .withDefaultValue(I(0)))),
-    b("print")(a0 => { val (a, o) = kws(a0); m.out += a.map(Prog.show).mkString(o.get("sep").map(Prog.show).getOrElse(" ")); NoneV }),
+    b("print")(a0 =>
+      val (a, o) = kws(a0)
+      def said(key: String, else_ : String) = o.get(key).filter(_ != NoneV).fold(else_)(Prog.show)
+      m.print(a.map(Prog.show).mkString(said("sep", " ")), said("end", "\n"))
+      NoneV),
     b("len")(a => a.head match
       case L(x, _) => I(x.length); case S(s) => I(s.length); case D(d) => I(d.size); case St(s) => I(s.size)
       case x => err(s"len of ${m.typeName(x)}")),
@@ -150,7 +173,13 @@ final class Lib(m: Machine):
       val n = if st > 0 then (hi - lo + st - 1) / st else (lo - hi - st - 1) / (-st)
       limit(n)
       L(Vector.tabulate(scala.math.max(0, n.toInt))(i => I(lo + st * i)))),
-    b("sum")(a0 => { val (a, _) = kws(a0); seq(a.head).foldLeft(a.lift(1).getOrElse(I(0)))((x, y) => m.binary("+", x, y)) }),
+    b("sum")(a0 =>
+      val (a, _) = kws(a0)
+      val xs = seq(a.head)
+      val from = a.lift(1).getOrElse(I(0))
+      if xs.exists(_.isInstanceOf[F]) && (from +: xs).forall { case _: F | _: I | _: B => true; case _ => false }
+      then F(total((from +: xs).map(dbl)))
+      else xs.foldLeft(from)((x, y) => m.binary("+", x, y))),
     b("min")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) < 0 then y else x).getOrElse(err("min of nothing")) }),
     b("max")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) > 0 then y else x).getOrElse(err("max of nothing")) }),
     b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case x => I(int(x).abs) }),
@@ -164,7 +193,9 @@ final class Lib(m: Machine):
     b("list")(a => if a.isEmpty then L(Vector.empty) else lst(seq(a.head))),
     b("tuple")(a => if a.isEmpty then L(Vector.empty, true) else L(seq(a.head), true)),
     b("set")(a => St(if a.isEmpty then Set.empty else seq(a.head).toSet)),
-    b("dict")(a => if a.isEmpty then D(Map.empty) else a.head match { case D(d) => D(d); case x => D(seq(x).map(p => seq(p)).map(p => p(0) -> p(1)).toMap) }),
+    b("dict")(a => if a.isEmpty then D(VectorMap.empty) else a.head match
+      case D(d) => D(d)
+      case x => D(seq(x).map(p => seq(p)).map(p => p(0) -> p(1)).to(VectorMap))),
     b("sorted")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key").orElse(a.lift(1))); val r = o.get("reverse").exists(m.truthy); val s = seq(a.head).sortWith((x, y) => order(k(x), k(y)) < 0); lst(if r then s.reverse else s) }),
     b("reversed")(a => lst(seq(a.head).reverse)),
     b("enumerate")(a => { val st = a.lift(1).map(int).getOrElse(BigInt(0)); lst(seq(a.head).zipWithIndex.map((x, i) => L(Vector(I(st + i), x), true))) }),

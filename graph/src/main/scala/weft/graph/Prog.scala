@@ -1,5 +1,6 @@
 package weft.graph
 
+import scala.collection.immutable.VectorMap
 import scala.collection.mutable
 
 /** A SMALL, EXACT PROGRAMMING LANGUAGE AS A SUBAGENT (SPEC §17.8): the part of Python a model writes for a computation —
@@ -437,11 +438,77 @@ object Prog:
   private case object ContinueF extends Flow
 
   // ---- the machine
-  final class Machine(fuel: Long, val input: Map[String, V] = Map.empty, deadline: Long = Long.MaxValue):
+  final class Machine(fuel: Long, val input: Map[String, V] = Map.empty, deadline: Long = Long.MaxValue,
+      watch: Boolean = false):
     private var steps = 0L
     def stepsTaken: Long = steps
     private var depth = 0
     val out = mutable.ArrayBuffer.empty[String]
+    /** a line begun by `print(…, end=" ")` and not ended yet */
+    private var line = ""
+    def print(s: String, end: String): Unit =
+      val all = line + s + end
+      if all.endsWith("\n") then { out += all.dropRight(1); line = "" } else line = all
+    /** how often each loop's body was begun, by the statement itself */
+    val passes = java.util.IdentityHashMap[Stmt, Long]()
+    private def pass(s: Stmt): Unit = { passes.put(s, passes.getOrDefault(s, 0L) + 1); () }
+
+    // WHERE THIS MACHINE IS NOT PYTHON. Its lists, dicts and sets are values, Python's are objects: two names of one
+    // object see each other's changes there and not here. So the names that may hold one object are kept together, and
+    // a change through one of them is a doubt; a set's order is one too. Only `trace` asks: it says "exactly"
+    var doubt: Option[String] = None
+    private def doubted(why: String): Unit = if watch && doubt.isEmpty then doubt = Some(why)
+    /** a set's order is Python's own: seen by whatever goes through one or shows one */
+    private def ordered(v: V): Unit = v match
+      case St(xs) if xs.size > 1 => doubted("it depends on the order of a set")
+      case L(xs, _) if watch => xs.foreach(ordered)
+      case _ => ()
+    private val Orderless = Set("sorted", "sum", "min", "max", "len", "set", "frozenset", "any", "all", "bool")
+    private var together = Vector.empty[Set[String]]
+    private val Elsewhere = "*"
+    private def changeable(v: V): Boolean = v match
+      case L(_, false) | D(_) | St(_) => true; case L(xs, _) => xs.exists(changeable); case _ => false
+    private def holds(v: V): Boolean = v match
+      case L(xs, _) => xs.exists(changeable); case D(m) => m.valuesIterator.exists(changeable); case _ => false
+    private def names(e: Expr, env: Env): Set[String] = e match
+      case Name(n) => if env.get(n).exists(changeable) then Set(n) else Set.empty
+      case Index(a, _) => names(a, env)
+      case Slice(a, _, _, _) => names(a, env)
+      case Attr(a, _) => names(a, env)
+      case Star(a) => names(a, env)
+      case Bin(op, a, b) => 
+        names(a, env) ++ names(b, env) ++ (if op == "*" && (nests(a) || nests(b)) then Set(Elsewhere) else Set.empty)
+      case BoolOp(_, a, b) => names(a, env) ++ names(b, env)
+      case IfE(_, a, b) => names(a, env) ++ names(b, env)
+      case Call(f, as, kw) => names(f, env) ++ (as ++ kw.map(_._2)).flatMap(names(_, env))
+      case ListE(xs, _) => xs.flatMap(names(_, env)).toSet
+      case DictE(kv) => kv.flatMap((_, v) => names(v, env)).toSet
+      case Comp(_, elt, value, gens) => (elt +: value.toList ++: gens.map(_._2)).flatMap(names(_, env)).toSet
+      case _ => Set.empty
+    /** a list written with something changeable in it: `[[0]] * 2` is one row twice */
+    private def nests(e: Expr): Boolean = e match
+      case ListE(xs, _) => xs.exists { case Lit(_) | Un(_, _) | Cmp(_, _) => false; case _ => true }
+      case Bin(_, a, b) => nests(a) || nests(b)
+      case _ => false
+    /** the names whose object `v`, the value of `e`, is or has in it */
+    private def from(e: Expr, v: V, env: Env): Set[String] =
+      val made = e match
+        case Name(_) | Index(_, _) | IfE(_, _, _) | BoolOp(_, _, _) | Call(_, _, _) => false
+        case _ => true
+      val copied = made || (e match
+        case Call(Name("list" | "sorted" | "dict" | "set" | "tuple" | "reversed"), _, _) => true
+        case _ => false)
+      if watch && (if copied then holds(v) else changeable(v)) then names(e, env) else Set.empty
+    private def tie(n: String, others: Set[String]): Unit =
+      if others.exists(_ != n) then
+        val (mine, rest) = together.partition(g => g(n) || g.exists(x => x != Elsewhere && others(x)))
+        together = rest :+ (mine.foldLeft(others + n)(_ ++ _))
+    private def untie(n: String): Unit = together = together.map(_ - n).filter(_.size > 1)
+    private def root(e: Expr): Option[String] = e match
+      case Name(n) => Some(n); case Index(a, _) => root(a); case Attr(a, _) => root(a)
+      case Call(f, _, _) => root(f); case _ => None
+    private def changed(t: Expr): Unit = if watch then root(t).filter(n => together.exists(_(n))).foreach(n =>
+      doubted(s"`$n` is changed while another name may hold the same object"))
     private lazy val lib = new Lib(this)
     private val globals = Env(mutable.HashMap.empty[String, V], None)
     lib.all.foreach((k, v) => globals.set(k, v))
@@ -458,9 +525,14 @@ object Prog:
         case ExprS(e) => last = Some(eval(e, globals))
         case s => exec(s, globals)
       }
+      if line.nonEmpty then { out += line; line = "" }
       globals.get("answer").orElse(last.filter(_ != NoneV)).orElse(out.lastOption.map(S(_)))
 
     def printed: String = out.mkString("\n")
+    /** the program's own names and what they hold at its end */
+    def held: Map[String, V] = globals.vars.toMap.filter((k, v) => !input.contains(k) && (v match
+      case _: Fn | _: Builtin | _: Module => false
+      case _ => true))
 
     private def block(ss: List[Stmt], env: Env): Unit = ss.foreach(exec(_, env))
 
@@ -469,20 +541,26 @@ object Prog:
       s match
         case ExprS(e) => eval(e, env); ()
         case Assign(ts, v) => val x = eval(v, env); ts.foreach(assign(_, x, env))
+          val of = from(v, x, env)
+          ts.foreach(bound(_, of, ts.size > 1 && changeable(x)))
         case AugAssign(t, op, v) =>
           val cur = eval(t, env)
           val r = eval(v, env)
+          if changeable(cur) then changed(t)
           // lists grow in place
           assign(t, if op == "+" then (cur, r) match { case (L(a, tu), L(b, _)) => L(a ++ b, tu); case _ => binary("+", cur, r) } else binary(op, cur, r), env)
         case If(c, a, b) => if truthy(eval(c, env)) then block(a, env) else block(b, env)
         case While(c, body) =>
           try while truthy(eval(c, env)) do
-            tick()
+            tick(); pass(s)
             try block(body, env) catch case ContinueF => ()
           catch case BreakF => ()
         case For(t, it, body) =>
-          try iterate(eval(it, env)).foreach { x =>
-            tick(); assign(t, x, env)
+          val over = eval(it, env)
+          if over.isInstanceOf[St] then ordered(over)
+          val of = if watch && holds(over) then names(it, env) else Set.empty[String]
+          try iterate(over).foreach { x =>
+            tick(); pass(s); assign(t, x, env); bound(t, of, false)
             try block(body, env) catch case ContinueF => () }
           catch case BreakF => ()
         case Def(n, ps, body) => env.set(n, Fn(n, ps.map((a, d) => (a, d)), body, env))
@@ -499,6 +577,13 @@ object Prog:
             case ("*", _) => src.foreach((k, v) => env.set(k, v))
             case (n, alias) => env.set(alias, src.getOrElse(n, lib.all.getOrElse(n, throw Error(s"cannot import `$n` from $mod"))))
           }
+
+    /** the names in `t` given a value that `of` may hold too */
+    private def bound(t: Expr, of: Set[String], twice: Boolean): Unit = if watch then t match
+      case Name(n) => untie(n); tie(n, if twice then of + Elsewhere else of)
+      case ListE(ts, _) => ts.foreach(bound(_, of, twice))
+      case Star(a) => bound(a, of, twice)
+      case other => root(other).foreach(tie(_, if twice then of + Elsewhere else of))
 
     private def assign(t: Expr, v: V, env: Env): Unit = t match
       case Name(n) => env.set(n, v)
@@ -528,9 +613,11 @@ object Prog:
     /** the object a name or an item holds is changed (`t.update(...)`, `t[k] = v`): Python changes the object, so the
      * new value is rebound where the name lives, not in the scope of the change (tq3: an update in a comprehension
      * left the outer dict empty) */
-    private def mutate(t: Expr, v: V, env: Env): Unit = t match
-      case Name(n) => env.update(n, v)
-      case other => assign(other, v, env)
+    private def mutate(t: Expr, v: V, env: Env): Unit =
+      changed(t)
+      t match
+        case Name(n) => env.update(n, v)
+        case other => assign(other, v, env)
 
     private def norm(i: V, n: Int): Int = i match
       case I(k) => val j = if k < 0 then k + n else k; if j < 0 || j >= n then throw Error("index out of range") else j.toInt
@@ -577,13 +664,24 @@ object Prog:
             case Attr(obj, n) => method(eval(obj, env), n, obj, env)
             case _ => eval(f, env)
           val args = as.flatMap { case Star(x) => iterate(eval(x, env)).toList; case x => List(eval(x, env)) }
-          apply(fv, args, kw.map((k, v) => k -> eval(v, env)))
+          val named = kw.map((k, v) => k -> eval(v, env))
+          if watch && fv.isInstanceOf[Builtin] && !(f match { case Name(n) => Orderless(n); case _ => false }) then
+            args.foreach(ordered)
+          val r = apply(fv, args, named)
+          fv match
+            // what is put into a container is held by it
+            case _: Builtin if watch => f match
+              case Attr(obj, "append" | "add" | "insert" | "extend" | "update" | "setdefault") =>
+                as.zip(args).foreach((e, v) => root(obj).foreach(tie(_, from(e, v, env))))
+              case _ => ()
+            case _ => ()
+          r
         case Attr(a, n) => attr(eval(a, env), n)
         case Index(a, i) => index(eval(a, env), eval(i, env))
         case Slice(a, lo, hi, st) => slice(eval(a, env), lo.map(eval(_, env)), hi.map(eval(_, env)), st.map(eval(_, env)))
         case ListE(xs, tu) =>
           L(xs.flatMap { case Star(x) => iterate(eval(x, env)).toList; case x => List(eval(x, env)) }.toVector, tu)
-        case DictE(kv) => D(kv.map((k, v) => eval(k, env) -> eval(v, env)).toMap)
+        case DictE(kv) => D(kv.map((k, v) => eval(k, env) -> eval(v, env)).to(VectorMap))
         case SetE(xs) => St(xs.map(eval(_, env)).toSet)
         case Comp(kind, elt, value, gens) =>
           val res = Vector.newBuilder[V]; val kvs = mutable.LinkedHashMap.empty[V, V]
@@ -593,13 +691,16 @@ object Prog:
                 case "dict" => kvs(eval(elt, scope)) = eval(value.get, scope)
                 case _ => res += eval(elt, scope)
             case (t, it, conds) :: rest =>
-              iterate(eval(it, scope)).foreach { x =>
+              val over = eval(it, scope)
+              if over.isInstanceOf[St] then ordered(over)
+              iterate(over).foreach { x =>
                 tick()
                 val inner = Env(mutable.HashMap.empty, Some(scope)); assign(t, x, inner)
                 if conds.forall(c => truthy(eval(c, inner))) then go(rest, inner) }
+          if elt.isInstanceOf[Lambda] then doubted("functions made in a comprehension share its variable")
           go(gens, env)
           kind match
-            case "dict" => D(kvs.toMap)
+            case "dict" => D(kvs.to(VectorMap))
             case "set" => St(res.result().toSet)
             case _ => L(res.result())
         case Lambda(ps, body) => Fn("<lambda>", ps.map(_ -> None), List(Return(Some(body))), env)
@@ -614,9 +715,13 @@ object Prog:
           val local = Env(mutable.HashMap.empty, Some(closure))
           val supplied = args.iterator
           ps.foreach { (n, d) =>
-            val v = if supplied.hasNext then supplied.next() else kw.find(_._1 == n).map(_._2)
+            val v: V = if supplied.hasNext then supplied.next() else kw.find(_._1 == n).map(_._2)
               .orElse(d.map(eval(_, closure))).getOrElse(throw Error(s"$name() misses `$n`"))
-            local.set(n, v) }
+            local.set(n, v)
+            // a parameter holds its caller's object, or its default's, one for all calls
+            if watch then
+              untie(n)
+              if changeable(v) then tie(n, Set(Elsewhere)) }
           try { block(body, local); NoneV } catch case ReturnF(v) => v
         finally depth -= 1
       case x => throw Error(s"${typeName(x)} is not callable")
@@ -769,7 +874,7 @@ object Prog:
   /** a result as the text a node's value is read from */
   def show(v: V): String = v match
     case I(i) => i.toString
-    case F(f) => if f == f.toLong && math.abs(f) < 1e15 then f.toLong.toString + ".0" else f.toString
+    case F(f) => float(f)
     case B(b) => if b then "True" else "False"
     case S(s) => s
     case L(xs, t) => (if t then "(" else "[") + xs.map(showIn).mkString(", ") + (if t then (if xs.length == 1 then ",)" else ")") else "]")
@@ -778,6 +883,18 @@ object Prog:
     case Q(n, d) => if d == 1 then n.toString else s"$n/$d"
     case NoneV => "None"
     case _ => "<function>"
+  /** as Python writes it: no exponent from 1e-4 to 1e16, else `1e-07`, `2e+16` */
+  private def float(f: Double): String =
+    if f.isNaN then "nan" else if f.isInfinite then (if f > 0 then "inf" else "-inf")
+    else if f == 0 then (if 1 / f < 0 then "-0.0" else "0.0")
+    else
+      val d = new java.math.BigDecimal(f.toString).stripTrailingZeros
+      val e = d.precision - d.scale - 1
+      if e >= -4 && e < 16 then { val s = d.toPlainString; if s.contains('.') then s else s + ".0" }
+      else
+        val digits = d.unscaledValue.abs.toString
+        (if f < 0 then "-" else "") + digits.head + (if digits.length > 1 then "." + digits.tail else "") + "e" +
+          (if e < 0 then "-" else "+") + (if e.abs < 10 then "0" else "") + e.abs
   private def showIn(v: V): String = v match { case S(s) => "'" + s + "'"; case x => show(x) }
 
   /** the outcome of a program: its value (as text and number if it is one) and what it printed, or why it failed */
@@ -790,22 +907,48 @@ object Prog:
       case _: IndexOutOfBoundsException | _: NoSuchElementException => Left("the program ends too early (a bracket not closed?)")
 
   enum Failure:
-    case Parse(why: String)
-    case Runtime(why: String)
-    case Budget(what: String)
+    case Parse(w: String)
+    case Runtime(w: String)
+    case Budget(w: String)
+    def why: String = this match { case Parse(w) => w; case Runtime(w) => w; case Budget(w) => w }
+
+  /** WHAT A PROGRAM DID: its value, what it printed, its own names at the end in the order they are met in the source,
+   * and how often each of its loops went round */
+  final case class Trace(value: Option[V], printed: String, names: Vector[(String, V)], passes: Vector[(String, Long)])
+
+  /** a program run to be told of as "run exactly": refused where this machine is known to differ from Python
+   * (`doubt`) */
+  def trace(source: String, fuel: Long = 3_000_000L, millis: Long = 5_000L): Either[String, Trace] =
+    def loops(ss: List[Stmt]): List[Stmt] = ss.flatMap {
+      case w @ While(_, b) => w :: loops(b); case f @ For(_, _, b) => f :: loops(b)
+      case If(_, a, b) => loops(a) ++ loops(b); case Def(_, _, b) => loops(b); case _ => Nil }
+    val main = Map("__name__" -> (S("__main__"): V))
+    val m = new Machine(fuel, main, System.nanoTime() + millis * 1_000_000L, watch = true)
+    attempt(source)(ast => { val v = m.run(ast); (v, ast) }).left.map(_.why).flatMap { (v, ast) =>
+      val all = loops(ast)
+      val label = all.map { case For(Name(n), _, _) => s"for $n"; case For(_, _, _) => "for"; case _ => "while" }
+      val many = label.groupBy(identity).collect { case (l, ls) if ls.size > 1 => l }.toSet
+      def met(n: String) = s"\\b\\Q$n\\E\\b".r.findFirstMatchIn(source).fold(Int.MaxValue)(_.start)
+      val held = m.held.toVector.sortBy((n, _) => met(n))
+      m.doubt.toLeft(Trace(v, m.printed, held, label.zipWithIndex.map((l, i) =>
+        (if many(l) then s"$l (loop ${i + 1})" else l) -> m.passes.getOrDefault(all(i), 0L)).toVector))
+    }
 
   /** the program run within `fuel` steps and `millis` milliseconds: its value, what it printed, the steps it took */
   def execute(source: String, input: Map[String, V], fuel: Long, millis: Long): Either[Failure, (V, String, Long)] =
+    val m = new Machine(fuel, input, System.nanoTime() + millis * 1_000_000L)
+    attempt(source)(ast => m.run(ast)).flatMap {
+      case Some(v) => Right((v, m.printed, m.stepsTaken))
+      case None => Left(Failure.Runtime("the program gives no value: put the result in `answer`, or print it"))
+    }
+
+  private def attempt[A](source: String)(run: List[Stmt] => A): Either[Failure, A] =
     // a source that ends inside a call or a bracket ran the parser past its tokens (tq7: `answer = sum(`)
     val ast = try new Parser(lex(source)).program() catch
       case Error(msg) => return Left(Failure.Parse(msg))
       case _: IndexOutOfBoundsException | _: NoSuchElementException =>
         return Left(Failure.Parse("the program ends too early (a bracket not closed?)"))
-    val m = new Machine(fuel, input, System.nanoTime() + millis * 1_000_000L)
-    try
-      m.run(ast) match
-        case Some(v) => Right((v, m.printed, m.stepsTaken))
-        case None => Left(Failure.Runtime("the program gives no value: put the result in `answer`, or print it"))
+    try Right(run(ast))
     catch
       case Error(msg) if msg.startsWith("out of steps") || msg.startsWith("out of time") => Left(Failure.Budget(msg))
       case Error(msg) => Left(Failure.Runtime(msg))
@@ -816,5 +959,4 @@ object Prog:
       case _: OutOfMemoryError => Left(Failure.Runtime("too large"))
 
   def run(source: String, input: Map[String, V] = Map.empty, fuel: Long = 3_000_000L): Either[String, Done] =
-    execute(source, input, fuel, 10_000L).map((v, out, _) => Done(v, out)).left.map {
-      case Failure.Parse(w) => w; case Failure.Runtime(w) => w; case Failure.Budget(w) => w }
+    execute(source, input, fuel, 10_000L).map((v, out, _) => Done(v, out)).left.map(_.why)

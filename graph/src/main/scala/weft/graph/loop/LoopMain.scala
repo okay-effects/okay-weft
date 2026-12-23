@@ -199,9 +199,12 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
       case _ => ModelJson.decode(reply).toOption.filter(_.toString != p.toString)
 
 object ChatHost:
-  /** asks `chat`, each reply under the grammar of its types (`schema`, the types as `kind`); `LOOP_GRAMMAR=0`: none */
-  def apply(chat: weft.graph.Chat, budget: Int = 1800): ChatHost = new ChatHost((s, u, n, shape) =>
-    if shape.isEmpty || !grammars then chat.ask(s, u, n)
+  /** asks `chat`, each reply under the grammar of its types (`schema`, the types as `kind`); `LOOP_GRAMMAR=0`: none.
+   * After `until` (`System.nanoTime`) it asks nothing more: a loop nobody waits for ends at its next question */
+  def apply(chat: weft.graph.Chat, budget: Int = 1800, until: Option[Long] = None): ChatHost =
+    new ChatHost((s, u, n, shape) =>
+    if until.exists(_ - System.nanoTime() < 0) then throw new RuntimeException("out of time")
+    else if shape.isEmpty || !grammars then chat.ask(s, u, n)
     else chat.ask(s, u, n, kind = TyJson.kind(shape), format = Some("schema")), budget)
 
   val grammars: Boolean = !sys.env.get("LOOP_GRAMMAR").contains("0")
