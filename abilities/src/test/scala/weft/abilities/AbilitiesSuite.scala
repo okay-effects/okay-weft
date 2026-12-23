@@ -37,7 +37,8 @@ class AbilitiesSuite extends munit.FunSuite:
   private var asked = Vector.empty[String]
   private var parts = "" // what the model lists as the parts of a message
   private var offered = List.empty[String]
-  override def beforeEach(c: BeforeEach): Unit = { asked = Vector.empty; parts = "" }
+  private var uses = Vector.empty[Use]
+  override def beforeEach(c: BeforeEach): Unit = { asked = Vector.empty; parts = ""; uses = Vector.empty }
   private def abilities(rules: String = cousins,
       loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
     Abilities(Files.createTempDirectory("abilities"), Fake(rules),
@@ -51,7 +52,7 @@ class AbilitiesSuite extends munit.FunSuite:
           Json.Obj(fields.toVector.collect { case (name, Ty.Enum(options)) =>
             val scores = Fake(rules).score(messages, options.toVector)
             name -> Json.Str(options(scores.indexOf(scores.max))) }).render
-        case _ => parts, today = () => java.time.LocalDate.of(2026, 12, 23))
+        case _ => parts, used = u => uses :+= u, today = () => java.time.LocalDate.of(2026, 12, 23))
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
 
@@ -243,3 +244,36 @@ class AbilitiesSuite extends munit.FunSuite:
   test("a name inflected is still in the text; one that is not is not"):
     assert(Abilities.says("У Анны дочь Вера", "Анна") && Abilities.says("внуки Ольги", "Ольга"))
     assert(!Abilities.says("У Анны дочь Вера", "Андрей") && !Abilities.says("Anna has Vera", "Ann"))
+
+  test("each use is counted: the message, the calculator, how it ended; what is switched off is not offered"):
+    val root = Files.createTempDirectory("usage")
+    val a = abilities()
+    def ways = uses.map(u => (u.calculator, u.how, u.end))
+    assertEquals(a.look("Fix the build."), Seen.Nothing)
+    assertEquals(ways, Vector(("", Use.How.Message, Use.End.Nothing)))
+    uses = Vector.empty
+    use(a, "solve", """{"task":"How many ways are there?"}""")
+    use(a, "compute", """{"program":"print(1)"}""")
+    use(a, "compute", """{"program":"val x = 1"}""")
+    assertEquals(ways, Vector(("counting", Use.How.Asked, Use.End.Answered),
+      ("compute", Use.How.Asked, Use.End.Answered),
+      ("compute", Use.How.Asked, Use.End.Refused)))
+
+    val kept = Usage(root)
+    uses.foreach(u => kept.add(u.copy(client = "opencode@abc")))
+    assertEquals(kept.all, uses.map(_.copy(client = "opencode@abc")))
+    // another process adds a line, and half of one
+    Usage(root).add(uses.head)
+    Files.writeString(root.resolve("usage.jsonl"), "{\"at\":", java.nio.file.StandardOpenOption.APPEND)
+    assertEquals(kept.all.size, 4)
+
+    a.taught.switch("counting", on = false)
+    assert(!a.calculators.exists(_.name == "counting"))
+    def entry(name: String) = a.overview(kept.all)("calculators").list.find(_("name").string == name).get
+    assertEquals(entry("counting")("state").string, "off")
+    assertEquals(entry("counting")("usage")("uses"), Json.num(2L))
+    assertEquals(entry("compute")("usage")("refused"), Json.num(1L))
+    assertEquals(entry("compute")("usage")("days").list.last, Json.num(2L))
+    assertEquals(entry("beam")("usage")("uses"), Json.num(0L))
+    a.taught.switch("counting", on = true)
+    assert(a.calculators.exists(_.name == "counting"))

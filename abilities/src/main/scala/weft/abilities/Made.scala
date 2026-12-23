@@ -186,6 +186,12 @@ final class Catalogue(root: Path):
   def suspend(name: String, why: String): Option[Made] =
     find(name).map(_.copy(suspended = Some(why), confirmed = None)).map { m => put(m); m }
 
+  /** taken out of the catalogue: its file goes to `removed/`, from where a person can put it back */
+  def remove(name: String): Boolean = find(name).exists { m =>
+    val removed = Files.createDirectories(dir.resolve("removed"))
+    Files.move(path(m.name), removed.resolve(s"${m.name}.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    true }
+
 /** ALL THAT WAS TAUGHT AND A PERSON'S SIDE OF IT: relations from examples and calculators. `confirm` is no tool:
  * said in a chat it may be somebody else's text, so it is given outside of one, on the gateway's command line */
 final class Taught(root: Path):
@@ -193,11 +199,19 @@ final class Taught(root: Path):
   private val file = root.resolve("unconfirmed.txt")
 
   /** the relations taught and not confirmed by a person, `domain/word` */
-  def unconfirmed: Vector[String] =
-    if Files.exists(file) then Files.readString(file).linesIterator.filter(_.nonEmpty).toVector else Vector.empty
-  private[abilities] def mark(all: Vector[String]): Unit =
+  def unconfirmed: Vector[String] = lines(file)
+  private[abilities] def mark(all: Vector[String]): Unit = write(file, all)
+  private def lines(f: Path): Vector[String] =
+    if Files.exists(f) then Files.readString(f).linesIterator.map(_.trim).filter(_.nonEmpty).toVector else Vector.empty
+  private def write(f: Path, all: Vector[String]): Unit =
     Files.createDirectories(root)
-    Files.writeString(file, all.distinct.mkString("", "\n", "\n"))
+    Files.writeString(f, all.distinct.map(_ + "\n").mkString)
+
+  /** the calculators that were not made, switched off by a person: solvers and domains, a name a line in `off.txt` */
+  def off: Set[String] = lines(switched).toSet
+  private val switched = root.resolve("off.txt")
+  def switch(name: String, on: Boolean): Unit =
+    write(switched, lines(switched).filterNot(_ == name) ++ Option.when(!on)(name))
 
   /** what waits for a person's word: its name, and what the word is about */
   def waiting: Vector[(String, String)] = unconfirmed.map(_ -> "a relation taught from examples") ++
@@ -210,3 +224,7 @@ final class Taught(root: Path):
   /** a result of it was said to be wrong: not used from now on. Anybody may: it only takes away */
   def suspend(name: String, why: String): String =
     catalogue.suspend(name, why).fold(s"no calculator made here is called $name")(_ => s"not used any more: $name")
+
+  /** a calculator on values a person gives, before a word about it: exact, no model asked */
+  def attempt(name: String, values: Vector[(String, String)]): Either[String, String] =
+    catalogue.find(name).toRight(s"no calculator made here is called $name").flatMap(_.answer(values))

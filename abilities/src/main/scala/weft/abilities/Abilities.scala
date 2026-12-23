@@ -82,10 +82,12 @@ enum Seen:
  *
  * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
  * written — one option of a few, a list of parts. `note`: which calculator was chosen and why a solver refused, for a log;
- * never the message. `today`: the date a message counts from when it says none.
+ * never the message. `used`: each use as it is counted (§4.2). `today`: the date a message counts from when
+ * it says none.
  */
 final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed,
-    note: String => Unit = _ => (), today: () => LocalDate = () => weft.graph.Now.local.toLocalDate):
+    note: String => Unit = _ => (), used: Use => Unit = _ => (),
+    today: () => LocalDate = () => weft.graph.Now.local.toLocalDate):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -94,14 +96,20 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   def all: Vector[Ability] =
     val open = unconfirmed.toSet
-    Prose(loop(_, weft.graph.loop.Problem.classes)) +: domains.map(d => Relations(door, d, w => open(s"${d.name}/$w")))
+    val off = taught.off
+    Prose(loop(_, weft.graph.loop.Problem.classes)) +:
+      domains.filterNot(d => off(d.name)).map(d => Relations(door, d, w => open(s"${d.name}/$w")))
 
   /** for a task in words alone the model chooses its calculator and, for a domain, writes the facts down. A fact is kept only if its names are in the words; the facts are said back,
    * because one the model missed cannot be found by checking */
   def solve(task: Task): Reply =
     if task.facts.nonEmpty then exact(task)
-    else Programs.inside(task.text).fold(worded(task, chosen(task.text).getOrElse(Calculator.arithmetic)))(
-      ran(task.text, _))
+    else Programs.inside(task.text).fold(
+      worded(task, chosen(task.text).getOrElse(Calculator.arithmetic), Use.How.Asked))(
+      t => { printed(Use.How.Asked); ran(task.text, t) })
+
+  /** a message with its program in it: run at once, whatever calculator was chosen */
+  private def printed(how: Use.How): Unit = used(Use(Calculator.solvers.head.name, how, Use.End.Answered, 0))
 
   /** the program in a text run: the value the text asks for is chosen among all the run shows; when it is none of them,
    * they are all told */
@@ -123,16 +131,26 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** a task told in words alone, by the calculator chosen for it. One of dates that counts from today is told what
    * day it is: a model asked "3 weeks from today" took a June of its training for it */
-  private def worded(task: Task, by: Calculator): Reply =
+  private def worded(task: Task, by: Calculator, how: Use.How): Reply =
     val now = today()
     val dated = if by.name == "dates" then Abilities.dated(task.text, now) else task.text
-    if dated == task.text then computed(task, by)
+    if dated == task.text then counted(task, by, how)
     else
       val because = s"${Abilities.day(now)}, by this machine's clock"
-      computed(task.copy(text = dated), by) match
+      counted(task.copy(text = dated), by, how) match
         case a: Reply.Answered => a.copy(because = because +: a.because)
         case p: Reply.Partly => p.copy(found = because +: p.found)
         case _ => Reply.Partly("the day a message counts from", Vector(because), Sure.Checked)
+
+  /** a program is what `arithmetic` is; for another calculator it is what was done instead */
+  private def counted(task: Task, by: Calculator, how: Use.How): Reply =
+    val started = System.nanoTime()
+    val said = computed(task, by)
+    used(Use(by.name, how, said match
+      case _: Reply.Answered => Use.End.Answered
+      case _: Reply.Partly => if by.name == Calculator.arithmetic.name then Use.End.Answered else Use.End.Program
+      case _ => Use.End.Refused, (System.nanoTime() - started) / 1_000_000))
+    said
 
   private def computed(task: Task, by: Calculator): Reply =
     val facts = domains.find(_.name == by.name).fold(Vector.empty)(told(_, task.text))
@@ -161,11 +179,33 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   private def domains: Vector[Domain] = door.domains.flatMap(door.domain(_).toOption).filter(_.relations.nonEmpty)
 
-  /** all that is offered for a message told in words */
-  def calculators: Vector[Calculator] = Calculator.solvers ++
-    domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts")) ++
-    catalogue.usable.map(m => Calculator(m.name, m.about)) :+
-    Calculator.arithmetic
+  private def related: Vector[Calculator] =
+    domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts"))
+
+  /** all that is offered for a message told in words: what a person switched off is not */
+  def calculators: Vector[Calculator] =
+    val off = taught.off
+    (Calculator.solvers ++ related).filterNot(c => off(c.name)) ++
+      catalogue.usable.map(m => Calculator(m.name, m.about)) :+ Calculator.arithmetic
+
+  /** EVERY CALCULATOR FOR A PERSON (§4.2): what it is, whether it is used, how often it was. What is made is told as
+   * its file has it, with its state */
+  def overview(uses: Vector[Use]): Json =
+    val off = taught.off
+    val by = uses.filter(_.how != Use.How.Message).groupBy(_.calculator)
+    def entry(name: String, kind: String, about: String, state: String, more: (String, Json)*) =
+      Obj(Vector("name" -> Str(name), "kind" -> Str(kind), "about" -> Str(about), "state" -> Str(state),
+        "usage" -> Usage.of(by.getOrElse(name, Vector.empty))) ++ more)
+    def switched(c: Calculator, kind: String) = entry(c.name, kind, c.about, if off(c.name) then "off" else "on")
+    val made = catalogue.all.map(m => entry(m.name, "made", m.about, m.state match
+      case Made.State.Provisional => "waiting"
+      case other => other.toString.toLowerCase,
+      "definition" -> Str(m.definition), "made" -> Made.json(m)))
+    Json.obj("days" -> Json.num(Usage.days.toLong), "messages" -> Usage.messages(uses), "calculators" -> Arr(made ++
+      unconfirmed.map(r => entry(r, "relation", "a relation taught from examples", "waiting")) ++
+      related.map(switched(_, "domain")) ++ Calculator.solvers.map(switched(_, "solver")) ++ Vector(
+        entry(Calculator.arithmetic.name, "program", Calculator.arithmetic.about, "on"),
+        entry(Abilities.compute, "program", "a program the model wrote itself in the middle of its answer", "on"))))
 
   private def option(system: String, user: String, options: Vector[String]): String =
     reply(Vector(message("system", system), message("user", user)), Ty.Enum(options.toList))
@@ -219,11 +259,23 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** A MESSAGE BEFORE THE MODEL ANSWERS IT: answered whole when the engines can; else what they could compute is told
    * to the model, which answers the rest and may ask `solve` again */
-  def look(text: String): Seen = Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { case Need(by, whole) =>
+  def look(text: String): Seen =
+    val started = System.nanoTime()
+    val seen = looked(text)
+    used(Use("", Use.How.Message, seen match
+      case Seen.Nothing => Use.End.Nothing
+      case _: Seen.Answer => Use.End.Answer
+      case _: Seen.Findings => Use.End.Findings, (System.nanoTime() - started) / 1_000_000))
+    seen
+
+  private def looked(text: String): Seen = Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { n =>
+    val Need(by, whole) = n
     val said = Programs.inside(text) match
-      case Some(t) => if whole then ran(text, t) else partly(t)
-      case None if whole => worded(Task(text), by)
-      case None => several(text).getOrElse(worded(Task(text), by))
+      case Some(t) =>
+        printed(if whole then Use.How.Whole else Use.How.Part)
+        if whole then ran(text, t) else partly(t)
+      case None if whole => worded(Task(text), by, Use.How.Whole)
+      case None => several(text).getOrElse(worded(Task(text), by, Use.How.Part))
     said match
       case a: Reply.Answered if whole => Seen.Answer(a.text)
       case Reply.Answered(understood, because, answer, sure) =>
@@ -247,7 +299,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       p <- parts.take(Calculator.most)
       by <- all.find(c => p.field("calculator").contains(Str(c.name)))
       task <- p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
-      found <- worded(Task(task), by) match
+      found <- worded(Task(task), by, Use.How.Part) match
         case Reply.Answered(_, because, answer, _) => Some(because :+ s"RESULT: $answer")
         case Reply.Partly(how, found, _) => Some(how +: found)
         case _ => None
@@ -268,10 +320,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def learn(args: Json): String =
     val question = args.field("question").collect { case Str(s) => s }.getOrElse("")
     if question.nonEmpty && args.field("examples").forall(_.list.isEmpty) then
-      made(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
-    else related(question, args)
+      make(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
+    else relation(question, args)
 
-  private def made(question: String, answer: Option[String]): String = making.make(question, answer) match
+  /** a calculator for the questions of this one's kind, made by the model and checked by code */
+  def make(question: String, answer: Option[String]): String = making.make(question, answer) match
     case Left(why) => s"NOT LEARNED: $why"
     case Right(m) if catalogue.find(m.name).nonEmpty => s"KNOWN ALREADY: ${m.name} - ${m.about}\n${m.definition}"
     case Right(m) =>
@@ -281,7 +334,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         "say so."
 
   /** a relation from examples: an author writes the rules, the examples decide (organs.md §15) */
-  private def related(question: String, args: Json): String =
+  private def relation(question: String, args: Json): String =
     val given_ = args.field("examples").map(_.list.toVector).getOrElse(Vector.empty)
     val read = given_.map(Domain.example)
     val examples = read.collect { case Right(e) => e }.distinct
@@ -346,12 +399,17 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         "facts" -> array("only when the task is about relations: each fact as [predicate, a, b], e.g. " +
           "[\"parent\", \"Olga\", \"Anna\"]", array("", Json.obj("type" -> Str("string"))))),
       a => solve(Task(a.field("task").collect { case Str(s) => s }.getOrElse(""), facts(a))).text),
-    Tool("compute", "Run a short Python program exactly and see what it prints. For any arithmetic, count, date or " +
-      "trace: never work out numbers in your head. No files, no network, no imports but math, itertools and " +
+    Tool(Abilities.compute, "Run a short Python program exactly and see what it prints. For any arithmetic, count, " +
+      "date or trace: never work out numbers in your head. No files, no network, no imports but math, itertools and " +
       "datetime. Only for a value you need: code you write for the user is not tried out here.",
       schema("program")("program" -> string("the program; print every value you need, with its name")),
-      a => Programs.run(a.field("program").collect { case Str(s) => s }.getOrElse("")).fold(
-        why => s"NOT RUN: $why. ${Abilities.python}", t => (Programs.told(t) :+ "SURE: exact for this program").mkString("\n"))),
+      a =>
+        val started = System.nanoTime()
+        val run = Programs.run(a.field("program").collect { case Str(s) => s }.getOrElse(""))
+        used(Use(Abilities.compute, Use.How.Asked, if run.isRight then Use.End.Answered else Use.End.Refused,
+          (System.nanoTime() - started) / 1_000_000))
+        run.fold(why => s"NOT RUN: $why. ${Abilities.python}",
+          t => (Programs.told(t) :+ "SURE: exact for this program").mkString("\n"))),
     Tool("teach", "Add what `solve` lacks. For a value that follows by a formula give the question alone: a " +
       "calculator for all questions of its kind is written and checked for you. For who is related to whom give " +
       s"examples, ${Abilities.enough} or more, one of them expecting nobody.",
@@ -378,6 +436,9 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       a => taught.suspend(a("name").string, a("why").string)))
 
 object Abilities:
+  /** the tool that runs a program of the model's own */
+  val compute = "compute"
+
   /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */
   private[abilities] def shown(model: Json): String =
     def say(j: Json): String = j match

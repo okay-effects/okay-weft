@@ -108,3 +108,13 @@ class MadeSuite extends munit.FunSuite:
     assert(m.solve(distance, train + " It stops for 4 s.").isInstanceOf[Reply.Cannot])
     assert(m.solve(distance, "A train goes 95 km/h. How far does it go?").isInstanceOf[Reply.Cannot])
     assert(making(c, Nil, "", """{"v":"95 km/h","t":"none"}""").solve(distance, train).isInstanceOf[Reply.Cannot])
+
+  test("a person tries a calculator on values and takes it out of the catalogue: its file is kept aside"):
+    val root = Files.createTempDirectory("taught")
+    val taught = Taught(root)
+    taught.catalogue.put(distance)
+    assertEquals(taught.attempt("travel-distance", Vector("v" -> "10 m/s", "t" -> "3 s")), Right("30 m"))
+    assert(taught.attempt("travel-distance", Vector("v" -> "10 kg", "t" -> "3 s")).isLeft)
+    assert(taught.catalogue.remove("travel-distance") && !taught.catalogue.remove("travel-distance"))
+    assertEquals(taught.catalogue.all, Vector.empty)
+    assert(Files.exists(root.resolve("calculators/removed/travel-distance.json")))

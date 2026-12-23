@@ -265,6 +265,35 @@ is made when the measure of §3, in both languages, says that the one list is wo
 What is provisional and long unused leaves the offered list and stays in the catalogue. (*Two steps, and leaving when
 unused: not built.*)
 
+### 4.2 All the calculators in a person's hands, and how they are used
+
+**Counted.** Each use is a line of `usage.jsonl` in the organs' folder: which calculator, how it was asked (for a whole
+message, for a part of it, by the model itself), how it ended (answered, refused, a program computed instead), the
+milliseconds, the client. A message as a whole is a line too: it needed nothing, was answered, or had something
+computed.
+Never a word of the message: a count needs none, and the file outlives the conversation. (`Use`, `Usage`.)
+
+**Seen.** `Abilities.overview`: every calculator, made or built in, with its state and its counts; the gateway gives it
+at `GET /admin/calculators` to the panel and to okay-remote. A use says nothing of right or wrong: *refused* and
+*program* tell that a calculator is chosen for what it does not take, which is a reason to look at it, not a verdict.
+
+**Managed.** What changes a calculator is a change of a file in the organs' folder:
+
+| | the file |
+|---|---|
+| confirm | `confirmed` = the definition the person was shown, in `calculators/<name>.json`; `suspended` gone |
+| take out of use, put back | `suspended` = why; gone, and it waits for a person again |
+| remove | the file goes to `calculators/removed/` |
+| a relation confirmed | its line leaves `unconfirmed.txt` |
+| a solver or a domain switched off, on | its name in `off.txt` |
+
+The gateway has no request that does these: any program on the machine can send it one, an agent's shell too, and what
+gives a calculator its word must be a person's. So they are done where a person is known to be: the panel (Touch ID for a
+confirmation), a terminal, the phone through okay-remote, whose every act waits for "Approve". The gateway only
+tries one on values (`try`, no model) and has the model make one (`make`, what `teach` does for anybody).
+
+`arithmetic` cannot be switched off: it is what takes the rest.
+
 ## 5. MCP, both ways
 
 An ability has what an MCP tool has (a name, what it is for, typed arguments) and three things it has not: **cases**
