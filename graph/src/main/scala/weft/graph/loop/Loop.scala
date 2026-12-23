@@ -116,7 +116,8 @@ object Loop:
               .getOrElse(if verdicts.isEmpty then Analysis.Exit("no hypothesis could be made") else host.diagnose(p, verdicts))
             store.write(s"$dir/analysis.json", analysisJson(analysis).render)
             analysis match
-              case Analysis.Answer(v, because) => finish(store, id, Result.Answered(v, because, n))
+              case Analysis.Answer(v, because) =>
+                finish(store, id, Result.Answered(v, because, n), if exact.isRight then "solver" else "model")
               case Analysis.Exit(r) => finish(store, id, Result.Exited(r, n))
               case Analysis.Diagnose(summary, causes) =>
                 if n >= maxCycles || causes.isEmpty then finish(store, id, Result.Exited(summary, n))
@@ -152,8 +153,10 @@ object Loop:
     case Analysis.Diagnose(s, c) => obj("analysis" -> str("diagnose"), "summary" -> str(s), "causes" -> arr(c.map(str)*))
     case Analysis.Exit(r) => obj("analysis" -> str("exit"), "reason" -> str(r))
 
-  private def finish(store: Store, id: String, r: Result): Result =
+  /** `by`: what proved the answer, a solver or a model's check of a model's hypothesis */
+  private def finish(store: Store, id: String, r: Result, by: String = ""): Result =
     store.write(s"$id/result.json", (r match
-      case Result.Answered(v, b, n) => obj("answer" -> str(v.toString), "because" -> arr(b.map(str)*), "cycles" -> num(n))
+      case Result.Answered(v, b, n) => obj("answer" -> str(v.toString), "because" -> arr(b.map(str)*), "by" -> str(by),
+        "cycles" -> num(n))
       case Result.Exited(why, n) => obj("exit" -> str(why), "cycles" -> num(n))).render)
     r

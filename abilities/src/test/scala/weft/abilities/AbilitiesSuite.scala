@@ -12,15 +12,20 @@ class AbilitiesSuite extends munit.FunSuite:
     def write(messages: Vector[Json], attempt: Int) = rules
     def score(messages: Vector[Json], options: Vector[String]) =
       val asked = messages.last("content").string.toLowerCase
+      // which ability: told by the word the message uses, as the options' own words are in the prompt too
+      if options.contains("calculation") then return options.map(o =>
+        if asked.linesIterator.drop(1).next().contains(" parent ") == (o == "family") then 1.0 else 0.0)
       val question = asked.linesIterator.find(_.startsWith("question: ")).getOrElse(asked)
-      val best = options.filter(o => question.contains(o.toLowerCase)).maxByOption(_.length)
-        .orElse(options.find(Set("other", "pass")))
+      val best = options.filter(o => question.contains(o.toLowerCase))
+        .maxByOption(o => (question.lastIndexOf(o.toLowerCase) + o.length, o.length)) // the last said, the longest
+        .orElse(options.find(Set("other", "pass", "calculation")))
       options.map(o => if best.contains(o) then 1.0 else 0.0)
 
   private val cousins = "cousins: children of the siblings of a parent of the person\n" +
     "rel(X, Y) :- parent(P, Y), parent(G, P), parent(G, S), S != P, parent(S, X)."
   private var asked = Vector.empty[String]
-  private def abilities(rules: String = cousins, loop: String = """{"answer": "42", "because": ["h1", "6 * 7"]}""") =
+  override def beforeEach(c: BeforeEach): Unit = asked = Vector.empty
+  private def abilities(rules: String = cousins, loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
     Abilities(Files.createTempDirectory("abilities"), Fake(rules), t => { asked :+= t; Json.fromText(loop) })
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
@@ -38,6 +43,10 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(related.linesIterator.toVector.map(_.takeWhile(_ != ':')), Vector("UNDERSTOOD", "SURE", "ANSWER"))
     assert(related.endsWith("ANSWER: c, d"), related)
     assertEquals(asked, Vector("What is 6 * 7?"))
+
+  test("an answer no solver proved is not called exact"):
+    assert(use(abilities(loop = """{"answer":"42","because":[],"by":"model"}"""), "solve", """{"task":"x"}""")
+      .contains("SURE: NOT exact"))
 
   test("what cannot be answered is said, never guessed"):
     assert(use(abilities(loop = """{"exit":"no model fits"}"""), "solve", """{"task":"x"}""")
@@ -74,7 +83,24 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(use(a, "solve", """{"task":"Who is the boss of li?","facts":[["reports","li","dana"]]}""")
       .endsWith("ANSWER: dana"))
 
-  test("sorting a message is a choice of two"):
-    val any = Fake("")
-    assert(Abilities.isTask("solve this", any.score))
-    assert(!Abilities.isTask("fix the build", any.score))
+  test("a message before the model: answered whole, its parts computed and told, or left"):
+    def look(text: String, rules: String = "", by: String = "solver") =
+      abilities(rules, s"""{"answer":"37","because":[],"by":"$by"}""").look(text)
+    assertEquals(look("solve this"), Seen.Answer("SURE: exact\nANSWER: 37"))
+    assertEquals(look("fix the build"), Seen.Nothing)
+    look("solve this", by = "model") match
+      case Seen.Findings(t) => assert(t.contains("NOT exact"), t)
+      case other => fail(other.toString)
+    asked = Vector.empty
+    look("part: why 37 times?", "- How often does\n  this loop run?\n- What does it print?") match
+      case Seen.Findings(t) => assert(t.contains("QUESTION: What does it print?\nSURE: exact\nANSWER: 37"), t)
+      case other => fail(other.toString)
+    assertEquals(asked, Vector("How often does\n  this loop run?", "What does it print?"))
+    assertEquals(look("part: why?", "- Why?", by = "model"), Seen.Nothing) // nothing proved: nothing told
+
+  test("relations told in words: the facts written down, those not in the words dropped, and said back"):
+    val a = abilities("parent(Olga, Anna)\nparent(Anna, Vera)\nparent(Anna, Zoe)\nlikes(Olga, Vera)")
+    val r = use(a, "solve", """{"task":"Olga is a parent of Anna, Anna of Vera. Question: who are the grandchildren of Olga?"}""")
+    assertEquals(r.linesIterator.toVector.patch(2, Nil, 1), Vector("UNDERSTOOD: the grandchildren of Olga",
+      "FROM: parent(Olga, Anna), parent(Anna, Vera)", "ANSWER: Vera"))
+    assertEquals(asked, Vector.empty)

@@ -1,8 +1,8 @@
 # Abilities: one way to extend a local model
 
-Status: PROPOSED 2026-12-23, for the owner's word. Built so far: §3's turn, as `okay.llm.Abled` (okay-llm, branch
-`abilities`), tested with a scripted model only. Everything else marked *not built* is not. It joins what exists:
-[organs.md](organs.md), [loop.md](loop.md), [composite.md](composite.md).
+Status: the owner's direction, 2026-12-23. Built on branches `abilities`: the module `abilities` here (§2, §3, §4), `Abled`
+in okay-llm (the turn), `AbilityPort` in okay-mlx (`able/<model>`; not yet run live). What is marked *not built* is not.
+It joins [organs.md](organs.md), [loop.md](loop.md), [composite.md](composite.md).
 
 ## 1. The claim
 
@@ -47,61 +47,97 @@ They stay where they are and are not offered to the model as abilities.
 
 ## 3. The turn
 
-The model has tools of its own beside the client's. When it calls one, the gateway answers and the generation goes on;
-the client sees one turn of one model. This is `Abled`, a `Llm.Backend` around a `Llm.Backend`, so it is under both
-of the gateway's APIs at once and knows neither. Its laws (`AbledSuite`):
+The idea: make it EASY for the model. It is not asked to remember a tool among thousands of tokens of a client's
+prompt and to write a call; it is asked, at the right moment, to recognise what is needed among what is offered.
 
-- a client never sees a call of the model's own tools, whole or streamed, on either API;
-- the client's tools pass as before; called beside one of ours, ours goes first and the client's is called again;
-- a side request (a system message, no tools: a title) and a request with a format are left as they came;
-- an engine's failure is told to the model; the rounds of a turn are bounded.
+**Before the model answers** (`Abilities.look`) a user's message is sorted, a choice of three:
 
-Two ways a call begins:
+| choice | what happens |
+|---|---|
+| `solve`: the whole message is one exact task | the engine's answer is the turn's answer |
+| `part`: more is asked, but something in it can be computed | up to three questions are written out, each solved; what was PROVED is told to the model, which answers the rest |
+| `pass` | the model answers as it would |
 
-1. **The model calls**, at any point, also in the middle of an agent's work on files.
-2. **The gateway calls for it** at the start of the user's turn, when the router says the message is a task with an
-   exact answer (composite.md §3). *Not built here*: composite is that router, today a server of its own in front of
-   the gateway. It becomes the policy of this turn, not a second place where turns are decided.
+An answer no solver proved is never given as the turn's answer; it is told to the model, marked. In a `part` it is
+dropped.
 
-Whether 1 is enough without 2 is a measurement, not an opinion (§7).
+**While it answers** the model may call `solve` and `teach` itself, again and again, also between the client's tools.
+
+Both are one turn of one model to the client: `Abled`, a `Llm.Backend` around a `Llm.Backend`, under both of the
+gateway's APIs. Its laws (`AbledSuite`): a client never sees a call of the model's own tools, whole or streamed; the
+client's tools pass as before; a side request (a title) and a request with a format are left as they came; a failure
+is told to the model; the rounds of a turn are bounded.
+
+Seen (Qwen4-35B, opencode's default agent, a smoke run and no measure): asked by the gateway, 2 of 2 tasks right, in 24
+and 17 s; left to call by itself, it called on 0 of 4 and got 2 wrong. So the gateway asks; the model's own call is an
+addition.
+
+How deep the choice reaches into the model, the first that works:
+
+1. a grammar: only an option can be written;
+2. logits: the options weighed with nothing written, the margin seen (`MlxBackend.score`);
+3. a reader on the hidden states of the message being read anyway (organs.md §9; none for Qwen4 yet).
+
+This guarantees the form of a choice, not that it is right: hence the bar and `UNDERSTOOD`. A longer list is a less
+sure choice (organs.md §18), so many tools are chosen in steps: the ability, then the relation, then the argument.
 
 ## 4. What the model sees
 
 Two tools, however many abilities there are:
 
-- `solve {task, facts?}`: which ability it is, is a reading too (`weft.organs.Route`), with `none` allowed.
+- `solve {task, facts?}`: which ability it is, is a reading too (`Abilities.solve`); in words alone, the model writes
+  the facts down, a name not in the words is dropped, and the facts are said back.
 - `teach {question, examples}`: after a `cannot`. An author model writes the rules; the examples decide.
 
-*Not built*: today these are `loop_solve`, `loop_status` and five `organ_*`, on two servers.
+A person has two more on `/mcp`: `abilities` (what there is, what waits) and `confirm`.
 
 Rules of the gate, from the measurements of organs.md §15:
 
 - at least four examples, with one whose answer is empty. One example let 8 wrong programs through (of 31), four
-  families none (of 23). `organ_grow` accepts one today: to be fixed;
+  families none (of 23). `teach` holds to it, `organ_grow` alone does not;
 - the examples are written before the rules and kept with their source: a person, a document, or the model. An ability
   whose examples are the model's alone is **provisional** and every answer says so, until a person confirms it: the
   same misunderstanding can be in both the examples and the rules;
-- without a calibrated bar an answer is marked so in its first words. `organ_ask` says `answered` and puts
-  `calibrated: false` in a field beside it: to be fixed.
+- every answer says how sure it is (`Sure`): exact; exact for what was understood; by a rule nobody confirmed; not
+  exact, judged by a model. The answer is its last line.
 
 One store for every model on the gateway: an ability learned under one model serves the next. What is per model is the
 bar alone.
 
-## 5. MCP extends
+## 5. MCP, both ways
 
-- **In** (*not built*): the gateway is an MCP client. The tools of the servers its owner lists become the model's own
-  tools of §3, in every agent. They have no cases, so they are not abilities: their results are passed on as "from
-  <server>", never as proved. Reads only by default; a tool that changes something needs the owner's word, since the
-  client's own permission prompt never sees these calls.
-- **Out** (exists for organs): `/mcp` offers the same two tools to a client that wants to call them itself, and to a
-  person who teaches or inspects.
+An ability has what an MCP tool has (a name, what it is for, typed arguments) and three things it has not: **cases**
+that let it in, **how far to trust** each answer, and a way to be **chosen** by a model that would not have called it.
+So each side can be made of the other, and what is lost or missing is known:
+
+| | what it is for | what happens to the three |
+|---|---|---|
+| **out**: abilities as MCP tools | a strong model elsewhere, which our gateway cannot reach into | trust becomes a line of the text (`SURE`); choosing is that model's; the cases stay here |
+| **in**: MCP tools as abilities (*not built*) | a local model, which then uses any MCP server by choosing, not by writing calls | no cases, so its answers are marked as from that server, never proved; choosing is ours |
+
+Rules:
+
+- **Out**, a strong model does not need our reader: it may give the meaning itself (the relation and of whom) and get the
+  engine's answer. *Not built*: `solve` always has the words read by a local model.
+- **In**, a tool's schema is the space of its meaning: an enum, a boolean and a name from the text are chosen; a free
+  string is written, held to the schema by a grammar.
+- **In**, only tools that say they are read-only. One that changes something waits for a person's word: the client's own
+  permission prompt never sees these calls.
+- A tool brought in and given out again is the same tool (a law to test). It gets cases, and with them a place among the
+  proved, only when somebody writes them.
+
+MCP stays the wire between programs; abilities are what a model does with what is on it. Nothing asks a server's author
+to know of us.
 
 ## 6. Open
 
 - **The next turn's history.** The client sends back a conversation without the hidden calls: the prompt differs from
   the one cached from there on, and the model does not see what it had computed. The gateway must keep the hidden
   steps and put them back.
-- **Waiting.** An engine may take minutes; the stream needs a comment every 10 s, as composite has.
+- **Time.** The loop took up to a minute and a half on a task; a `part` of a coding question needs a limit, and a run
+  that is given up must stop using the model.
+- **Who asks the next question.** After a `part` the model may call `solve` again, or not. If it does not, the gateway
+  can ask what is left to compute, as it asked first.
 - **A solution made an ability.** The loop solves a task and forgets it. Keeping the class with its engine for the
   next task has not been tried, and may not work beyond the classes written by hand.
 - **Growth costs coverage**: more words, fewer questions answered under the bars (organs.md §16, §18, §22).
