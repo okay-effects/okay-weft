@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # weft: run a model (weft run <model> <prompt>), serve it (weft serve <model>), chat with it (weft chat [model]),
 # list the models in the HuggingFace cache (weft models), measure (weft bench <model>, weft bench-batch <model>),
-# the inference graph (weft graph solve|plan|run|show|runs, SPEC §17).
+# the inference graph (weft graph solve|plan|run|show|runs, SPEC §17), the composite model (weft composite [port]).
 # The classpath is exported by sbt once and kept in target/weft.classpath (delete it after changing the code).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,6 +16,7 @@ cmd="${1:-}"
 case "$cmd" in
   bench) shift; main=weft.app.Bench ;;
   bench-batch) shift; main=weft.app.BatchBench ;;
+  composite) shift; main=weft.app.Composite ;;
   graph) shift; if [ "${1:-}" = mcp ]; then shift; main=weft.graph.mcp.Serve; else main=weft.graph.Cli; fi ;;
   *) main=weft.app.Main ;;
 esac

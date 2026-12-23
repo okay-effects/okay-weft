@@ -60,13 +60,22 @@ object Http:
         ch = in.read()
       String(b.toByteArray, StandardCharsets.ISO_8859_1)
 
+    /** the request's method and headers (names in lower case), for a door that passes a request on */
+    var method: String = "GET"
+    var requestHeaders: Vector[(String, String)] = Vector.empty
+    def requestHeader(name: String): Option[String] = requestHeaders.find(_._1 == name.toLowerCase).map(_._2)
+
     def read(): Unit =
-      path = line().split(" ").lift(1).getOrElse("/").takeWhile(_ != '?')
+      val first = line().split(" ")
+      method = first.headOption.getOrElse("GET")
+      path = first.lift(1).getOrElse("/").takeWhile(_ != '?')
       var length = 0
       var l = line()
       while l.nonEmpty do
         val i = l.indexOf(':')
-        if i > 0 && l.substring(0, i).trim.equalsIgnoreCase("content-length") then length = l.substring(i + 1).trim.toInt
+        if i > 0 then
+          requestHeaders = requestHeaders :+ (l.substring(0, i).trim.toLowerCase -> l.substring(i + 1).trim)
+          if l.substring(0, i).trim.equalsIgnoreCase("content-length") then length = l.substring(i + 1).trim.toInt
         l = line()
       body = in.readNBytes(length)
 
