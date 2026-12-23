@@ -124,11 +124,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   /** a task told in words alone, by the calculator chosen for it. One of dates that counts from today is told what
    * day it is: a model asked "3 weeks from today" took a June of its training for it */
   private def worded(task: Task, by: Calculator): Reply =
-    if by.name != "dates" || !Abilities.fromToday(task.text) then computed(task, by)
+    val now = today()
+    val dated = if by.name == "dates" then Abilities.dated(task.text, now) else task.text
+    if dated == task.text then computed(task, by)
     else
-      val now = s"Today is ${today()}, a ${today().getDayOfWeek.toString.toLowerCase.capitalize}"
-      val because = s"$now, by this machine's clock"
-      computed(task.copy(text = s"${task.text}\n($now.)"), by) match
+      val because = s"${Abilities.day(now)}, by this machine's clock"
+      computed(task.copy(text = dated), by) match
         case a: Reply.Answered => a.copy(because = because +: a.because)
         case p: Reply.Partly => p.copy(found = because +: p.found)
         case _ => Reply.Partly("the day a message counts from", Vector(because), Sure.Checked)
@@ -254,11 +255,17 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     Option.when(computed.nonEmpty)(
       Reply.Partly(s"${computed.size} of the message's parts, each by a calculator", computed.flatten, Sure.Read))
 
+  /** this turn's message was computed from: nothing is missing that `teach` could add */
+  @volatile private var settled = false
   private def rest(p: Reply.Partly): Seen =
+    settled = true
     Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
 
   /** what `solve` lacks: a relation when there are examples of facts, else a calculator for the question */
   def teach(args: Json): String =
+    if settled then "NOT NEEDED: what this message asks to be computed was computed already. Answer from it."
+    else learn(args)
+  private def learn(args: Json): String =
     val question = args.field("question").collect { case Str(s) => s }.getOrElse("")
     if question.nonEmpty && args.field("examples").forall(_.list.isEmpty) then
       made(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
@@ -390,13 +397,32 @@ object Abilities:
 
   private[abilities] val python = "Only Python with math, itertools and datetime runs here"
 
-  private val relative = weft.graph.Around(("(?:today|tomorrow|yesterday|now|this (?:week|month|year)|сегодня|" +
-    "сегодняшн[а-я]*|завтра|вчера|сейчас|сьогодні|вчора|зараз|dzisiaj|dziś|jutro|wczoraj|teraz)").r,
-    c => !c.isLetterOrDigit, c => !c.isLetterOrDigit)
-  /** a question of dates that counts from today: it says so, or states no full date */
-  private[abilities] def fromToday(text: String): Boolean =
-    relative.in(text.toLowerCase) || !"\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}[./]\\d{4}".r.unanchored
-      .matches(weft.graph.loop.Plain.dates(text))
+  private def day(d: LocalDate) = s"Today is $d, a ${d.getDayOfWeek.toString.toLowerCase.capitalize}"
+  /** days said in a word, by how far they are from today; the longer ones first */
+  private val days: Vector[(Int, weft.graph.Around)] = Vector(2 -> "day after tomorrow|послезавтра|післязавтра|pojutrze",
+    -2 -> "day before yesterday|позавчера|позавчора|przedwczoraj", 1 -> "tomorrow|завтра|jutro",
+    -1 -> "yesterday|вчера|вчора|wczoraj", 0 -> "today|сегодня|сьогодні|dzisiaj|dziś|dzis")
+    .map((n, words) => n -> weft.graph.Around(words.r, !_.isLetterOrDigit, !_.isLetterOrDigit))
+  private val counting = weft.graph.Around(("now|this (?:week|month|year)|сегодняшн[а-я]*|сейчас|зараз|teraz").r,
+    !_.isLetterOrDigit, !_.isLetterOrDigit)
+
+  /** a question of dates with the days it counts from written as dates: "tomorrow (2026-12-24)", and what day it is when
+   * it names none. A date that is stated must be held (`Validate`): told only what day it is, a model held "the day
+   * after tomorrow" as no days from today, and the answer was exact and wrong */
+  private[abilities] def dated(text: String, today: LocalDate): String =
+    val low = text.toLowerCase
+    val said = days.foldLeft(Vector.empty[(Int, Int, Int)]) { case (found, (n, words)) =>
+      found ++ words.all(low).collect { case (_, from, to) if !found.exists((a, b, _) => from < b && a < to) =>
+        (from, to, n) } }.sortBy(_._1)
+    val date = "\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}[./]\\d{4}".r
+    if said.nonEmpty && low.length == text.length then
+      val out = StringBuilder()
+      val end = said.foldLeft(0) { case (at, (_, to, n)) =>
+        out ++= text.substring(at, to) ++= s" (${today.plusDays(n)})"; to }
+      (out ++= text.substring(end)).toString
+    else if counting.in(low) || date.findFirstIn(weft.graph.loop.Plain.dates(text)).isEmpty then
+      s"$text\n(${day(today)}.)"
+    else text
 
   /** a name is in the text, as it is or, in a language that inflects names, with another ending (Анны, Анна) */
   private[abilities] def says(text: String, name: String): Boolean =

@@ -162,6 +162,14 @@ class AbilitiesSuite extends munit.FunSuite:
         assert(t.startsWith("COMPUTED: 2 of") && t.contains("PART: hosts of a /22?\n") && t.contains("RESULT: 42"), t)
       case other => fail(other.toString)
 
+  test("what was computed before the model answers needs no teaching"):
+    val a = abilities()
+    parts = """{"first":{"calculator":"counting","task":"Part: 3 of 5"},"others":[]}"""
+    assert(a.look("Part: 3 of 5, and what do you advise?").isInstanceOf[Seen.Findings])
+    val said = use(a, "teach", lesson(examples))
+    assert(said.startsWith("NOT NEEDED"), said)
+    assert(use(abilities(), "teach", lesson(examples)).startsWith("LEARNED"))
+
   test("how a task was understood is said in words that can be checked"):
     val model = Json.fromText("""{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},
       {"name":"L2","hitRate":0.6,"time":"12 ns"}],"memoryTime":"80 ns","ask":{"what":"average time","kind":{}},
@@ -209,7 +217,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("a date that counts from today: the task is told what day it is, and the answer says so"):
     val now = "Today is 2026-12-23, a Wednesday"
     val said = use(abilities(), "solve", """{"task":"What date is it 3 weeks from today?"}""")
-    assertEquals(asked, Vector(s"What date is it 3 weeks from today?\n($now.)"))
+    assertEquals(asked, Vector("What date is it 3 weeks from today (2026-12-23)?"))
     assert(said.startsWith(s"$now, by this machine's clock\n") && said.endsWith("ANSWER: 42"), said)
     // no solver and no program: the model is told the day all the same
     val left = use(abilities(rules = "NONE", loop = """{"exit":"refused"}"""), "solve",
@@ -218,8 +226,12 @@ class AbilitiesSuite extends munit.FunSuite:
     asked = Vector.empty
     val _ = use(abilities(), "solve", """{"task":"What date is 45 days after November 20, 2026?"}""")
     assertEquals(asked, Vector("What date is 45 days after November 20, 2026?"))
-    assertEquals(Vector("Какой день недели будет завтра?", "What day is 5 May?", "Сколько дней с 3 марта 2026 до сегодня",
-      "from 2026-01-02, nowhere").map(Abilities.fromToday), Vector(true, true, true, false))
+    val day = java.time.LocalDate.of(2026, 12, 23)
+    Vector("Какой день недели будет послезавтра?" -> "Какой день недели будет послезавтра (2026-12-25)?",
+      "Tomorrow or the day after tomorrow?" -> "Tomorrow (2026-12-24) or the day after tomorrow (2026-12-25)?",
+      "Сколько дней с 3 марта 2026 до вчера" -> "Сколько дней с 3 марта 2026 до вчера (2026-12-22)",
+      "What day is 5 May?" -> s"What day is 5 May?\n($now.)", "from 2026-01-02, nowhere" -> "from 2026-01-02, nowhere")
+      .foreach((t, d) => assertEquals(Abilities.dated(t, day), d))
 
   test("used inside a running program, as a gateway uses it"):
     val a = abilities()

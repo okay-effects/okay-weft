@@ -126,12 +126,15 @@ repeated as a fact (33.44 for 29.65).
 - `datetime` is in the language (`date`, `datetime`, `timedelta`): a model asked for a date writes it whatever it was
   told of imports, and six calls failed in a row. Another language's program is refused as no Python.
 
-**Today.** A question of dates that counts from today, or names no full date, is told what day it is by this machine's
-clock, and the answer says so: a model left to itself took a day of its training ("today is June 25, 2025").
+**Today.** In a question of dates a day said in a word is written as a date too, "tomorrow (2026-12-24)", and a question
+that names no full date is told what day it is, by this machine's clock; the answer says so. A model left to itself took a
+day of its training ("today is June 25, 2025"); told only the day, it held "the day after tomorrow" as no days from today,
+"exact" and wrong. As a stated date it must be held, or the task is refused.
 
 **A turn's own calls** (okay-llm `Abled`) end when the same call is made again, after six rounds, or after two minutes. A
 turn that would then end with nothing said is begun once more without the tools: "write a function that adds 45 days" was
-an empty answer after two minutes of trying the function out. How each hidden call ended is in the gateway's log.
+an empty answer after two minutes of trying the function out. `teach` is refused in a turn whose values were computed: a
+model that had both of them told went on to have a calculator made, a minute and more. How each hidden call ended is in the gateway's log.
 
 Measured on Qwen4-35B, the option held by the grammar, on 105 messages (39 generated tasks, 28 written questions, 38
 about code or with nothing to compute):
