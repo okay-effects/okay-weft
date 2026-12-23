@@ -29,7 +29,7 @@ object Composite:
       case Json.Str(s) => s
       case Json.Arr(parts) => parts.flatMap(p => p.field("type").map(_.string) match
         case Some("text") => p.field("text").map(_.string)
-        case _ => None).filterNot(_.trim.startsWith("<system-reminder>")).mkString("\n")
+        case _ => None).mkString("\n")
       case _ => ""
     raw.replaceAll("(?s)<system-reminder>.*?</system-reminder>", "").trim
 
@@ -49,7 +49,10 @@ object Composite:
       case Wire.Anthropic => req.field("system").exists(s => textOf(s).nonEmpty || (s match
         case Json.Arr(xs) => xs.nonEmpty
         case _ => false))
-    messages.lastOption.filter(_.field("role").exists(_.string == "user"))
+    // Claude Code puts its environment as a `system` message after the user's: the last turn is the last message
+    // that is not a system one
+    val isSystem = (m: Json) => m.field("role").exists(r => r.string == "system" || r.string == "developer")
+    messages.filterNot(isSystem).lastOption.filter(_.field("role").exists(_.string == "user"))
       .filterNot(m => m.field("content").exists(holdsToolResult))
       .filter(_ => tools || !hasSystem)
       .map(m => m.field("content").map(textOf).getOrElse(""))
@@ -166,6 +169,11 @@ object Composite:
 
   /** a turn of either wire: routed, solved or passed */
   def turn(x: Http.Exchange, wire: Wire, gw: String = backend): Unit =
+    // WEFT_COMPOSITE_DUMP=<dir>: each turn's request written there (what a client really sends)
+    sys.env.get("WEFT_COMPOSITE_DUMP").foreach { d =>
+      java.nio.file.Files.createDirectories(java.nio.file.Path.of(d))
+      java.nio.file.Files.write(java.nio.file.Path.of(d, s"${System.currentTimeMillis()}-${wire}.json"), x.body)
+    }
     val parsed = scala.util.Try(Json.fromText(String(x.body, UTF_8))).toOption
     val req = parsed.getOrElse(Json.obj())
     val client = x.requestHeader("user-agent").map(_.takeWhile(c => c != ' ' && c != '/')).getOrElse("?")
@@ -214,7 +222,19 @@ object Composite:
     val b = Json.obj("object" -> Json.str("list"), "data" -> Json.Arr(ours +: theirs)).render.getBytes(UTF_8)
     x.header("Content-Type", "application/json"); x.respond(200, b.length); x.out.write(b); x.close()
 
+  /** `weft composite check <request.json>…` (a WEFT_COMPOSITE_DUMP file, its wire in its name): the candidate's text,
+   * or why it is none */
+  def check(files: Seq[String]): Unit = files.foreach { f =>
+    val req = Json.fromText(java.nio.file.Files.readString(java.nio.file.Path.of(f)))
+    val wire = if f.contains("Anthropic") then Wire.Anthropic else Wire.OpenAi
+    val last = req.field("messages").map(_.list).getOrElse(Vector.empty).lastOption
+    println(s"== $f ($wire): model ${req.field("model").map(_.render).getOrElse("-")}, " +
+      s"tools ${req.field("tools").map(_.list.size).getOrElse(0)}, last ${last.flatMap(_.field("role")).map(_.render)}")
+    println(candidate(req, wire).fold("not a candidate")(t => s"candidate: ${t.take(300)}"))
+  }
+
   def main(args: Array[String]): Unit =
+    if args.headOption.contains("check") then { check(args.toSeq.drop(1)); return }
     val port = args.headOption.flatMap(_.toIntOption).getOrElse(8095)
     val server = Http("127.0.0.1", port)
     server.context("/v1/models", models)

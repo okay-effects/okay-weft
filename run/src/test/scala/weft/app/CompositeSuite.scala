@@ -30,6 +30,11 @@ class CompositeSuite extends munit.FunSuite:
       "text" -> Json.str("You are Claude Code."))), "tools" -> Json.arr(tool),
       "messages" -> Json.arr(Json.obj("role" -> Json.str("user"), "content" -> blocks)))
     assertEquals(candidate(r, Wire.Anthropic), Some("How many ways to pick 3 of 7?"))
+    val env = Json.obj("role" -> Json.str("system"), "content" -> Json.str("# Environment"))
+    val withEnv = Json.obj("model" -> Json.str(Composite.id), "tools" -> Json.arr(tool), "messages" -> Json.arr(
+      Json.obj("role" -> Json.str("user"), "content" -> blocks), env))
+    assertEquals(candidate(withEnv, Wire.Anthropic), Some("How many ways to pick 3 of 7?"),
+      "Claude Code's environment, a system message after the user's")
     val result = Json.obj("model" -> Json.str(Composite.id), "tools" -> Json.arr(tool), "messages" -> Json.arr(
       Json.obj("role" -> Json.str("user"), "content" -> Json.arr(Json.obj("type" -> Json.str("tool_result"),
         "tool_use_id" -> Json.str("t1"), "content" -> Json.str("ok"))))))
