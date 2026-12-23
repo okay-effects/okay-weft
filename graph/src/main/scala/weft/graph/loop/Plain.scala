@@ -42,6 +42,21 @@ object Plain:
   def said(text: String): Set[BigDecimal] =
     raw"[\p{L}'ʼ]+".r.findAllIn(text.toLowerCase).flatMap(words.get).map(BigDecimal(_)).toSet
 
+  private val latin: Map[String, String] = List("км" -> "km", "м" -> "m", "дм" -> "dm", "см" -> "cm", "мм" -> "mm",
+    "ч час часа часов" -> "h", "мин минута минуты минут минуту" -> "min", "с сек секунда секунды секунд секунду" -> "s",
+    "мс" -> "ms", "сут день дня дней" -> "d", "года лет" -> "yr", "кг" -> "kg", "г" -> "g", "мг" -> "mg", "т" -> "t",
+    "л литр литра литров" -> "l", "мл" -> "ml", "Н" -> "N", "кН" -> "kN", "Дж" -> "J", "кДж" -> "kJ", "МДж" -> "MJ",
+    "Вт" -> "W", "кВт" -> "kW", "МВт" -> "MW", "Па" -> "Pa", "кПа" -> "kPa", "МПа" -> "MPa", "В" -> "V", "кВ" -> "kV",
+    "мВ" -> "mV", "А" -> "A", "мА" -> "mA", "Ом" -> "ohm", "кОм" -> "kohm", "МОм" -> "Mohm", "моль" -> "mol",
+    "К" -> "K", "Гц" -> "Hz", "кГц" -> "kHz", "МГц" -> "MHz")
+    .flatMap((ws, u) => ws.split(' ').map(_ -> u)).toMap
+  /** a unit in Cyrillic by its symbol, "км/ч" as km/h: a model asked for Latin symbols copies them now and then. "год" is
+   * a year in Russian and an hour in Ukrainian: by itself it is left, after a length it is an hour */
+  def units(text: String): String =
+    if !text.exists(c => c >= 'А' && c <= 'я') then text
+    else raw"\p{L}+".r.replaceAllIn(raw"(км|м)\s*/\s*год".r.replaceAllIn(text, "$1/h"),
+      m => latin.getOrElse(m.matched, m.matched))
+
   /** the words of a sum of money: it has no dimension */
   private val money = ("dollar dollars usd $ euro euros eur € pln zloty zlotys zł złoty złote złotych gbp pound pounds £ " +
     "coin coins rub ruble rubles rouble roubles ₽ руб рубль рубля рублей рублях uah hryvnia hryvnias ₴ грн гривна " +

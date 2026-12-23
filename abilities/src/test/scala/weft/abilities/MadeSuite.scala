@@ -17,6 +17,7 @@ class MadeSuite extends munit.FunSuite:
   test("values come in the units a text has, the answer goes out in the unit asked"):
     assertEquals(distance.answer(Vector("v" -> "95 km/h", "t" -> "12 s")), Right("316.667 m"))
     assertEquals(distance.answer(Vector("v" -> "95 km/h", "t" -> "2 h"), "km"), Right("190 km"))
+    assertEquals(distance.answer(Vector("v" -> "95 км/ч", "t" -> "2 ч"), "км"), Right("190 km"))
     assertEquals(distance.answer(Vector("v" -> "10 m/s", "t" -> "2 s"), "kg"), Right("20 m"))
     assert(distance.answer(Vector("v" -> "95 km", "t" -> "12 s")).isLeft)
     val price = Made("with-tax", "business", "a price with a given tax", Vector(Place("p", "the price", "money"),

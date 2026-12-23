@@ -22,8 +22,8 @@ object Q:
   def parse(text: String): Option[Q] =
     // "$1,200" is twelve hundred; okay-calc reads a comma as a decimal one, and so does "0,250"
     val t = raw"[1-9]\d{0,2}(?:,\d{3})+".r.replaceAllIn(text.trim, _.matched.replace(",", ""))
-    def of(s: String) = Quantity.parse(s).map(Q(s, _))
-    of(t).orElse(of(raw"(?i)\bohms?\b|Ом".r.replaceAllIn(t.replace("кОм", "kohm"), "ohm")))
+    def of(s: String) = Quantity.parse(Plain.units(s)).map(Q(s, _))
+    of(t).orElse(of(raw"(?i)\bohms?\b".r.replaceAllIn(t, "ohm")))
       // an amount of money is a plain number: "40000 rub", "$1200"
       .orElse(raw"-?\d+(?:\.\d+)?".r.findFirstIn(t).filter(n => Plain.isMoney(t.replace(n, ""))).flatMap(of))
   def count(n: Int): Q = Q(n.toString, Quantity.parse(n.toString).get)

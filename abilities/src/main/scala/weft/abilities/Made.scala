@@ -8,7 +8,7 @@ import java.nio.file.{Files, Path}
 
 /** a value that goes in or comes out: its name in the formula, what it is, its unit ("" a plain number, "money") */
 final case class Place(name: String, means: String, unit: String):
-  def dim: Option[Dim] = if Plain.isMoney(unit) then Some(Dim.none) else Units.parse(unit).map(_.dim)
+  def dim: Option[Dim] = if Plain.isMoney(unit) then Some(Dim.none) else Units.parse(Plain.units(unit)).map(_.dim)
   def told: String = s"$name: $means${if unit.isEmpty then ", a plain number" else s", in $unit"}"
 
 /** a question answered: the values as they were read, and the answer when somebody who knows gave it */
@@ -47,7 +47,7 @@ final case class Made(name: String, area: String, about: String, inputs: Vector[
       .map(p.name -> _))
     val values = read.collect { case Right(v) => v }.toMap
     read.collectFirst { case Left(why) => why }.toLeft(values).flatMap(apply).map { v =>
-      val in = Vector(unit, output.unit).find(u => u.nonEmpty && !Plain.isMoney(u) &&
+      val in = Vector(Plain.units(unit), output.unit).find(u => u.nonEmpty && !Plain.isMoney(u) &&
         output.dim.exists(d => Units.parse(u).exists(_.dim == d))).flatMap(Units.parse)
       in.fold(v.show(6))(u => s"${(v / u.scale).show(6)} ${u.name}") }
 

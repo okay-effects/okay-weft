@@ -18,6 +18,12 @@ class PlainSuite extends munit.FunSuite:
     List("руб", "USD", "$", "zł", "real dollars", "today's money").foreach(u => assert(Plain.isMoney(u), u))
     List("m", "thousand dollars", "тыс руб", "g/mol").foreach(u => assert(!Plain.isMoney(u), u))
 
+  test("units in Cyrillic"):
+    def same(a: String, b: String) = assertEquals(Q.parse(a).map(_.quantity), Q.parse(b).map(_.quantity), a)
+    same("95 км/ч", "95 km/h"); same("60 км/год", "60 km/h"); same("12 секунд", "12 s"); same("20 см2", "20 cm2")
+    same("9.81 м/с^2", "9.81 m/s^2"); same("1.5 кВт·ч", "1.5 kW*h"); same("5 kg", "5 kg")
+    assert(Q.parse("95 км/ч").nonEmpty && Q.parse("5 яблок").isEmpty)
+
   test("money and ohms are read as quantities"):
     assertEquals(Q.parse("1200000 rub").map(_.dim), Q.parse("1200000").map(_.dim))
     assertEquals(Q.parse("$1200").map(_.dim), Q.parse("1200").map(_.dim))
