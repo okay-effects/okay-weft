@@ -4,18 +4,42 @@ Status: the owner's direction, 2026-12-23. Built on branches `abilities`: the mo
 in okay-llm (the turn), `AbilityPort` in okay-mlx (`able/<model>`; not yet run live). What is marked *not built* is not.
 It joins [organs.md](organs.md), [loop.md](loop.md), [composite.md](composite.md).
 
-## 1. The claim
+## 1. The concept
 
-A local model served by our gateway gains **abilities**: things it can do exactly, that it could not do or did
-unreliably. It keeps them, it can gain new ones, and any agent that talks to the gateway gets them with nothing to
-configure, because they are the model's and not the client's.
+**Abilities for local models: the model understands the question, an exact engine computes the answer, and the gateway
+joins them so that the model has almost nothing to remember or to write.** MCP gives a model tools; abilities make it use
+them rightly.
 
-Scope (the owner, 2026-12-23): local models, through the local gateway. Models elsewhere are not a goal. MCP is a way
-to give the model MORE (§5), never the border of what it can do.
+| who | does |
+|---|---|
+| the model | recognises what is needed and chooses among what is offered |
+| the engine | computes, exactly; knows no model |
+| the gateway | asks at the right moment, holds the form, brings the result back into the conversation |
+| a person | confirms what was newly taught |
 
-Why inside the gateway: a tool offered to a client is subject to the client's prompt. opencode's default agent called
-`loop_solve` on 0 of 13 tasks, an agent told to on 13 of 13 (okay-orchestra RESULTS, "agent-door2", "agent-solve").
-The gateway sees every turn, writes the prompt the model reads, and controls each token.
+How it goes:
+
+1. **Recognise.** Before the model answers, the gateway asks it: one exact task, something in it to compute, or nothing?
+2. **Understand.** The model chooses the ability and its arguments among options. It writes only what cannot be chosen,
+   and that is checked.
+3. **Compute.** The engine does.
+4. **Go on.** A whole answer goes to the user. A part goes to the model, which answers the rest and may ask again.
+5. **Learn.** A missing ability is added from examples and stays, for every model of the gateway.
+
+Four rules:
+
+- the model does not write what can be chosen;
+- the model does not compute what an engine can;
+- the proved and the unproved are never mixed;
+- an ability does not depend on the model: with a new model only the bar of sureness is set again.
+
+Scope (the owner): local models, through the local gateway. An agent sees an ordinary model, `able/<model>`, and
+configures nothing. A tool offered to a client is subject to the client's prompt: opencode's default agent called
+`loop_solve` on 0 of 13 tasks, an agent told to on 13 of 13 (okay-orchestra RESULTS, "agent-door2", "agent-solve"). The
+gateway sees every turn, writes the prompt the model reads, and controls each token.
+
+Not shown yet: that ordinary coding work does not suffer, that a computed part helps, that this is better than the same
+tools over plain MCP (§7).
 
 ## 2. An ability
 
@@ -152,3 +176,5 @@ model stays for comparison. Then, against the bare model and against composite:
 2. coding tasks in the same agents: no worse than the bare model, in result and in time to first token;
 3. an ability taught in one agent answers in another, under another local model;
 4. questions no ability covers: `cannot`, not an answer.
+5. the same questions with symdex over plain MCP and with symdex brought in as an ability (§5): right answers, time,
+   tokens. This one decides whether the idea holds.
