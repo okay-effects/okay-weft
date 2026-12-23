@@ -13,14 +13,17 @@ class AbilitiesSuite extends munit.FunSuite:
     def write(messages: Vector[Json], attempt: Int) = rules
     def score(messages: Vector[Json], options: Vector[String]) =
       val asked = messages.last("content").string.toLowerCase
-      // which ability: told by the word the message uses, as the options' own words are in the prompt too
-      if options.contains("calculation") then return options.map(o =>
-        if asked.linesIterator.drop(1).next().contains(" parent ") == (o == "family") then 1.0 else 0.0)
+      // the calculator, and what is wanted: told by the words of the message
+      if options.contains("arithmetic") then
+        val message = asked.stripSuffix(Calculator.which.toLowerCase)
+        val name = if message.contains(" parent ") then "family" else if message.contains("part:") then "arithmetic"
+          else if message.contains("fix the build") then "none" else "counting"
+        return options.map(o => if o == name then 1.0 else 0.0)
+      if options.contains("work") then return options.map(o =>
+        if (o == "work") == asked.contains("write tests") then 1.0 else 0.0)
       if options.contains("none") then return options.map(o => if asked.contains("what is " + o) then 1.0 else 0.0)
       if options == Vector("yes", "no") then
-        val yes = asked.contains("solve") ||
-          messages.head("content").string == Abilities.computable && asked.contains("part:")
-        return if yes then Vector(1.0, 0.0) else Vector(0.0, 1.0)
+        return if asked.contains("solve") then Vector(1.0, 0.0) else Vector(0.0, 1.0)
       val question = asked.linesIterator.find(_.startsWith("question: ")).getOrElse(asked)
       val best = options.filter(o => question.contains(o.toLowerCase))
         .maxByOption(o => (question.lastIndexOf(o.toLowerCase) + o.length, o.length)) // the last said, the longest
@@ -30,10 +33,12 @@ class AbilitiesSuite extends munit.FunSuite:
   private val cousins = "cousins: children of the siblings of a parent of the person\n" +
     "rel(X, Y) :- parent(P, Y), parent(G, P), parent(G, S), S != P, parent(S, X)."
   private var asked = Vector.empty[String]
+  private var offered = List.empty[String]
   override def beforeEach(c: BeforeEach): Unit = asked = Vector.empty
   private def abilities(rules: String = cousins,
       loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
-    Abilities(Files.createTempDirectory("abilities"), Fake(rules), t => { asked :+= t; Json.fromText(loop) })
+    Abilities(Files.createTempDirectory("abilities"), Fake(rules),
+      (t, classes) => { asked :+= t; offered = classes; Json.fromText(loop) }, Fake(rules).score)
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
 
@@ -96,7 +101,13 @@ class AbilitiesSuite extends munit.FunSuite:
     def look(text: String, rules: String = "", by: String = "solver") =
       abilities(rules, s"""{"answer":"37","because":[],"by":"$by"}""").look(text)
     assertEquals(look("solve this"), Seen.Answer("SURE: exact\nANSWER: 37"))
+    assertEquals(offered, List("counting")) // the task is written in the forms of its calculator alone
     assertEquals(look("fix the build"), Seen.Nothing)
+    assertEquals(look("write tests for the count"), Seen.Nothing) // its subject, and nothing to be told
+    look("how many, and is it enough?") match
+      case Seen.Findings(t) =>
+        assert(t.contains("RESULT: 37") && !t.contains("ANSWER") && t.contains("The rest is yours"), t)
+      case other => fail(other.toString)
     look("solve this", by = "model") match
       case Seen.Findings(t) => assert(t.startsWith("CANNOT") && !t.contains("37"), t)
       case other => fail(other.toString)
@@ -121,6 +132,10 @@ class AbilitiesSuite extends munit.FunSuite:
         assert(Vector("PRINTED: 40", "i = 1051, n = 40", "`while` went round 40 times").forall(t.contains), t)
       case other => fail(other.toString)
     assertEquals(asked, Vector.empty) // the loop was not needed
+
+  test("every calculator's forms are the loop's, and every form but the escape has a calculator"):
+    val used = Calculator.solvers.flatMap(_.classes)
+    assertEquals(used.sorted, weft.graph.loop.Problem.classes.filter(_ != "other").sorted.toVector)
 
   test("compute runs the model's own program, or says why not"):
     val a = abilities()

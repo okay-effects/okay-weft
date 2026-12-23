@@ -23,7 +23,7 @@ object Modeller:
 
   val maxTries = 3
 
-  val system: String =
+  def system(classes: List[String] = Problem.classes): String =
     "Write a MODEL of the task below as one JSON object, nothing else. First pick the problem class (\"class\"), then " +
       "put into the model EVERY number and name the task states, each with its unit as the task writes it. A value the " +
       "task states but the answer does not need goes to \"unused\" with the reason. \"ask\" says what the task asks. " +
@@ -33,18 +33,20 @@ object Modeller:
       "program in Python, ONE LINE AN ITEM, indented with spaces, step by step as the task says it (// for integer " +
       "division), no comments, setting answer to what is asked (a counter for how often a statement runs); never the " +
       "answer itself. " +
-      "Classes: " + Problem.classes.mkString(", ") + ". Use \"other\" only when no class fits."
+      "Classes: " + classes.mkString(", ") + "." +
+      (if classes.contains("other") then " Use \"other\" only when no class fits." else "")
 
   /** the tries: a model the validator refutes is told back as it is now (its canonical JSON), with the errors at its
    * places and the places a patch may name; the next try is a PATCH to it (specs/loop.md §3.4) or a whole model (a
    * wrong class). A text that is no model is told back whole. Only the last state is told, not every try. */
   def build(prose: String, write: Writer): Outcome = buildTyped(prose, (s, p, h, _) => write(s, p, h))
 
-  /** the same, the writer told what its reply may be: a model, or after a refuted one a patch to it or a model */
-  def buildTyped(prose: String, write: TypedWriter): Outcome =
+  /** the same, the writer told what its reply may be: a model of one of `classes`, or after a refuted one a patch to it
+   * or a model */
+  def buildTyped(prose: String, write: TypedWriter, classes: List[String] = Problem.classes): Outcome =
     @annotation.tailrec
     def go(history: String, tries: List[Try], last: Option[Problem]): Outcome =
-      val text = write(system, prose, history, shapes(last))
+      val text = write(system(classes), prose, history, shapes(last, classes))
       val t = attempt(text, prose, last)
       val all = tries :+ t
       if t.ok then Outcome.Built(t.problem.get, all)
@@ -55,9 +57,9 @@ object Modeller:
     go("", Nil, None)
 
   /** the types a reply may be of: a model; after a refuted one, a patch to it first */
-  def shapes(last: Option[Problem]): List[Ty] =
+  def shapes(last: Option[Problem], classes: List[String] = Problem.classes): List[Ty] =
     val t = Problem.typed
-    last.map(p => PatchLang.ty(t.ty, t.toVal(p))).toList :+ t.ty
+    last.map(p => PatchLang.ty(t.ty, t.toVal(p))).toList :+ Problem.only(classes)
 
   private def retry(t: Try, model: Option[Problem]): String = model match
     case Some(p) =>

@@ -24,12 +24,13 @@ object LoopDoor:
 
   /** start the loop on a task with a host; wait up to `waitMillis`; the run's state then */
   def solve(prose: String, waitMillis: Long, dir: Path = root, host: => ChatHost = {
-    val (url, model) = endpoint; ChatHost(new weft.graph.Chat(url, model)) }): Json =
+    val (url, model) = endpoint; ChatHost(new weft.graph.Chat(url, model)) },
+      classes: List[String] = Problem.classes): Json =
     val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
     val id = s"$stamp-${(System.nanoTime() % 100000).toString}"
     val h = host
     val work: Runnable = () =>
-      try Loop.run(id, prose, h, Store.disk(dir))
+      try Loop.run(id, prose, h, Store.disk(dir), classes = classes)
       catch case e: Exception =>
         Store.disk(dir).write(s"$id/result.json", Json.obj("exit" -> Json.str(s"error: ${e.getMessage}"),
           "cycles" -> Json.num(0)).render)

@@ -76,14 +76,22 @@ They stay where they are and are not offered to the model as abilities.
 The idea: make it EASY for the model. It is not asked to remember a tool among thousands of tokens of a client's
 prompt and to write a call; it is asked, at the right moment, to recognise what is needed among what is offered.
 
-**Before the model answers** (`Abilities.look`) a user's message is sorted by two questions of yes or no: does it hold
-all the data to compute something it asks about; would one bare value answer all of it?
+**Before the model answers** (`Abilities.look`) it is shown the CALCULATORS there are (`Calculator`), a line each: what
+comes out, from which data. It names the one that gives what the message asks for or a part of it, or `none`. It is not
+asked "is there something to compute here": that question has no measure, this one has the list. A calculator named, two
+more choices: does the sender want the RESULT, or only work done about it ("write tests for the hash table"); is the
+result all that is asked.
 
-| sorted | what happens |
+| chosen | what happens |
 |---|---|
-| yes, yes: the whole message is one exact task | the engine's answer is the turn's answer |
-| yes, no: more is asked, but something in it can be computed | the program in the message is run, or one is written for it and run; all it gave is told to the model, which answers the rest |
-| no | the model answers as it would |
+| a calculator, its result is all that is asked | the engine's answer is the turn's answer |
+| a calculator, more is asked | what it computes is told to the model, which answers the rest |
+| none, or only work is wanted | the model answers as it would |
+
+The calculator also fixes the FORM the task is written in: the model sees the fields of that one class of problem and
+the grammar allows no other, instead of all the classes at once. What the message lacks is found there, by the validator.
+`run-program` runs the program in the message; `arithmetic`, the last, has no form: a program is written for it. A new
+class of the loop must have a calculator (a test says so); a domain that is taught is one.
 
 An answer no solver proved is not told at all, to the user or to the model: `cannot`. Marked "NOT exact" it was
 repeated as a fact (33.44 for 29.65). 
@@ -98,11 +106,19 @@ repeated as a fact (33.44 for 29.65).
 - "run exactly" is said only where the machine is Python: `Prog.trace` refuses a program where two names hold one list
   that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong.
 
-Measured (Qwen4-35B, the option held by the grammar): one choice of three passed 6 of 10 coding messages and never
-chose a part (0 of 4). The first question passes all 20 coding messages of two sets, 10 of them written before it was
-run on them, and missed 1 of 16 that have something to compute. The second, first asked as "would one bare value
-answer all of it", took puzzles and physics tasks for more than one value: 21 of 29 right; asked
-as "what does it ask to be told", 29 of 29. It was tuned on those 29. Small sets, by one author.
+Measured on Qwen4-35B, the option held by the grammar, on 105 messages (39 generated tasks, 28 written questions, 38
+about code or with nothing to compute):
+
+| how it was asked | needed or not | the right calculator |
+|---|---|---|
+| "does it hold all the data to compute something it asks about?" | 80 of 85 | - |
+| which calculator, asked BEFORE the message | 80 of 85 | 27 of 39: the first of the list taken for many |
+| which calculator, asked AFTER the message | 81 of 85, none missed | 39 of 39, also with the list reversed |
+| the same, then "result or work?" | 103 of 105, none missed | 39 of 39 |
+
+Asking instead whether the message gives the data the calculator needs lost 11 tasks. The two wrong ones are work taken
+for a question; they cost time. The texts were changed on most of these messages: 20 were new to them. Small sets, by
+one author.
 
 **While it answers** the model may call `solve` and `teach` itself, again and again, also between the client's tools.
 
@@ -122,7 +138,8 @@ How deep the choice reaches into the model, the first that works:
 3. a reader on the hidden states of the message being read anyway (organs.md §9; none for Qwen4 yet).
 
 This guarantees the form of a choice, not that it is right: hence the bar and `UNDERSTOOD`. A longer list is a less
-sure choice (organs.md §18), so many tools are chosen in steps: the ability, then the relation, then the argument.
+sure choice (organs.md §18; 22 calculators were chosen among well), so many tools are chosen in steps: the calculator,
+then the relation or the form, then the argument.
 
 ## 4. What the model sees
 

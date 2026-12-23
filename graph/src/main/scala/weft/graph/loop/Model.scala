@@ -325,3 +325,8 @@ object Problem:
   lazy val classes: List[String] = typed.ty match
     case Ty.Variant(_, cs) => cs.map(_._1)
     case _ => Nil
+
+  /** the type of a model of one of `names` only: a writer that knows the class of its task is shown no other */
+  def only(names: List[String]): Ty = typed.ty match
+    case Ty.Variant(key, cs) => Ty.Variant(key, cs.filter(c => names.contains(c._1)))
+    case all => all

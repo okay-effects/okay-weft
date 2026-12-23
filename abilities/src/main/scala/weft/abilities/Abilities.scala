@@ -55,13 +55,8 @@ final class Relations(door: Door, domain: Domain, unconfirmed: String => Boolean
         case _ => Reply.Cannot(s"no relation of `$name` is what was asked (it knows ${domain.words.mkString(", ")}). " +
           "`teach` adds one from examples")
 
-/** what a message needs of the abilities */
-enum Need(val word: String):
-  /** it is one exact task */
-  case Whole extends Need("solve")
-  /** more than that, but parts of it can be computed */
-  case Part extends Need("part")
-  case Nothing extends Need("pass")
+/** what computes something a message asks for, and whether that is all it asks (`whole`) */
+final case class Need(by: Calculator, whole: Boolean)
 
 /** what the abilities made of a message before the model answers it */
 enum Seen:
@@ -75,8 +70,11 @@ enum Seen:
  * ALL A LOCAL MODEL CAN DO EXACTLY, AS ONE THING (specs/abilities.md): `solve` for a task, `teach` for what is
  * missing. Which ability a task is for follows from its data; the model is asked only for what `Models` has —
  * to weigh options, which any model can — and to write rules, where examples are the judge.
+ *
+ * `loop`: a task and the classes it may be of, solved. `choice`: one option taken among a few (`Models.score` weighs
+ * them; a gateway with grammars has a cheaper way).
  */
-final class Abilities(root: Path, models: Models, loop: String => Json):
+final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, choice: Abilities.Score):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -92,25 +90,23 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
 
   def all: Vector[Ability] =
     val open = unconfirmed.toSet
-    Prose(loop) +: domains.map(d => Relations(door, d, w => open(s"${d.name}/$w")))
+    Prose(loop(_, weft.graph.loop.Problem.classes)) +: domains.map(d => Relations(door, d, w => open(s"${d.name}/$w")))
 
-  /** a task in words alone may be about the relations of a domain: the model chooses which ability it is for and, for
-   * a domain, writes the facts down. A fact is kept only if its names are in the words; the facts are said back,
+  /** for a task in words alone the model chooses its calculator and, for a domain, writes the facts down. A fact is kept only if its names are in the words; the facts are said back,
    * because one the model missed cannot be found by checking */
-  def solve(task: Task): Reply = solve(task, models.score)
-
-  private def solve(task: Task, score: Abilities.Score): Reply =
+  def solve(task: Task): Reply =
     if task.facts.nonEmpty then exact(task)
-    else Programs.inside(task.text).fold(worded(task))(ran(task.text, _, score))
+    else Programs.inside(task.text).fold(worded(task, chosen(task.text).getOrElse(Calculator.arithmetic)))(
+      ran(task.text, _))
 
   /** the program in a text run: the value the text asks for is chosen among all the run shows; when it is none of them,
    * they are all told */
-  private def ran(text: String, t: weft.graph.Prog.Trace, score: Abilities.Score): Reply =
+  private def ran(text: String, t: weft.graph.Prog.Trace): Reply =
     val values = Programs.values(t)
     val options = values.map(_._1) :+ "none"
-    val scores = score(Vector(message("system", "A program in a message was run. You say which of the values it gave " +
-      "is the whole answer to the message. Answer `none` when the answer is not one of them: it must be worked out from " +
-      "them, it is about a changed program, or a reason is asked for."),
+    val scores = models.score(Vector(message("system", "A program in a message was run. You say which of the values " +
+      "it gave is the whole answer to the message. Answer `none` when the answer is not one of them: it must be " +
+      "worked out from them, it is about a changed program, or a reason is asked for."),
       message("user", s"The message:\n\n$text\n\nThe values:\n" + values.map((n, v) => s"- $n: ${v.take(200)}")
         .mkString("\n") + "\n- none\n\nAnswer with one name and nothing else.")), options)
     values.lift(scores.indexOf(scores.max)) match
@@ -121,30 +117,47 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
   private def partly(t: weft.graph.Prog.Trace) =
     Reply.Partly("the program given was run exactly as it is", Programs.told(t), Sure.Checked)
 
-  /** a task told in words alone */
-  private def worded(task: Task): Reply =
-    domains.find(_.name == chosen(task.text)).map(d => (d, told(d, task.text))) match
-      case Some((_, facts)) if facts.nonEmpty => exact(task.copy(facts = facts)) match
-          case a: Reply.Answered =>
-            val from = facts.map(f => s"${f.head}(${f.tail.mkString(", ")})").mkString("FROM: ", ", ", "")
-            a.copy(because = from +: a.because, sure = if a.sure == Sure.Checked then Sure.Read else a.sure)
-          case other => other
-      case _ => exact(task) match
-          // no solver takes it: what a program computes of it
-          case no: Reply.Cannot => Programs.written(task.text, models.write).getOrElse(no)
-          case other => other
+  /** a task told in words alone, by the calculator chosen for it */
+  private def worded(task: Task, by: Calculator): Reply =
+    val facts = domains.find(_.name == by.name).fold(Vector.empty)(told(_, task.text))
+    val solved =
+      if facts.nonEmpty then exact(task.copy(facts = facts)) match
+        case a: Reply.Answered =>
+          val from = facts.map(f => s"${f.head}(${f.tail.mkString(", ")})").mkString("FROM: ", ", ", "")
+          a.copy(because = from +: a.because, sure = if a.sure == Sure.Checked then Sure.Read else a.sure)
+        case other => other
+      else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
+      else Reply.Cannot("no program could be written that computes it")
+    solved match
+      // no solver takes it: what a program computes of it
+      case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write).getOrElse(no)
+      case other => other
 
   private def domains: Vector[Domain] = door.domains.flatMap(door.domain(_).toOption).filter(_.relations.nonEmpty)
 
-  private def chosen(text: String): String =
-    val options = "calculation" +: domains.map(_.name)
-    val lines = "- calculation: a number, a count, a table, a program, a puzzle; anything the others are not" +:
-      domains.map(d => s"- ${d.name}: who is related to whom in ${d.about} (${d.words.mkString(", ")}), " +
-        s"from facts like ${d.base.map(_._2).mkString("; ")}")
-    val scores = models.score(Vector(message("system", "You say what kind of task a message is."),
-      message("user", s"The message:\n$text\n\nOptions:\n${lines.mkString("\n")}\nAnswer with one option and " +
-        "nothing else.")), options)
+  /** all that is offered for a message told in words */
+  def calculators: Vector[Calculator] = Calculator.solvers ++
+    domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts")) :+
+    Calculator.arithmetic
+
+  private def option(system: String, user: String, options: Vector[String]): String =
+    val scores = choice(Vector(message("system", system), message("user", user)), options)
     options(scores.indexOf(scores.max))
+
+  /** which calculator a message is for */
+  private def chosen(text: String): Option[Calculator] =
+    val all = calculators
+    val name = option(Calculator.offered(all), s"The message:\n\n$text\n\n${Calculator.which}",
+      all.map(_.name) :+ Calculator.none)
+    all.find(_.name == name)
+
+  /** what a message needs, asked before the model answers it: which calculator, whether its result is wanted, whether
+   * that is all. Each is a choice among a few options, so any model can make it — one that calls no tools too, and out
+   * of an agent's long prompt */
+  def need(text: String): Option[Need] =
+    chosen(text).filter(_ => option(Calculator.wants, s"The message:\n\n$text\n\n${Calculator.wanted}",
+      Vector("result", "work")) == "result")
+      .map(Need(_, option(Abilities.alone, s"The message:\n\n$text", Vector("yes", "no")) == "yes"))
 
   private def told(d: Domain, text: String): Vector[Vector[String]] =
     val said = models.write(Vector(
@@ -173,15 +186,22 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
 
   /** A MESSAGE BEFORE THE MODEL ANSWERS IT: answered whole when the engines can; else what they could compute is told
    * to the model, which answers the rest and may ask `solve` again */
-  def look(text: String, score: Abilities.Score = models.score): Seen =
-    Abilities.need(text, score) match
-      case Need.Nothing => Seen.Nothing
-      case Need.Whole => solve(Task(text), score) match
-          case r: Reply.Answered => Seen.Answer(r.text)
-          case r => Seen.Findings(r.text)
-      case Need.Part =>
-        Programs.inside(text).map(partly).orElse(Programs.written(text, models.write))
-          .fold(Seen.Nothing)(r => Seen.Findings(r.text + "\nThe rest is yours. `compute` runs more."))
+  def look(text: String): Seen = need(text).fold(Seen.Nothing) { case Need(by, whole) =>
+    val reply = Programs.inside(text) match
+      case Some(t) => if whole then ran(text, t) else partly(t)
+      case None => worded(Task(text), by)
+    reply match
+      case a: Reply.Answered if whole => Seen.Answer(a.text)
+      case Reply.Answered(understood, because, answer, sure) =>
+        val found = Option.when(understood.nonEmpty)(s"UNDERSTOOD: $understood") ++: because :+ s"RESULT: $answer"
+        rest(Reply.Partly(s"a part of the message, by `${by.name}`", found, sure))
+      case p: Reply.Partly if !whole => rest(p)
+      case _: Reply.Cannot if !whole => Seen.Nothing
+      case other => Seen.Findings(other.text)
+  }
+
+  private def rest(p: Reply.Partly): Seen =
+    Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
 
   /** a relation from examples: an author writes the rules, the examples decide (organs.md §15) */
   def teach(args: Json): String =
@@ -273,7 +293,8 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
   /** what an MCP client has besides: a person's side */
   val managing: Vector[Tool] = Vector(
     Tool("abilities", "What the local models can do exactly, and what was taught and waits for a person's word.",
-      schema()(), _ => (all.map(a => s"${a.name}: ${a.about}") ++ unconfirmed.map(u => s"waits to be confirmed: $u"))
+      schema()(), _ => (calculators.map(c => s"${c.name}: ${c.about}") ++
+        unconfirmed.map(u => s"waits to be confirmed: $u"))
         .mkString("\n")),
     Tool("confirm", "ONLY when the person says that a taught relation is right: its answers are then no longer marked.",
       schema("ability", "relation")("ability" -> string("its name in `abilities`"), "relation" -> string("the word")),
@@ -293,27 +314,7 @@ object Abilities:
   /** fewer examples let wrong rules through: one family 5 of 28, four none of 23 (organs.md §15) */
   val enough = 4
 
-  /** what a message needs, asked before the model answers it: two questions of yes or no weighed by `score`
-   * (`Models.score`), so any model can answer them — one that calls no tools too, and out of an agent's long prompt.
-   * One choice of three was worse: it never chose `part` */
-  def need(text: String, score: Score): Need =
-    def yes(question: String) =
-      val scores = score(Vector(
-        Json.obj("role" -> Json.Str("system"), "content" -> Json.Str(question)),
-        Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(s"The message:\n\n$text"))), Vector("yes", "no"))
-      scores(0) > scores(1)
-    if !yes(computable) then Need.Nothing else if yes(alone) then Need.Whole else Need.Part
-
-  val computable: String =
-    "A message was sent to an assistant. Does it contain, in its own words, all the data to compute something it " +
-      "asks about? Answer `yes` or `no`.\n" +
-      "yes: it shows code and asks what the code does or prints; it gives quantities and asks for another that " +
-      "follows from them; it gives facts or conditions and asks who or which.\n" +
-      "no: a file, a log, a project or the world must be looked at; it asks to change, write, rename or explain " +
-      "something it does not show; its numbers only describe the work to do.\n" +
-      "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Set the limit in Tank.java to 90 instead " +
-      "of 40.` no. `Why do 2 of our 90 servers restart?` no."
-
+  /** is the result all that is asked? */
   val alone: String =
     "A message was sent to an assistant. What does it ask to be told: one value and nothing more? A value is a number, " +
       "a name, a word, a list of names, a printed output. It does not matter how hard the value is to find. Answer " +
@@ -325,7 +326,7 @@ object Abilities:
       "end, ... Who sits first?` yes. `When is it empty, and how can it last longer?` no."
 
   /** the loop asked of a model behind an endpoint, for `seconds` at most: a user waits */
-  def loop(url: String, model: String, seconds: Int = 120): String => Json = text =>
+  def loop(url: String, model: String, seconds: Int = 120): (String, List[String]) => Json = (text, classes) =>
     val until = System.nanoTime() + seconds * 1_000_000_000L
     LoopDoor.solve(text, seconds * 1000L,
-      host = weft.graph.loop.ChatHost(weft.graph.Chat(url, model), until = Some(until)))
+      host = weft.graph.loop.ChatHost(weft.graph.Chat(url, model), until = Some(until)), classes = classes)

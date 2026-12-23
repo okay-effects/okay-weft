@@ -22,7 +22,8 @@ final class ChatHost(ask: (String, String, Int, List[Ty]) => (String, Int), budg
 
   def writeModel: Modeller.Writer = (system, prose, history) => writeTyped(system, prose, history, Nil)
   override def writeTyped: Modeller.TypedWriter = (system, prose, history, shape) =>
-    say(system + "\nThe JSON is one of these shapes:\n" + ModelJson.template,
+    // the last shape is the model's own type: of all classes, or of the few the task was found to be of
+    say(system + "\nThe JSON is one of these shapes:\n" + shape.lastOption.fold(ModelJson.template)(Doc.describe),
       prose + (if history.nonEmpty then "\n" + history else ""), budget, shape)
 
   /** names, the empty ones left out; none at all is no answer */

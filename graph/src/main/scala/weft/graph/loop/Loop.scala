@@ -67,14 +67,15 @@ trait Host:
   def amend(p: Problem, cause: String): Option[Problem]
 
 object Loop:
-  def run(id: String, prose: String, host: Host, store: Store, maxCycles: Int = 3): Result =
+  def run(id: String, prose: String, host: Host, store: Store, maxCycles: Int = 3,
+      classes: List[String] = Problem.classes): Result =
     store.write(s"$id/problem.txt", prose)
     def cycle(n: Int, amendedFrom: Option[(Problem, String)]): Result =
       val dir = s"$id/cycle-$n"
       // 1. the model, refutably (an amended model is validated the same way)
       val problem: Either[String, Problem] = amendedFrom match
         case Some((p, _)) => Right(p)
-        case None => Modeller.buildTyped(prose, host.writeTyped) match
+        case None => Modeller.buildTyped(prose, host.writeTyped, classes) match
           case Modeller.Outcome.Built(p, tries) => saveTries(store, dir, tries); Right(p)
           case Modeller.Outcome.Unreadable(tries) =>
             saveTries(store, dir, tries)
