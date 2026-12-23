@@ -21,30 +21,32 @@ object Validate:
     "eight" -> 8, "nine" -> 9, "ten" -> 10, "twice" -> 2, "half" -> 0)   // half: only to be seen, not counted
 
   // a digit inside a name (R5, H2O, x1) is part of the name, not a number
-  private val number = raw"(?<![A-Za-z])-?\d+(?:\.\d+)?".r
+  private val number = weft.graph.Around(raw"-?\d+(?:\.\d+)?".r, c => !(c < 128 && c.isLetter))
 
   /** WHAT A TEXT STATES, by type: plain numbers (a fraction `9/16` is the number 0.5625, `three` is 3) and the values of
    * the other atomic types, as keys (`ip:10.0.0.1`, `date:2026-12-18`); an address or a date is never read as numbers */
   final case class Scan(nums: Set[BigDecimal], opaque: Set[String])
 
-  private val cidrRe = raw"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})(?!\d)".r
-  private val ipRe = raw"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])".r
-  private val dateRe = raw"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)".r
-  private val fracRe = raw"(?<![\d.])(\d+)\s*/\s*(\d+)(?!\d)".r
+  private def noDigit(c: Char) = c < '0' || c > '9'
+  private def noNumber(c: Char) = noDigit(c) && c != '.'
+  private val cidrRe = weft.graph.Around(raw"(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})".r, noNumber, noDigit)
+  private val ipRe = weft.graph.Around(raw"\d{1,3}(?:\.\d{1,3}){3}".r, noNumber, noNumber)
+  private val dateRe = weft.graph.Around(raw"(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})\.(\d{1,2})\.(\d{4})".r, noDigit, noDigit)
+  private val fracRe = weft.graph.Around(raw"(\d+)\s*/\s*(\d+)".r, noNumber, noDigit)
 
   def scan(text: String): Scan =
     var rest = text
     var opaque = Set.empty[String]
     var nums = Set.empty[BigDecimal]
-    def take(re: scala.util.matching.Regex)(f: scala.util.matching.Regex.Match => Unit): Unit =
-      re.findAllMatchIn(rest).foreach(f); rest = re.replaceAllIn(rest, " ")
+    def take(re: weft.graph.Around)(f: scala.util.matching.Regex.Match => Unit): Unit =
+      re.all(rest).foreach((m, _, _) => f(m)); rest = re.replace(rest, " ")
     take(cidrRe) { m => Ty.read(Ty.Cidr, m.matched).foreach { v => opaque += "ip:" + v.show.takeWhile(_ != '/'); nums += BigDecimal(m.group(2)) } }
     take(ipRe) { m => Ty.read(Ty.Ip, m.matched).foreach(v => opaque += "ip:" + v.show) }
     take(dateRe) { m => Ty.read(Ty.Date, m.matched).foreach(v => opaque += "date:" + v.show) }
     take(fracRe) { m =>
       val (a, b) = (BigDecimal(m.group(1)), BigDecimal(m.group(2)))
       if b != 0 then nums += norm((a / b).round(new java.math.MathContext(12))) }
-    nums ++= number.findAllIn(rest).map(x => norm(BigDecimal(x)))
+    nums ++= number.all(rest).map((m, _, _) => norm(BigDecimal(m.matched)))
     nums ++= raw"[A-Za-z]+".r.findAllIn(rest.toLowerCase).flatMap(w => words.get(w).filter(_ > 0)).map(BigDecimal(_))
     Scan(nums, opaque)
 

@@ -45,7 +45,7 @@ object TableQuery:
     val source = python.mkString("\n")
     // `answer =` at the start of a line or after a `;` (a model puts several statements on one line)
     val code = source.linesIterator.map(Program.uncomment).mkString("\n")
-    if """(?m)(^|;)\s*answer\s*=(?!=)""".r.findFirstIn(code).isEmpty then Left("the query never sets `answer`")
+    if """(?m)(^|;)\s*answer\s*=([^=]|$)""".r.findFirstIn(code).isEmpty then Left("the query never sets `answer`")
     else
       def go(dicts: Boolean) = P.run(source, input(t, dicts)).left.map("the query fails: " + _).flatMap(d => value(d.value))
       go(false).left.flatMap(e => go(true).left.map(_ => e)).flatMap(a =>

@@ -353,7 +353,7 @@ object Solve:
    * the aggregate within that group (`the total of C in the region with the largest total`). A tie for the largest is refused. */
   private def table(t: Table): Either[String, Solution] =
     val low = t.ask.what.toLowerCase
-    def word(w: String) = raw"(?<![\p{L}\p{N}_])${java.util.regex.Pattern.quote(w.toLowerCase)}(?![\p{L}\p{N}_])".r.findFirstIn(low).isDefined
+    def word(w: String) = weft.graph.Around.word(java.util.regex.Pattern.quote(w.toLowerCase)).in(low)
     val cols = t.columns.zipWithIndex
     val numeric = cols.filter(_._1.numeric)
     val measure = numeric.find(c => word(c._1.name)).orElse(numeric.headOption)
@@ -363,7 +363,8 @@ object Solve:
     if t.rows.exists(_.size != t.columns.size) then return left("a row has not one cell per column")
     // a slice: a text column's name followed by one of its values ("product C")
     val filters = texts.flatMap { (c, i) =>
-      t.rows.map(cell(_, i)).distinct.filter(v => raw"(?<![\p{L}\p{N}_])${java.util.regex.Pattern.quote(c.name.toLowerCase)}\s+${java.util.regex.Pattern.quote(v.toLowerCase)}(?![\p{L}\p{N}_])".r.findFirstIn(low).isDefined)
+      t.rows.map(cell(_, i)).distinct.filter(v => weft.graph.Around.word(
+          Vector(c.name, v).map(x => java.util.regex.Pattern.quote(x.toLowerCase)).mkString(raw"\s+")).in(low))
         .map(v => i -> v) }
     val rowsFiltered = t.rows.filter(r => filters.forall((i, v) => cell(r, i) == v))
     val groupCol = texts.find(c => word(c._1.name) && !filters.exists(_._1 == c._2))

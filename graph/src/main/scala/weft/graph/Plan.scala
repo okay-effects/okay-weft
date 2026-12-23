@@ -217,4 +217,5 @@ final case class Plan(nodes: Vector[Node]):
 object Plan:
   /** `goal` names the id `id` as a variable ($id) */
   private[graph] def names(goal: String, id: Id): Boolean =
-    ("""\$""" + java.util.regex.Pattern.quote(id.value) + """(?!\w)""").r.findFirstIn(goal).isDefined
+    Around(("""\$""" + java.util.regex.Pattern.quote(id.value)).r,
+      after = c => !(c == '_' || c < 128 && c.isLetterOrDigit)).in(goal)
