@@ -291,6 +291,8 @@ object Program:
 final case class Npv(outlay: Double, flows: List[Double], rate: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem:
   override def mentions: List[Mention] = Mention.Number("outlay", Val.dec(outlay).show) ::
     Mention.Number("rate", Val.dec(rate).show) :: Mention.Number("years", flows.size.toString) ::
+    // "at the ends of years 1, 2 and 3": counted, whether the prose names them or not
+    flows.indices.toList.map(i => Mention.Number(s"flows[$i].size", (i + 1).toString)) :::
     flows.zipWithIndex.map((f, i) => Mention.Number(s"flows[$i]", Val.dec(f).show))
 
 /** a deposit at a nominal yearly rate, inflation a yearly rate: the worth after `years` in today's money (or its real rate) */

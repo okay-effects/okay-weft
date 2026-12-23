@@ -4,6 +4,16 @@ class ValidateSuite extends munit.FunSuite:
   private def q(s: String) = Q.parse(s).get
   private val ask = Ask("slot", AskKind.Index(0))
 
+  test("12,000 is one number, the years of the flows are counted, no tolerance is asked for"):
+    def money(t: String) = Q.parse(t).get
+    val loan = Loan(money("12000"), List(RateSpan(1, 0.06)), money("500"), Nil, 12,
+      Ask("balance", AskKind.Quantity("USD", 0)))
+    assertEquals(Validate.check(loan,
+      "I borrow $12,000 at 6% a year and pay 500 a month. What is left after 12 months?"), Nil)
+    val npv = Npv(1000, List(400, 500, 600), 0.08, Ask("npv", AskKind.Quantity("USD", 0.01)))
+    assertEquals(Validate.check(npv,
+      "Pay 1000 now, get 400, 500 and 600 at the ends of years 1, 2 and 3. The rate is 8%."), Nil)
+
   test("people counted from their list, and 'both', are no invented numbers"):
     val prose = "One of A and B lies always, the other never. A says: B lies. B says: we are both honest. Who lies?"
     val m = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)),

@@ -8,6 +8,9 @@ package weft.graph.loop
 final case class Solution(answer: Val, facts: List[String])
 
 object Solve:
+  /** the end of a refusal that is a result: the task was solved, and more than one answer fits it */
+  val undecided = "what is stated does not decide"
+
   private def left(why: String): Either[String, Solution] = Left(why)
 
   /** the solver's answer in the type the question asks for (a number as a fraction, a percent, a decimal, an integer) */
@@ -137,7 +140,7 @@ object Solve:
         Right(Solution(answer, List(s"exactly one assignment fits every statement: knights ${knights.mkString(",")}; knaves ${knaves.mkString(",")}",
           s"the question asks for the ${if asksKnaves then "knaves" else "knights"}${if counted then ", counted" else ""}")))
       case Nil => left("no assignment fits the statements: the model contradicts itself")
-      case more => left(s"${more.size} assignments fit the statements: the model does not decide")
+      case more => left(s"${more.size} assignments fit the statements: $undecided")
 
   // ---- grid paths ---------------------------------------------------------------------------------------------------
 
@@ -315,7 +318,7 @@ object Solve:
         case List(v) => Right(Solution(Val.names(List(v)), List(s"${fits.size} assignment(s) fit every fact; " +
           s"each gives $v")))
         case Nil => left("no assignment fits the facts: the model contradicts itself")
-        case vs => left(s"the facts allow ${vs.mkString(", ")}: the model does not decide")
+        case vs => left(s"the facts allow ${vs.mkString(", ")}: $undecided")
     }
 
   // ---- IPv4 subnet --------------------------------------------------------------------------------------------------

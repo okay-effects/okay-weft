@@ -1,7 +1,7 @@
 package weft.abilities
 
 import okay.effects.json.Json
-import weft.graph.loop.{LoopDoor, Ty}
+import weft.graph.loop.{LoopDoor, Solve, Ty}
 import weft.organs.door.{Domain, Door, Models}
 
 import java.nio.file.{Files, Path}
@@ -132,8 +132,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
-      // no solver takes it: what a program computes of it. Why the solver did not is told too: "the facts allow nurse
-      // and pilot" is an answer of its own, and without it the model named one of them
+      // solved, and more than one answer fits: a program would print one of them, and the model believed it
+      case Reply.Cannot(why) if why.endsWith(Solve.undecided) =>
+        Reply.Partly("the task was solved exactly and has no single answer",
+          Vector(s"RESULT: $why", "Say so and name them all; do not pick one, whatever form of answer is asked for."),
+          Sure.Read)
+      // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write)
           .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
@@ -214,7 +218,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       message("user", s"The message:\n\n$text\n\n${Calculator.parts}")), Calculator.listed(all.map(_.name).toList))
     val parts = scala.util.Try(Json.fromText(said)).toOption.toVector.flatMap(j =>
       j.field("first").toVector ++ j.field("others").toVector.flatMap(_.list))
-    val stated = Programs.numbers(text) ++ Set("0", "1", "2")
+    val stated = Programs.stated(text)
     val computed = for
       p <- parts.take(Calculator.most)
       by <- all.find(c => p.field("calculator").contains(Str(c.name)))

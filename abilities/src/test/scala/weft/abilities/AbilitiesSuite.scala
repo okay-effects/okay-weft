@@ -163,10 +163,23 @@ class AbilitiesSuite extends munit.FunSuite:
       "(name L2, hitRate 0.6, time 12 ns); memoryTime: 80 ns; asked: average time")
 
   test("why no solver answered is told beside what a program computed"):
-    val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"the facts allow nurse, pilot"}""")
+    val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"not the balance of a loan"}""")
     a.look("solve this") match
       case Seen.Findings(t) =>
-        assert(t.contains("PRINTED: n: 6") && t.contains("SAID: the facts allow nurse, pilot"), t)
+        assert(t.contains("PRINTED: n: 6") && t.contains("SAID: not the balance"), t)
+      case other => fail(other.toString)
+
+  test("a number written another way is still the message's"):
+    val stated = Programs.stated("$12,000 at 6% for 2.50 years")
+    assert(Programs.numbers("a loan of 12000 at 0.06 or 6.0% for 2.5 years").subsetOf(stated), stated)
+    assert(!Programs.numbers("13000").subsetOf(stated))
+
+  test("a task with two answers: both are the result, no program is asked for one"):
+    val a = abilities("```python\nprint('nurse')\n```",
+      s"""{"exit":"the facts allow nurse, pilot: ${weft.graph.loop.Solve.undecided}"}""")
+    a.look("solve this") match
+      case Seen.Findings(t) =>
+        assert(t.contains("RESULT: the facts allow nurse, pilot") && !t.contains("PRINTED"), t)
       case other => fail(other.toString)
 
   test("compute runs the model's own program, or says why not"):

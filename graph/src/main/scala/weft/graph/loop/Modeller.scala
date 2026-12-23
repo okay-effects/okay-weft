@@ -31,6 +31,7 @@ object Modeller:
       "counter for how often a statement runs); never the answer itself. "),
     "memory-hierarchy" -> ("The levels of a \"memory-hierarchy\" are its caches only; the main memory is " +
       "`memoryTime`, never a level. "),
+    "loan" -> ("The rates of a \"loan\" are fractions (6% is 0.06), the first of them from month 1. "),
     "circuit" -> ("A \"circuit\" is closed: \"ground\" is the node where the source's other end and the last parts " +
       "meet; every node joins two parts or more. "))
 

@@ -55,7 +55,7 @@ object Programs:
       fenced(said + "\n```", Set("", "python", "py", "python3")).headOption.flatMap { source =>
         run(source).filterOrElse(_.printed.nonEmpty, "it prints nothing") match
           case Right(t) =>
-            val made = numbers(source).diff(numbers(text)).diff(Set("0", "1", "2")).toVector.sorted
+            val made = numbers(source).diff(stated(text)).toVector.sorted
             Some(Reply.Partly("a program written for this message was run exactly:\n" + source.trim,
               s"PRINTED: ${cut(t.printed, 2000)}" +: Option.when(made.nonEmpty)(
                 s"The program has numbers the message does not state: ${made.mkString(", ")}").toVector,
@@ -68,4 +68,12 @@ object Programs:
 
   private[abilities] def numbers(s: String): Set[String] =
     // a name's digits (`x1`) are taken with the name: Scala Native's regular expressions have no look-behind
-    "[A-Za-z_][A-Za-z_0-9]*|\\d+(?:\\.\\d+)?".r.findAllIn(s).filter(_.head.isDigit).toSet
+    "[A-Za-z_][A-Za-z_0-9]*|\\d+(?:\\.\\d+)?".r.findAllIn(s).filter(_.head.isDigit).map(plain).toSet
+
+  private def plain(n: String) = BigDecimal(n).bigDecimal.stripTrailingZeros.toPlainString
+
+  /** the numbers a message states, in the ways a task may write them again: "12,000" as 12000, "6%" as 0.06 */
+  private[abilities] def stated(message: String): Set[String] =
+    numbers(message) ++ numbers("\\d{1,3}(?:,\\d{3})+".r.replaceAllIn(message, _.matched.replace(",", ""))) ++
+      "(\\d+(?:\\.\\d+)?)\\s*%".r.findAllMatchIn(message).map(m => plain((BigDecimal(m.group(1)) / 100).toString)) ++
+      Set("0", "1", "2")

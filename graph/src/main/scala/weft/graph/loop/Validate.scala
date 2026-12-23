@@ -53,6 +53,8 @@ object Validate:
   /** the numbers a text states, by value (`3`, `3.0` and `three` are one) */
   def numbers(text: String): Set[BigDecimal] = scan(text).nums
 
+  private val thousands = raw"\b\d{1,3}(?:,\d{3})+\b".r
+
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
 
@@ -82,7 +84,8 @@ object Validate:
     val askIssue = p.ask.kind match
       case AskKind.Quantity(u, tol) =>
         (if dimOf(u).isEmpty then List(Issue(Typed, "ask.kind.unit", s"unit '$u' is not known")) else Nil) ++
-          (if tol <= 0 || tol >= 1 then List(Issue(Typed, "ask.kind.relTolerance", "the tolerance is a fraction in (0, 1)")) else Nil)
+          (if tol < 0 || tol >= 1 then List(Issue(Typed, "ask.kind.relTolerance",
+            "the tolerance is a fraction in [0, 1)")) else Nil)
       case _ => Nil
     askIssue ++ (p match
       case r: Reaction =>
@@ -110,14 +113,18 @@ object Validate:
 
   // ---- complete against the prose ---------------------------------------------------------------------------------
 
-  def complete(p: Problem, prose: String): List[Issue] =
-    val proseScan = scan(prose)
-    val inProse = proseScan.nums
+  def complete(p: Problem, written: String): List[Issue] =
     val held = p.mentions.filter(_.kind == MentionKind.Number)
     val heldScans = held.map(m => m -> scan(m.text))
     val heldNums = heldScans.flatMap(_._2.nums).toSet
     val unusedScans = p.unused.map(u => scan(u.text))
     val unusedNums = unusedScans.flatMap(_.nums).toSet
+    // "12,000" is one number when the model holds 12000, else it may be a list with no spaces ("101,102")
+    val prose = thousands.replaceAllIn(written, m =>
+      val whole = m.matched.replace(",", "")
+      if heldNums(norm(BigDecimal(whole))) then whole else m.matched)
+    val proseScan = scan(prose)
+    val inProse = proseScan.nums
     val lower = prose.toLowerCase
 
     val heldMonths = heldScans.filter(_._1.path.toLowerCase.contains("month")).flatMap(_._2.nums).toSet
