@@ -27,11 +27,17 @@ own work is never taken) and either it offers tools (an agent's main turn) or it
 chat). A request with a system message and no tools — an agent's side request: a title, a summary — is never a
 candidate (opencode asks a title of the very task text).
 
-A candidate is ROUTED: the model behind, asked with a short system prompt and the user's text, chooses `solve` or
-`pass` under the gateway's options grammar (one token, its prefix cached). `solve`: a self-contained task with an exact
-answer computable from data given in the message (a number, a quantity, a count, a value from a table given, a
-program's output given its code, one choice among options). `pass`: anything else — files, a workspace, code to
-write or change, explaining, a conversation.
+A candidate is ROUTED by two questions to the model behind, each a short system prompt with the user's text and one
+word under the gateway's options grammar (its prefix cached):
+1. `yes` / `no`: does doing what the message asks need the agent's tools — to read, create, change, save, run or show
+   a file, a script, a command, a test, a repository — even when what it should produce is computed? `yes`: `pass`.
+2. `solve` / `pass`: is it a self-contained task with an exact answer computable from data given in the message (a
+   number, a quantity, a count, a value from a table given, a program's output given its code, a logic puzzle's
+   choice among the names or options it lists)? Anything else — code to write or explain, a conversation — `pass`.
+Asked apart, each is one plain distinction: a message to create fib.txt with Fibonacci numbers needs tools. The
+two, on okay-orchestra's router/cases.tsv (20 tasks, 15 coding, workspace and chat messages): the first `no` on all
+20 tasks and `yes` on all 12 messages that need files; the second right on all but one (a logic puzzle, `pass` on
+some runs: a miss is safe, the model behind answers it).
 
 `solve`: the loop runs on the user's text (`LoopDoor.solve`, waited for to the end). Its answer becomes the turn's
 assistant message: the answer on its first line, then why (`because`), proved by a solver or by a model check, said
@@ -65,6 +71,6 @@ stream, not a timeout); the answer comes as one content delta, then the finish a
 
 ## 6. Not claimed
 
-The router is one model's choice: it can take a coding question that names a number for a task, or miss a task. The
+The router is the model's choice: it can take a message that needs tools for a task, or miss a task. The
 loop's own limits stay (specs/loop.md). A turn after the loop answered is the agent's again: a follow-up that needs
 the loop must be a task of its own.
