@@ -44,10 +44,17 @@ stream, not a timeout); the answer comes as one content delta, then the finish a
 
 ## 4. The APIs
 
-1. OpenAI Chat Completions (`/v1/chat/completions`): opencode, okay-agent, codex (`wire_api = "chat"`), most agents.
+1. OpenAI Chat Completions (`/v1/chat/completions`): opencode, okay-agent, most agents.
 2. Anthropic Messages (`/v1/messages`): Claude Code (`ANTHROPIC_BASE_URL`). The same turn; the answer as Anthropic's
-   events (`message_start`, a text block, `message_stop`).
-3. `/v1/models`: `okay/composite` and the gateway's own.
+   events (`message_start`, a text block, `message_stop`). Claude Code puts its environment as a `system` message
+   after the user's: the turn is the last message that is not a system one.
+3. OpenAI Responses (`/v1/responses`): codex (it speaks no other wire since `wire_api = "chat"` was removed). The
+   request is translated to chat completions (`instructions` and `developer` a system message, `function_call` /
+   `function_call_output` items tool calls and tool messages, a `custom` tool such as `apply_patch` a function of one
+   `input` string, reasoning items, tool namespaces and hosted tools dropped); the gateway's answer, not streamed, is
+   translated back to output items and, for a stream, the events `response.created`, `response.output_item.added` /
+   `.done`, `response.output_text.delta`, `response.completed`, with keep-alive comments while it is computed.
+4. `/v1/models`: `okay/composite` and the gateway's own.
 
 ## 5. Done when
 
