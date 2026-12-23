@@ -64,7 +64,7 @@ object Validate:
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
 
   def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p) ++
-    percents(p, prose) ++ none(p, prose)
+    percents(p, prose) ++ roles(p, prose)
 
   // ---- a percent held as a fraction ---------------------------------------------------------------------------------
 
@@ -81,8 +81,14 @@ object Validate:
 
   private val noneWords = Set("0", "no", "none", "not", "zero", "neither", "never", "without", "nor", "ни", "не", "нет",
     "жоден", "żaden", "żadne", "nie")
-  /** "all three show the recessive trait" held as none of the three: exact and wrong */
-  private def none(p: Problem, prose: String): List[Issue] = p match
+  private val modulo = raw"(?i)(?:\bmod(?:ulo)?\b|%)\s*(\d+)".r
+  /** A number of the task in the wrong place: every number held is stated, and the answer is exact and wrong. "All three
+   * show the recessive trait" was held as none of the three; "k mod 7" as a modulus of 3, one of the keys */
+  private def roles(p: Problem, prose: String): List[Issue] = p match
+    case h: Hashing =>
+      val said = modulo.findAllMatchIn(prose).map(m => BigDecimal(m.group(1))).toSet
+      ensure(said.isEmpty || said(BigDecimal(h.modulus)), "modulus",
+        s"the task takes the rest by ${said.mkString(" and ")}, not by ${h.modulus}")
     case g: Genetics if g.count == 0 && !g.atLeast =>
       ensure(raw"\p{L}+|\d+".r.findAllIn(prose.toLowerCase).exists(noneWords), "count",
         "the task does not say that none of the offspring show it: count is how many do (all three: 3)")

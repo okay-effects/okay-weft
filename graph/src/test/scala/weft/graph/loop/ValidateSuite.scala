@@ -32,6 +32,13 @@ class ValidateSuite extends munit.FunSuite:
     assert(Validate.check(good.copy(count = 0), prose).nonEmpty)
     assertEquals(Validate.check(good.copy(count = 0), prose.replace("all", "none of the")), Nil)
 
+  test("a key held as the modulus is refused"):
+    val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1."
+    val good = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)
+    assertEquals(Validate.check(good, prose), Nil)
+    assert(Validate.check(good.copy(modulus = 3), prose).exists(_.path == "modulus"))
+    assertEquals(Validate.check(good, prose.replace("k mod 7", "k mod m, m = 7")), Nil)
+
   test("the last digit is the rest by ten"):
     val m = ModPow(7, 2026, 10, Ask("last digit", AskKind.Typed(Ty.Int)))
     assertEquals(Validate.check(m, "What's the last digit of 7^2026?"), Nil)

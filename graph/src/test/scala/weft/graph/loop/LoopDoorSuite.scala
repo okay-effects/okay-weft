@@ -3,7 +3,7 @@ package weft.graph.loop
 class LoopDoorSuite extends munit.FunSuite:
   private val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1. " +
     "At which slot does the key 3 land?"
-  private val model = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 3, Ask("slot of 3", AskKind.Index(0)))
+  private val model = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, Ask("slot of 3", AskKind.Index(0)))
 
   test("loop_solve: the task's prose in, the answer, why and the trace out; state reads it back by id"):
     val dir = java.nio.file.Files.createTempDirectory("loopdoor")
