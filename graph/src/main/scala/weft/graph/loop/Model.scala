@@ -20,7 +20,8 @@ object Q:
   /** a quantity from text; none when the number or the unit does not parse (a unit okay-calc does not know is an error to
    * report, not a guess) */
   def parse(text: String): Option[Q] =
-    val t = text.trim
+    // "$1,200" is twelve hundred; okay-calc reads a comma as a decimal one, and so does "0,250"
+    val t = raw"[1-9]\d{0,2}(?:,\d{3})+".r.replaceAllIn(text.trim, _.matched.replace(",", ""))
     def of(s: String) = Quantity.parse(s).map(Q(s, _))
     of(t).orElse(of(raw"(?i)\bohms?\b|Ом".r.replaceAllIn(t.replace("кОм", "kohm"), "ohm")))
       // an amount of money is a plain number: "40000 rub", "$1200"

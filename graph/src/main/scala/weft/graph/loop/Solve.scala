@@ -476,7 +476,8 @@ object Solve:
       pct(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
     else if has(r.ask, "nominal") && !has(r.ask, "purchasing", "today", "real") then
       one(nominal, r.ask, s"nominal value after ${r.years} years = $nominal")
-    else if has(r.ask, "purchasing power", "today's money", "real value", "worth") then
+    else if has(r.ask, "purchasing power", "today's money", "worth", "adjusted") ||
+      has(r.ask, "real") && has(r.ask, "value", "amount", "sum") then
       one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
     else left(s"cannot tell what '${r.ask.what}' asks of a deposit")
 

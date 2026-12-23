@@ -88,15 +88,8 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
-  private val unconfirmedFile = root.resolve("unconfirmed.txt")
-
-  /** the relations taught and not confirmed by a person, `domain/word` */
-  def unconfirmed: Vector[String] =
-    if Files.exists(unconfirmedFile) then Files.readString(unconfirmedFile).linesIterator.filter(_.nonEmpty).toVector
-    else Vector.empty
-  private def mark(all: Vector[String]): Unit =
-    Files.createDirectories(root)
-    Files.writeString(unconfirmedFile, all.distinct.mkString("", "\n", "\n"))
+  val taught = Taught(root)
+  import taught.{catalogue, unconfirmed}
 
   def all: Vector[Ability] =
     val open = unconfirmed.toSet
@@ -130,28 +123,35 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   /** a task told in words alone, by the calculator chosen for it */
   private def worded(task: Task, by: Calculator): Reply =
     val facts = domains.find(_.name == by.name).fold(Vector.empty)(told(_, task.text))
+    val made = catalogue.usable.find(_.name == by.name)
     val solved =
       if facts.nonEmpty then exact(task.copy(facts = facts)) match
         case a: Reply.Answered =>
           val from = facts.map(f => s"${f.head}(${f.tail.mkString(", ")})").mkString("FROM: ", ", ", "")
           a.copy(because = from +: a.because, sure = if a.sure == Sure.Checked then Sure.Read else a.sure)
         case other => other
+      else if made.nonEmpty then making.solve(made.get, task.text)
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty =>
-        note(if by.classes.isEmpty then s"${by.name}: a program" else s"${by.name} refused")
+        note(if by.classes.isEmpty && made.isEmpty then s"${by.name}: a program" else s"${by.name} refused")
         Programs.written(task.text, models.write)
-          .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
+          .map(p => if by.classes.isEmpty && made.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
       case other => other
+
+  /** the part a model has in the calculators it makes */
+  private val making = Making(catalogue, reply, (Calculator.solvers.map(_.name) ++
+    Vector(Calculator.arithmetic.name, Calculator.none)).toSet)
 
   private def domains: Vector[Domain] = door.domains.flatMap(door.domain(_).toOption).filter(_.relations.nonEmpty)
 
   /** all that is offered for a message told in words */
   def calculators: Vector[Calculator] = Calculator.solvers ++
-    domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts")) :+
+    domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts")) ++
+    catalogue.usable.map(m => Calculator(m.name, m.about)) :+
     Calculator.arithmetic
 
   private def option(system: String, user: String, options: Vector[String]): String =
@@ -239,9 +239,24 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def rest(p: Reply.Partly): Seen =
     Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
 
-  /** a relation from examples: an author writes the rules, the examples decide (organs.md §15) */
+  /** what `solve` lacks: a relation when there are examples of facts, else a calculator for the question */
   def teach(args: Json): String =
     val question = args.field("question").collect { case Str(s) => s }.getOrElse("")
+    if question.nonEmpty && args.field("examples").forall(_.list.isEmpty) then
+      made(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
+    else related(question, args)
+
+  private def made(question: String, answer: Option[String]): String = making.make(question, answer) match
+    case Left(why) => s"NOT LEARNED: $why"
+    case Right(m) if catalogue.find(m.name).nonEmpty => s"KNOWN ALREADY: ${m.name} - ${m.about}\n${m.definition}"
+    case Right(m) =>
+      catalogue.put(m); note(s"${m.name}: made")
+      s"LEARNED: ${m.name} - ${m.about}\n${m.definition}\nIts units fit and a formula written apart gives the same" +
+        s"${if answer.isEmpty then "" else ", and so does the answer given"}. Until a person confirms it, its answers " +
+        "say so."
+
+  /** a relation from examples: an author writes the rules, the examples decide (organs.md §15) */
+  private def related(question: String, args: Json): String =
     val given_ = args.field("examples").map(_.list.toVector).getOrElse(Vector.empty)
     val read = given_.map(Domain.example)
     val examples = read.collect { case Right(e) => e }.distinct
@@ -279,17 +294,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       def of(key: String) = j.field(key).map(_.string).getOrElse("")
       of("state") match
         case "grown" =>
-          mark(unconfirmed :+ s"$domain/${of("relation")}")
+          taught.mark(unconfirmed :+ s"$domain/${of("relation")}")
           s"LEARNED: ${of("relation")} - ${of("meaning")}\n${of("rules").trim}\nIt gives every example. Until a " +
             "person confirms it, its answers say so."
         case "known" => s"KNOWN ALREADY: ${of("relation")} - ${of("meaning")}"
         case _ => s"NOT LEARNED: ${of("why")}"
-
-  /** a person's word that a taught relation is right */
-  def confirm(domain: String, word: String): String =
-    val key = s"$domain/$word"
-    if !unconfirmed.contains(key) then s"nothing taught waits under $key"
-    else { mark(unconfirmed.filterNot(_ == key)); s"confirmed: $key" }
 
   // --- as tools
 
@@ -317,10 +326,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       schema("program")("program" -> string("the program; print every value you need, with its name")),
       a => Programs.run(a.field("program").collect { case Str(s) => s }.getOrElse("")).fold(
         why => s"NOT RUN: $why", t => (Programs.told(t) :+ "SURE: exact for this program").mkString("\n"))),
-    Tool("teach", "Add a relation `solve` does not know, from examples. The rules are written for you and kept only " +
-      s"if they give every example. At least ${Abilities.enough} examples, one of them expecting nobody.",
-      schema("question", "examples")("question" -> string("the question that could not be answered"),
-        "examples" -> array("{facts, of, expected}: over `facts`, who the question's answer is for `of`",
+    Tool("teach", "Add what `solve` lacks. For a value that follows by a formula give the question alone: a " +
+      "calculator for all questions of its kind is written and checked for you. For who is related to whom give " +
+      s"examples, ${Abilities.enough} or more, one of them expecting nobody.",
+      schema("question")("question" -> string("a question that could not be answered, with all its data"),
+        "answer" -> string("its right answer, only if it was given to you: never one of your own"),
+        "examples" -> array("only for a relation: {facts, of, expected}: over `facts`, who the question's answer is for `of`",
           Json.obj("type" -> Str("object"))),
         "predicates" -> Json.obj("type" -> Str("object"), "description" ->
           Str("for predicates not known yet, what each means: {\"reports\": \"reports(A, B): A reports to B\"}"))),
@@ -330,11 +341,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   val managing: Vector[Tool] = Vector(
     Tool("abilities", "What the local models can do exactly, and what was taught and waits for a person's word.",
       schema()(), _ => (calculators.map(c => s"${c.name}: ${c.about}") ++
-        unconfirmed.map(u => s"waits to be confirmed: $u"))
+        taught.waiting.map((n, what) => s"waits for a person (`okay-mlx confirm $n` in a terminal): $n: $what"))
         .mkString("\n")),
-    Tool("confirm", "ONLY when the person says that a taught relation is right: its answers are then no longer marked.",
-      schema("ability", "relation")("ability" -> string("its name in `abilities`"), "relation" -> string("the word")),
-      a => confirm(a("ability").string, a("relation").string)))
+    Tool("suspend", "When a result of a calculator that was taught is said to be wrong: it is not used any more.",
+      schema("name", "why")("name" -> string("its name in `abilities`"), "why" -> string("what was wrong")),
+      a => taught.suspend(a("name").string, a("why").string)))
 
 object Abilities:
   /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */

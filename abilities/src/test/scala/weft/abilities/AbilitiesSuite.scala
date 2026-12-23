@@ -81,8 +81,9 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(use(a, "teach", lesson(examples)).startsWith("LEARNED: cousins"))
     val before = use(a, "solve", question)
     assert(before.contains(Sure.Provisional.say) && before.endsWith("ANSWER: d"), before)
-    assert(use(a, "abilities", "{}").contains("waits to be confirmed: family/cousins"))
-    use(a, "confirm", """{"ability":"family","relation":"cousins"}""")
+    assert(use(a, "abilities", "{}").contains(": family/cousins"))
+    assert(!(a.tools ++ a.managing).exists(_.name == "confirm"))   // a person's word, no tool
+    assertEquals(a.taught.confirm("family/cousins"), "confirmed: family/cousins")
     assert(use(a, "solve", question).contains(Sure.Read.say))
 
   test("too few examples, none empty, or rules that miss one: nothing is learned"):

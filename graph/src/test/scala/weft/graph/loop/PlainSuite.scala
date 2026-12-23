@@ -21,6 +21,8 @@ class PlainSuite extends munit.FunSuite:
   test("money and ohms are read as quantities"):
     assertEquals(Q.parse("1200000 rub").map(_.dim), Q.parse("1200000").map(_.dim))
     assertEquals(Q.parse("$1200").map(_.dim), Q.parse("1200").map(_.dim))
+    assertEquals(Q.parse("$1,200").map(_.quantity), Q.parse("1200").map(_.quantity))
+    assertEquals(Q.parse("0,250 kg").map(_.quantity), Q.parse("250 g").map(_.quantity))
     assertEquals(Q.parse("10 Ohm").map(_.dim), Q.parse("10 ohm").map(_.dim))
     assertEquals(Q.parse("4 кОм").map(_.dim), Q.parse("4 ohm").map(_.dim))
     assert(Q.parse("12 parsnips").isEmpty)
