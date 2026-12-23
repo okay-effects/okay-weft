@@ -10,20 +10,25 @@ import java.nio.file.{Files, Path}
  * words, then solved exactly (specs/loop.md). `run`: the loop on a text, waited for to its end */
 final class Prose(run: String => Json) extends Ability:
   def name = "tasks"
-  def about = "a task in words with an exact answer: a number, a count, a value from a table, a program's output, a puzzle"
+  def about =
+    "a task in words with an exact answer: a number, a count, a value from a table, a program's output, a puzzle"
   def takes(task: Task) = task.facts.isEmpty
   def solve(task: Task) =
     val r = run(task.text)
     def words(j: Json) = j match { case Json.Str(s) => s; case other => other.render }
     r.field("answer") match
+      // worked out and checked by models alone: a wrong one misled the model that read it (33.44 for 29.65), marked
+      // "NOT exact" as it was, so it is not told
+      case Some(_) if !r.field("by").contains(Json.Str("solver")) =>
+        Reply.Cannot("no solver takes this task as it was put")
       case Some(a) =>
         // `h1`: the loop's own name of a hypothesis, nothing to a reader
         val because = r.field("because").map(_.list.toVector.map(words)).getOrElse(Vector.empty)
-        Reply.Answered("", because.filterNot(_.matches("h\\d+")), words(a),
-          if r.field("by").contains(Json.Str("solver")) then Sure.Checked else Sure.Judged)
+        Reply.Answered("", because.filterNot(_.matches("h\\d+")), words(a), Sure.Checked)
       case None => Reply.Cannot(r.field("exit").orElse(r.field("state")).fold("no answer")(words))
 
-/** A DOMAIN OF ORGANS AS AN ABILITY: facts as data, the meaning CHOSEN among the domain's relations, datalog's answer */
+/** A DOMAIN OF ORGANS AS AN ABILITY: facts as data, the meaning CHOSEN among the domain's relations, the answer
+ * datalog's */
 final class Relations(door: Door, domain: Domain, unconfirmed: String => Boolean) extends Ability:
   def name = domain.name
   def about = s"${domain.about}: ${domain.words.mkString(", ")}"
@@ -44,7 +49,8 @@ final class Relations(door: Door, domain: Domain, unconfirmed: String => Boolean
             else if j.field("calibrated").contains(Json.Bool(true)) then Sure.Checked
             else Sure.Read
           val answer = list("answer")
-          Reply.Answered(understood, Vector.empty, if answer.isEmpty then "nobody and nothing" else answer.mkString(", "), sure)
+          Reply.Answered(understood, Vector.empty,
+            if answer.isEmpty then "nobody and nothing" else answer.mkString(", "), sure)
         case "unsure" => Reply.Unsure(list("candidates"))
         case _ => Reply.Cannot(s"no relation of `$name` is what was asked (it knows ${domain.words.mkString(", ")}). " +
           "`teach` adds one from examples")
@@ -114,9 +120,11 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
     options(scores.indexOf(scores.max))
 
   private def told(d: Domain, text: String): Vector[Vector[String]] =
-    val said = models.write(Vector(message("system", "You write down the facts a text states, one a line, and nothing else."),
+    val said = models.write(Vector(
+      message("system", "You write down the facts a text states, one a line, and nothing else."),
       message("user", s"Only these forms:\n${d.base.map(_._2).mkString("\n")}\nEvery fact the text states, also one " +
-        s"said the other way round. Names exactly as the text writes them. No fact the text does not state.\n\n$text")), 1)
+        s"said the other way round. Names exactly as the text writes them. No fact the text does not state.\n\n" +
+        text)), 1)
     "([A-Za-z_][A-Za-z0-9_-]*)\\(([^()]*)\\)".r.findAllMatchIn(said).toVector
       .map(m => m.group(1) +: m.group(2).split(',').toVector.map(_.trim.stripPrefix("\"").stripSuffix("\"")))
       .filter(f => d.base.exists(_._1 == f.head) && f.size == 3 && f.tail.forall(Door.says(text, _))).distinct
@@ -130,22 +138,21 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
       case (Some(a: Reply.Answered), _) => Some(a)
       case (Some(u: Reply.Unsure), _: Reply.Cannot) => Some(u)
       case (_, r) => Some(r)
-    }.getOrElse(Reply.Cannot(s"no ability takes facts told as ${task.facts.flatMap(_.headOption).distinct.mkString(", ")}. " +
-      "`teach` makes one from examples"))
+    }.getOrElse(Reply.Cannot("no ability takes facts told as " +
+      s"${task.facts.flatMap(_.headOption).distinct.mkString(", ")}. `teach` makes one from examples"))
 
   /** A MESSAGE BEFORE THE MODEL ANSWERS IT: answered whole when the engines can; else what they could compute is told
-   * to the model, which answers the rest and may ask `solve` again. Only what an engine proved is told as computed */
+   * to the model, which answers the rest and may ask `solve` again */
   def look(text: String, score: (Vector[Json], Vector[String]) => Vector[Double] = models.score): Seen =
     Abilities.need(text, score) match
       case Need.Nothing => Seen.Nothing
       case Need.Whole => solve(Task(text)) match
-          case r: Reply.Answered if r.sure != Sure.Judged => Seen.Answer(r.text)
+          case r: Reply.Answered => Seen.Answer(r.text)
           case r => Seen.Findings(r.text)
       case Need.Part =>
         val parts = models.write(Vector(message("system", Abilities.parting), message("user", text)), 1)
-        val found = ("\n" + parts).split("\n- ").toVector.drop(1).map(_.trim).filter(_.nonEmpty).take(3)
-          .map(q => q -> solve(Task(q))).collect { case (q, r: Reply.Answered) if r.sure != Sure.Judged =>
-            s"QUESTION: $q\n${r.text}" }
+        val found = ("\n" + parts).split("\n- ").toVector.drop(1).map(_.trim).filter(Abilities.from(text, _)).take(3)
+          .map(q => q -> solve(Task(q))).collect { case (q, r: Reply.Answered) => s"QUESTION: $q\n${r.text}" }
         if found.isEmpty then Seen.Nothing
         else Seen.Findings(found.mkString("Computed exactly, to use in the answer. Check that each QUESTION is what " +
           "the message means:\n\n", "\n\n", "\n\nThe rest is yours. `solve` computes more."))
@@ -191,8 +198,8 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
       of("state") match
         case "grown" =>
           mark(unconfirmed :+ s"$domain/${of("relation")}")
-          s"LEARNED: ${of("relation")} - ${of("meaning")}\n${of("rules").trim}\nIt gives every example. Until a person " +
-            "confirms it, its answers say so."
+          s"LEARNED: ${of("relation")} - ${of("meaning")}\n${of("rules").trim}\nIt gives every example. Until a " +
+            "person confirms it, its answers say so."
         case "known" => s"KNOWN ALREADY: ${of("relation")} - ${of("meaning")}"
         case _ => s"NOT LEARNED: ${of("why")}"
 
@@ -216,14 +223,15 @@ final class Abilities(root: Path, models: Models, loop: String => Json):
 
   /** what the model itself is given: these two, however many abilities there are */
   val tools: Vector[Tool] = Vector(
-    Tool("solve", "Get an EXACT answer: a number, a count, a value from a table, a program's output, a puzzle, or who " +
-      "is related to whom. Use it instead of calculating or deducing yourself. Give the whole task in its own words.",
+    Tool("solve", "Get an EXACT answer: a number, a count, a value from a table, a program's output, a puzzle, or " +
+      "who is related to whom. Use it instead of calculating or deducing yourself. Give the whole task in its " +
+      "own words.",
       schema("task")("task" -> string("the task, with all its data and what it asks"),
         "facts" -> array("only when the task is about relations: each fact as [predicate, a, b], e.g. " +
           "[\"parent\", \"Olga\", \"Anna\"]", array("", Json.obj("type" -> Str("string"))))),
       a => solve(Task(a.field("task").collect { case Str(s) => s }.getOrElse(""), facts(a))).text),
-    Tool("teach", "Add a relation `solve` does not know, from examples. The rules are written for you and kept only if " +
-      s"they give every example. At least ${Abilities.enough} examples, one of them expecting nobody.",
+    Tool("teach", "Add a relation `solve` does not know, from examples. The rules are written for you and kept only " +
+      s"if they give every example. At least ${Abilities.enough} examples, one of them expecting nobody.",
       schema("question", "examples")("question" -> string("the question that could not be answered"),
         "examples" -> array("{facts, of, expected}: over `facts`, who the question's answer is for `of`",
           Json.obj("type" -> Str("object"))),
@@ -244,28 +252,45 @@ object Abilities:
   /** fewer examples let wrong rules through: one family 5 of 28, four none of 23 (organs.md §15) */
   val enough = 4
 
-  /** what a message needs, asked before the model answers it: a choice of three weighed by `score` (`Models.score`),
-   * so any model can make it — one that calls no tools too, and out of an agent's long prompt */
+  /** what a message needs, asked before the model answers it: two questions of yes or no weighed by `score`
+   * (`Models.score`), so any model can answer them — one that calls no tools too, and out of an agent's long prompt.
+   * One choice of three was worse: it never chose `part` */
   def need(text: String, score: (Vector[Json], Vector[String]) => Vector[Double]): Need =
-    val scores = score(Vector(
-      Json.obj("role" -> Json.Str("system"), "content" -> Json.Str(sorting)),
-      Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(s"The message:\n\n$text"))), Need.values.map(_.word).toVector)
-    Need.values(scores.indexOf(scores.max))
+    def yes(question: String) =
+      val scores = score(Vector(
+        Json.obj("role" -> Json.Str("system"), "content" -> Json.Str(question)),
+        Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(s"The message:\n\n$text"))), Vector("yes", "no"))
+      scores(0) > scores(1)
+    if !yes(computable) then Need.Nothing else if yes(alone) then Need.Whole else Need.Part
 
-  val sorting: String =
-    "You sort a message sent to an assistant. Answer `solve` when the whole message is a self-contained task with an " +
-      "exact answer computable from data given in the message itself: a number, a quantity with a unit, a count, a " +
-      "value read off a table given in it, a program's output given its code, one choice among options it lists " +
-      "(a puzzle), who is related to whom. Answer `part` when the message asks for more than that (explain, fix, " +
-      "decide, write) but something that helps can be computed exactly from data given in the message itself: how " +
-      "often a loop in it runs, what its code prints, a size, a time, a cost. Answer `pass` for anything else: its " +
-      "data is in files or must be looked up, nothing to compute, writing, opinions, a conversation."
+  val computable: String =
+    "A message was sent to an assistant. Does it contain, in its own words, all the data to compute something it " +
+      "asks about? Answer `yes` or `no`.\n" +
+      "yes: it shows code and asks what the code does or prints; it gives quantities and asks for another that " +
+      "follows from them; it gives facts or conditions and asks who or which.\n" +
+      "no: a file, a log, a project or the world must be looked at; it asks to change, write, rename or explain " +
+      "something it does not show; its numbers only describe the work to do.\n" +
+      "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `Set the limit in Tank.java to 90 instead " +
+      "of 40.` no. `Why do 2 of our 90 servers restart?` no."
+
+  val alone: String =
+    "A message was sent to an assistant. Would one bare value (a number, a name, a list of names, a printed output) " +
+      "answer ALL of it? Answer `yes` or `no`.\n" +
+      "no: it also asks why, or to explain, fix, suggest, compare or decide, or it asks for several different " +
+      "things.\n" +
+      "`A tank holds 90 l and loses 4 l a minute, when is it empty?` yes. `When is it empty, and how can it last " +
+      "longer?` no."
 
   private val parting: String =
     "You find what can be computed exactly in a message, for the assistant who will answer it. Write at most three " +
       "questions, one a line, each starting with `- `. Each must stand alone: repeat in it all the data and code it " +
       "needs, exactly as given, and ask for one number, value or output. Only what helps to answer the message. " +
-      "Nothing else."
+      "Nothing else. If the message gives nothing to compute from, write only: NONE"
+
+  /** a question written for a message uses no number the message has not: one made up would be computed exactly too */
+  private[abilities] def from(text: String, question: String): Boolean =
+    def numbers(s: String) = "\\d+(?:\\.\\d+)?".r.findAllIn(s).toSet
+    question.nonEmpty && numbers(question).subsetOf(numbers(text))
 
   /** the loop asked of a model behind an endpoint, waited for to its end */
   def loop(url: String, model: String): String => Json = text =>

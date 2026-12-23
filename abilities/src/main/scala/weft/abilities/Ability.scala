@@ -9,8 +9,6 @@ final case class Task(text: String, facts: Vector[Vector[String]] = Vector.empty
 enum Sure(val say: String):
   /** a relation somebody taught whose examples no person has confirmed */
   case Provisional extends Sure("by a taught rule nobody has confirmed yet: say so")
-  /** no engine: a model worked it out and a model checked it */
-  case Judged extends Sure("NOT exact: worked out and checked by a model, no solver took it")
   /** the engine is exact, the reading of the words was not measured */
   case Read extends Sure("exact for UNDERSTOOD: if that is not what was asked, do not use it")
   /** the engine is exact and the reading was checked: against the words, or by a calibrated bar */

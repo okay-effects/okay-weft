@@ -19,7 +19,8 @@ them rightly.
 
 How it goes:
 
-1. **Recognise.** Before the model answers, the gateway asks it: one exact task, something in it to compute, or nothing?
+1. **Recognise.** Before the model answers, the gateway asks it: is there something here to compute, and is it all
+   that is asked?
 2. **Understand.** The model chooses the ability and its arguments among options. It writes only what cannot be chosen,
    and that is checked.
 3. **Compute.** The engine does.
@@ -74,16 +75,21 @@ They stay where they are and are not offered to the model as abilities.
 The idea: make it EASY for the model. It is not asked to remember a tool among thousands of tokens of a client's
 prompt and to write a call; it is asked, at the right moment, to recognise what is needed among what is offered.
 
-**Before the model answers** (`Abilities.look`) a user's message is sorted, a choice of three:
+**Before the model answers** (`Abilities.look`) a user's message is sorted by two questions of yes or no: does it hold
+all the data to compute something it asks about; would one bare value answer all of it?
 
-| choice | what happens |
+| sorted | what happens |
 |---|---|
-| `solve`: the whole message is one exact task | the engine's answer is the turn's answer |
-| `part`: more is asked, but something in it can be computed | up to three questions are written out, each solved; what was PROVED is told to the model, which answers the rest |
-| `pass` | the model answers as it would |
+| yes, yes: the whole message is one exact task | the engine's answer is the turn's answer |
+| yes, no: more is asked, but something in it can be computed | up to three questions are written out, each solved; what was PROVED is told to the model, which answers the rest |
+| no | the model answers as it would |
 
-An answer no solver proved is never given as the turn's answer; it is told to the model, marked. In a `part` it is
-dropped.
+An answer no solver proved is not told at all, to the user or to the model: `cannot`. Marked "NOT exact" it was
+repeated as a fact (33.44 for 29.65). A question written for a `part` may use no number the message has not.
+
+Measured (Qwen4-35B, the option held by the grammar): one choice of three passed 6 of 10 coding messages and never
+chose a part (0 of 4); two questions: 17 of 18 on those messages, 17 of 18 on others written before it was run on
+them, all 20 coding messages passed. The two misses leave the task to the model. Small sets, written by one author.
 
 **While it answers** the model may call `solve` and `teach` itself, again and again, also between the client's tools.
 
@@ -122,8 +128,8 @@ Rules of the gate, from the measurements of organs.md §15:
 - the examples are written before the rules and kept with their source: a person, a document, or the model. An ability
   whose examples are the model's alone is **provisional** and every answer says so, until a person confirms it: the
   same misunderstanding can be in both the examples and the rules;
-- every answer says how sure it is (`Sure`): exact; exact for what was understood; by a rule nobody confirmed; not
-  exact, judged by a model. The answer is its last line.
+- every answer says how sure it is (`Sure`): exact; exact for what was understood; by a rule nobody confirmed.
+  The answer is its last line.
 
 One store for every model on the gateway: an ability learned under one model serves the next. What is per model is the
 bar alone.
