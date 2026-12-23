@@ -20,7 +20,7 @@ object Plain:
       val out = new StringBuilder; var at = 0
       re.all(s).foreach { (m, from, to) => out.append(s.substring(at, from)).append(f(m)); at = to }
       out.append(s.substring(at)).toString
-    val whole = join(text, if foreign then spaced else hard)(_.matched.filter(_.isDigit))
+    val whole = join(dates(text), if foreign then spaced else hard)(_.matched.filter(_.isDigit))
     val points = if !foreign then whole else join(whole, comma)(_.matched.replace(',', '.'))
     join(points, scale) { m =>
       val by = m.group(2).trim.toLowerCase
@@ -29,6 +29,26 @@ object Plain:
           by == "mld" || by == "billion" then 9
         else 6
       (BigDecimal(m.group(1)) * BigDecimal(10).pow(zeros)).bigDecimal.stripTrailingZeros.toPlainString }
+
+  private val months: Map[String, Int] = List("january jan января январь січня stycznia styczeń",
+    "february feb февраля февраль лютого lutego luty", "march mar марта март березня marca marzec",
+    "april apr апреля апрель квітня kwietnia kwiecień", "may мая май травня maja maj",
+    "june jun июня июнь червня czerwca czerwiec", "july jul июля июль липня lipca lipiec",
+    "august aug августа август серпня sierpnia sierpień",
+    "september sep sept сентября сентябрь вересня września wrzesień",
+    "october oct октября октябрь жовтня października październik",
+    "november nov ноября ноябрь листопада listopada listopad",
+    "december dec декабря декабрь грудня grudnia grudzień").zipWithIndex
+    .flatMap((ws, i) => ws.split(' ').map(_ -> (i + 1))).toMap
+  private val dayFirst = raw"(\d{1,2})(?:st|nd|rd|th|-?го)?\s+(?:of\s+)?(\p{L}{3,})\.?,?\s+(\d{4})".r
+  private val monthFirst = raw"(\p{L}{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})".r
+  /** "20 ноября 2026", "November 20th, 2026" as 2026-11-20 */
+  def dates(text: String): String =
+    def iso(y: String, m: String, d: String, all: String) =
+      months.get(m.toLowerCase).filter(_ => d.toInt >= 1 && d.toInt <= 31).fold(all)(n => f"$y-$n%02d-${d.toInt}%02d")
+    monthFirst.replaceAllIn(dayFirst.replaceAllIn(text, m => iso(m.group(3), m.group(2), m.group(1), m.matched)
+      .replace("\\", "\\\\").replace("$", "\\$")), m => iso(m.group(3), m.group(1), m.group(2), m.matched)
+      .replace("\\", "\\\\").replace("$", "\\$"))
 
   /** small numbers said in a word, in the languages the owner writes */
   private val words: Map[String, Int] = List(

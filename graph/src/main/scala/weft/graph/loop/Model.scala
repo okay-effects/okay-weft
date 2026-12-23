@@ -307,6 +307,16 @@ final case class Npv(outlay: Double, flows: List[Double], rate: Double, ask: Ask
 final case class RealValue(principal: Double, nominalRate: Double, inflation: Double, years: Int, ask: Ask,
     unused: List[Unused] = Nil) extends Problem
 
+enum Span:
+  case Days, Weeks, Months, Years, Workdays
+/** what is asked of dates: said by the model, not guessed from the words of `ask` */
+enum DateWanted:
+  case TheDate, TheWeekday, TimeBetween
+
+/** a date and a period after it (`back`: before it), or two dates and the time between them, in `span` */
+final case class Dates(start: java.time.LocalDate, end: Option[java.time.LocalDate], count: Int, span: Span,
+    back: Boolean, wanted: DateWanted, ask: Ask, unused: List[Unused] = Nil) extends Problem
+
 /** a quantity that grew from `start` to `end` over `years` at a constant yearly rate */
 final case class Growth(start: Double, end: Double, years: Double, ask: Ask, unused: List[Unused] = Nil) extends Problem
 

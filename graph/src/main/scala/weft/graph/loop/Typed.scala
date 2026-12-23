@@ -33,6 +33,7 @@ object Typed:
   given Typed[String] = atom[String](Ty.Text)(Val.VText(_)) { case Val.VText(s) => s }
   given Typed[Q] = atom[Q](Ty.Qty(None))(Val.VQty(_)) { case Val.VQty(q) => q }
 
+  given Typed[java.time.LocalDate] = atom[java.time.LocalDate](Ty.Date)(Val.VDate(_)) { case Val.VDate(d) => d }
   given Typed[Addr] = atom[Addr](Ty.Ip)(a => Val.VIp(a.bits)) { case Val.VIp(n) => Addr(n) }
 
   /** an atomic type named as data (a column's type, the type an answer is asked in) */

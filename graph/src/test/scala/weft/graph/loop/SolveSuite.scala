@@ -1,6 +1,21 @@
 package weft.graph.loop
 
 class SolveSuite extends munit.FunSuite:
+  test("dates: a period after and before, a weekday, the time between"):
+    import java.time.LocalDate.parse
+    def of(start: String, end: Option[String], n: Int, s: Span, back: Boolean, w: DateWanted, k: AskKind) =
+      Solve(Dates(parse(start), end.map(parse(_)), n, s, back, w, Ask("x", k))).map(_.answer.show)
+    val (date, text) = (AskKind.Typed(Ty.Date), AskKind.Typed(Ty.Text))
+    assertEquals(of("2026-11-20", None, 45, Span.Days, false, DateWanted.TheDate, date), Right("2027-01-04"))
+    assertEquals(of("2026-01-31", None, 1, Span.Months, false, DateWanted.TheDate, date), Right("2026-02-28"))
+    assertEquals(of("2026-12-23", None, 3, Span.Workdays, false, DateWanted.TheDate, date), Right("2026-12-28"))
+    assertEquals(of("2026-12-23", None, 2, Span.Weeks, true, DateWanted.TheWeekday, text), Right("Wednesday"))
+    assertEquals(of("2024-02-01", Some("2024-03-01"), 0, Span.Days, false, DateWanted.TimeBetween, AskKind.Count),
+      Right("29"))
+    assertEquals(of("2026-01-01", Some("2026-01-17"), 0, Span.Weeks, false, DateWanted.TimeBetween, text),
+      Right("2 weeks and 2 days"))
+    assert(of("2026-01-01", None, 0, Span.Days, false, DateWanted.TimeBetween, AskKind.Count).isLeft)
+
   test("one of them lies, said by the task: it is held and decides; left out, nothing is undecided"):
     // Anna: Boris lies. Boris: Vera lies. Vera: Anna and Boris both lie.
     val says = List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.IsKnight("A", false)))

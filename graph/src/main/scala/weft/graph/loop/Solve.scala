@@ -66,6 +66,7 @@ object Solve:
     case n: Npv => npv(n)
     case r: RealValue => realValue(r)
     case g: Growth => growth(g)
+    case d: Dates => dates(d)
     case e: Eoq => eoq(e)
     case b: Breakeven => breakeven(b)
     case e: Elasticity => elasticity(e)
@@ -480,6 +481,48 @@ object Solve:
       has(r.ask, "real") && has(r.ask, "value", "amount", "sum") then
       one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
     else left(s"cannot tell what '${r.ask.what}' asks of a deposit")
+
+  private def dates(d: Dates): Either[String, Solution] =
+    import java.time.temporal.ChronoUnit
+    import java.time.{DayOfWeek, LocalDate}
+    def weekday(x: LocalDate) = x.getDayOfWeek.toString.toLowerCase.capitalize
+    def rest(x: LocalDate) = x.getDayOfWeek == DayOfWeek.SATURDAY || x.getDayOfWeek == DayOfWeek.SUNDAY
+    def many(n: Long, what: String) = s"$n $what${if n == 1 then "" else "s"}"
+    (d.wanted, d.end) match
+      case (DateWanted.TimeBetween, None) => left("the time between two dates needs both")
+      case (DateWanted.TimeBetween, Some(end)) =>
+        val (a, b) = if d.start.isAfter(end) then (end, d.start) else (d.start, end)
+        val days = ChronoUnit.DAYS.between(a, b)
+        val why = List(s"from $a to $b: ${many(days, "day")} (${days + 1} when both the first and the last day count)")
+        def parts(whole: Long, unit: String, reached: LocalDate) = ChronoUnit.DAYS.between(reached, b) match
+          case 0 => Val.int(whole)
+          case n => Val.VText(s"${many(whole, unit)} and ${many(n, "day")}")
+        Right(Solution(d.span match
+          case Span.Days => Val.int(days)
+          case Span.Weeks => parts(days / 7, "week", a.plusDays(days / 7 * 7))
+          case Span.Months => val n = ChronoUnit.MONTHS.between(a, b); parts(n, "month", a.plusMonths(n))
+          case Span.Years => val n = ChronoUnit.YEARS.between(a, b); parts(n, "year", a.plusYears(n))
+          case Span.Workdays => return left("working days between two dates: the holidays are not known")
+          , why))
+      case (_, Some(_)) => left("two dates are held, and a date or a weekday is asked: which one is not said")
+      case (wanted, None) =>
+        val n = if d.back then -d.count.toLong else d.count.toLong
+        val at = d.span match
+          case Span.Days => d.start.plusDays(n)
+          case Span.Weeks => d.start.plusWeeks(n)
+          case Span.Months => d.start.plusMonths(n)
+          case Span.Years => d.start.plusYears(n)
+          case Span.Workdays =>
+            if d.count > 10000 then return left("too many working days")
+            var (x, more) = (d.start, d.count)
+            while more > 0 do { x = x.plusDays(if d.back then -1 else 1); if !rest(x) then more -= 1 }
+            x
+        val unit = d.span.toString.toLowerCase.stripSuffix("s")
+        val why = s"${d.start} ${if d.back then "minus" else "plus"} ${many(d.count, unit)} is $at, a ${weekday(at)}" +
+          (if d.count > 0 && d.span != Span.Workdays then
+            s" (${at.minusDays(if d.back then -1 else 1)} when the first day is counted as day one)" else "") +
+          (if d.span == Span.Workdays then "; Saturdays and Sundays left out, holidays not known" else "")
+        Right(Solution(if wanted == DateWanted.TheWeekday then Val.VText(weekday(at)) else Val.VDate(at), List(why)))
 
   private def growth(g: Growth): Either[String, Solution] =
     if g.start <= 0 || g.end <= 0 || g.years <= 0 then return left("start, end and years must be positive")

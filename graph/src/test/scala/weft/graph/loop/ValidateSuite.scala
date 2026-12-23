@@ -32,6 +32,13 @@ class ValidateSuite extends munit.FunSuite:
     assert(Validate.check(good.copy(count = 0), prose).nonEmpty)
     assertEquals(Validate.check(good.copy(count = 0), prose.replace("all", "none of the")), Nil)
 
+  test("a date in words is the date held, another one is refused"):
+    def d(s: String) = Dates(java.time.LocalDate.parse(s), None, 45, Span.Days, false, DateWanted.TheDate,
+      Ask("the last day", AskKind.Typed(Ty.Date)))
+    val prose = Plain.figures("Пробный период 45 дней начался 20 ноября 2026 года. Когда он закончится?")
+    assertEquals(Validate.check(d("2026-11-20"), prose), Nil)
+    assert(Validate.check(d("2026-11-21"), prose).nonEmpty)
+
   test("a key held as the modulus is refused"):
     val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1."
     val good = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)

@@ -34,6 +34,7 @@ object Calculator:
     // each by its own name: seven behind one word, "business", were passed over for "arithmetic" (15 tasks of 21)
     of("npv", "net present value of an outlay and yearly returns at a given discount rate"),
     of("real-value", "what a deposit is worth after inflation, or its real rate"),
+    of("dates", "the date or weekday a given period after or before a given date, or the time between two given dates"),
     of("growth", "yearly growth rate, total increase or doubling time of a quantity that grew over given years"),
     of("eoq", "the order quantity of least cost, or that cost, from demand, order cost and holding cost"),
     of("breakeven", "units to sell to break even or to reach a given profit"),

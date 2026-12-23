@@ -35,6 +35,10 @@ object Modeller:
     "npv" -> ("The rate of an \"npv\" is a fraction (9% is 0.09). "),
     "real-value" -> ("The rates of a \"real-value\" are fractions (9% is 0.09). "),
     "breakeven" -> ("The tax rate of a \"breakeven\" is a fraction (20% is 0.2), 0 when none is said. "),
+    "dates" -> ("\"start\" is the date the task states; \"count\" and \"span\" the period from it (45 Days), " +
+      "\"back\" true when before it, count 0 when no period is said; \"end\" only for a second stated date, else null; " +
+      "\"wanted\" is TimeBetween for how long it is between two dates (count 0, \"span\" the unit asked, Days when none " +
+      "is). \"ask.kind\" is Typed Date for a date, Typed Text for a weekday, Count for days. "),
     "genetics" -> ("\"phenotype\" names each gene of the parents once, by its capital letter, with \"dominant\" true or " +
       "false for the trait asked; \"count\" is how many of the offspring show it (all three of three: 3). "),
     "statements" -> ("\"liars\" is how many of the people lie when the task itself says it (one always lies: 1; two of " +

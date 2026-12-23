@@ -53,6 +53,7 @@ class ModelSuite extends munit.FunSuite:
       Genetics("Aa", "Aa", Nil, 1, 1, false, Ask("x", AskKind.Count)), Table(Nil, Nil, Ask("x", AskKind.Count)),
       Program(List("answer = 1"), Ask("x", AskKind.Count)),
       Npv(1000, List(500), 0.1, Ask("x", AskKind.Count)), RealValue(1000, 0.07, 0.02, 5, Ask("x", AskKind.Count)),
+      Dates(java.time.LocalDate.of(2026, 1, 1), None, 1, Span.Days, false, DateWanted.TheDate, Ask("x", AskKind.Count)),
       Growth(1, 2, 3, Ask("x", AskKind.Count)), Eoq(1, 1, 1, Ask("x", AskKind.Count)),
       Breakeven(2, 1, 1, 0, 0, Ask("x", AskKind.Count)), Elasticity(-1, 1, 2, 1, Ask("x", AskKind.Count)),
       Stats(List(1.0), Ask("x", AskKind.Count)), Equilibrium(1, 1, 1, 1, 0, Ask("x", AskKind.Count)),

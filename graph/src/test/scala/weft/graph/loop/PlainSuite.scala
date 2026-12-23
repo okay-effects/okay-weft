@@ -18,6 +18,11 @@ class PlainSuite extends munit.FunSuite:
     List("руб", "USD", "$", "zł", "real dollars", "today's money").foreach(u => assert(Plain.isMoney(u), u))
     List("m", "thousand dollars", "тыс руб", "g/mol").foreach(u => assert(!Plain.isMoney(u), u))
 
+  test("dates with the month in a word"):
+    List("20 ноября 2026", "November 20th, 2026", "20 Nov 2026", "20 листопада 2026", "20 listopada 2026")
+      .foreach(t => assertEquals(Plain.figures(s"from $t on"), "from 2026-11-20 on"))
+    List("20 groszy 2026", "room 20 may 5").foreach(t => assertEquals(Plain.figures(t), t))
+
   test("units in Cyrillic"):
     def same(a: String, b: String) = assertEquals(Q.parse(a).map(_.quantity), Q.parse(b).map(_.quantity), a)
     same("95 км/ч", "95 km/h"); same("60 км/год", "60 km/h"); same("12 секунд", "12 s"); same("20 см2", "20 cm2")

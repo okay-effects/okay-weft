@@ -332,6 +332,11 @@ object Validate:
     case r: RealValue =>
       ensure(r.years >= 0, "years", "the years are not negative") ++ ensure(r.nominalRate > -1 && r.nominalRate < 10, "nominalRate", "a rate is a fraction (0.05 for 5%)") ++
         ensure(r.inflation > -1 && r.inflation < 10, "inflation", "a rate is a fraction (0.05 for 5%)")
+    case d: Dates =>
+      ensure(d.count >= 0, "count", "a period is not negative: `back` says before") ++
+        ensure(d.end.isEmpty || d.wanted == DateWanted.TimeBetween, "end",
+          "`end` is a second date the task states, for the time between the two; else null") ++
+        ensure(d.end.nonEmpty || d.wanted != DateWanted.TimeBetween, "end", "the time between two dates needs both")
     case g: Growth =>
       ensure(g.start > 0 && g.end > 0, "start", "start and end are positive") ++ ensure(g.years > 0, "years", "the years are positive")
     case e: Eoq =>
