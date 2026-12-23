@@ -53,6 +53,11 @@ final class Lib(m: Machine):
     limit(ps.foldLeft(BigInt(1))((a, p) => a * p.length))
     ps.foldLeft(Vector(Vector.empty[V]))((acc, p) => acc.flatMap(a => p.map(a :+ _))).map(L(_, true))
 
+  val times: ProgTime = ProgTime(m)
+  /** a module by its name */
+  def module(n: String): Option[V] =
+    if times.modules.contains(n) then Some(Module(n)) else all.get(n).filter(_.isInstanceOf[Module])
+
   val mathLib: Map[String, V] = Map(
     "pi" -> F(scala.math.Pi), "e" -> F(scala.math.E), "inf" -> F(Double.PositiveInfinity), "tau" -> F(2 * scala.math.Pi),
     b("sqrt")(a => { val x = dbl(a.head); if x < 0 then err("math domain error") else F(scala.math.sqrt(x)) }),
@@ -89,7 +94,10 @@ final class Lib(m: Machine):
   private def groups(digits: String): String = digits.reverse.grouped(3).mkString(",").reverse
 
   /** Python's format spec for a number or text: `[<>^][width][,][.precision][dfgeEs%]` */
-  def format(v: V, spec: String): String =
+  def format(v: V, spec: String): String = v match
+    case At(d, _) if spec.contains('%') => times.write(d, spec)
+    case _ => formatted(v, spec)
+  private def formatted(v: V, spec: String): String =
     val m = """([<>^])?(0)?(\d+)?(,)?(?:\.(\d+))?([dfgeEs%])?""".r.unapplySeq(spec).getOrElse(err(s"unsupported format `$spec`"))
     val List(align, zero, width, comma, prec, kind) = m
     val p = Option(prec).map(_.toInt)
@@ -182,7 +190,7 @@ final class Lib(m: Machine):
       else xs.foldLeft(from)((x, y) => m.binary("+", x, y))),
     b("min")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) < 0 then y else x).getOrElse(err("min of nothing")) }),
     b("max")(a0 => { val (a, o) = kws(a0); val k = key(o.get("key")); (if a.length == 1 then seq(a.head) else a.toVector).reduceOption((x, y) => if order(k(y), k(x)) > 0 then y else x).getOrElse(err("max of nothing")) }),
-    b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case x => I(int(x).abs) }),
+    b("abs")(a => a.head match { case I(i) => I(i.abs); case F(f) => F(scala.math.abs(f)); case Q(n, d) => Q(n.abs, d); case Took(us) => Took(us.abs); case x => I(int(x).abs) }),
     b("__fmt")(a => S(format(a.head, a(1) match { case S(t) => t; case _ => "" }))), b("format")(a => S(format(a.head, a.lift(1).map { case S(t) => t; case _ => "" }.getOrElse("")))), b("round")(round), b("divmod")(a => L(Vector(m.binary("//", a.head, a(1)), m.binary("%", a.head, a(1))), true)),
     b("pow")(a => if a.length == 3 then I(int(a.head).modPow(int(a(1)), int(a(2)))) else m.binary("**", a.head, a(1))),
     b("int")(a => if a.isEmpty then I(0) else a.head match
@@ -264,4 +272,4 @@ final class Lib(m: Machine):
       case I(i) => n match
         case "bit_length" => f(_ => I(i.abs.bitLength)); case "bit_count" => f(_ => I(i.abs.bitCount))
         case _ => None
-      case _ => None
+      case _ => times.method(x, n).flatMap(f)

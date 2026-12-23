@@ -18,7 +18,8 @@ class AbilitiesSuite extends munit.FunSuite:
       if options.contains("arithmetic") then
         val message = asked.stripSuffix(Calculator.which.toLowerCase).stripSuffix(Calculator.need.toLowerCase)
         val name = if message.contains(" parent ") then "family" else if message.contains("part:") then "arithmetic"
-          else if message.contains("fix the build") then "none" else "counting"
+          else if message.contains("fix the build") then "none" else if message.contains("what date") then "dates"
+          else "counting"
         return options.map(o => if o == name then 1.0 else 0.0)
       if options.contains("work") then return options.map(o =>
         if (o == "work") == asked.contains("write tests") then 1.0 else 0.0)
@@ -50,7 +51,7 @@ class AbilitiesSuite extends munit.FunSuite:
           Json.Obj(fields.toVector.collect { case (name, Ty.Enum(options)) =>
             val scores = Fake(rules).score(messages, options.toVector)
             name -> Json.Str(options(scores.indexOf(scores.max))) }).render
-        case _ => parts)
+        case _ => parts, today = () => java.time.LocalDate.of(2026, 12, 23))
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
 
@@ -204,6 +205,21 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(r.linesIterator.toVector.patch(2, Nil, 1), Vector("UNDERSTOOD: the grandchildren of Olga",
       "FROM: parent(Olga, Anna), parent(Anna, Vera)", "ANSWER: Vera"))
     assertEquals(asked, Vector.empty)
+
+  test("a date that counts from today: the task is told what day it is, and the answer says so"):
+    val now = "Today is 2026-12-23, a Wednesday"
+    val said = use(abilities(), "solve", """{"task":"What date is it 3 weeks from today?"}""")
+    assertEquals(asked, Vector(s"What date is it 3 weeks from today?\n($now.)"))
+    assert(said.startsWith(s"$now, by this machine's clock\n") && said.endsWith("ANSWER: 42"), said)
+    // no solver and no program: the model is told the day all the same
+    val left = use(abilities(rules = "NONE", loop = """{"exit":"refused"}"""), "solve",
+      """{"task":"What date is it 3 weeks from today?"}""")
+    assert(left.contains(now), left)
+    asked = Vector.empty
+    val _ = use(abilities(), "solve", """{"task":"What date is 45 days after November 20, 2026?"}""")
+    assertEquals(asked, Vector("What date is 45 days after November 20, 2026?"))
+    assertEquals(Vector("Какой день недели будет завтра?", "What day is 5 May?", "Сколько дней с 3 марта 2026 до сегодня",
+      "from 2026-01-02, nowhere").map(Abilities.fromToday), Vector(true, true, true, false))
 
   test("used inside a running program, as a gateway uses it"):
     val a = abilities()

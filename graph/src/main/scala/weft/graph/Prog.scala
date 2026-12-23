@@ -5,7 +5,7 @@ import scala.collection.mutable
 
 /** A SMALL, EXACT PROGRAMMING LANGUAGE AS A SUBAGENT (SPEC §17.8): the part of Python a model writes for a computation —
  * integers of any size, floats, booleans, strings, lists, tuples, dicts, sets, comprehensions, `def`, `for`, `while`, `if`,
- * `lambda`, and a few library functions (`math`, `itertools`, `Fraction`). A model reads a problem and WRITES a program; this
+ * `lambda`, and a few library functions (`math`, `itertools`, `Fraction`, `datetime`). A model reads a problem and WRITES a program; this
  * runs it, exactly, within a step budget: the number is the machine's, not the model's. No files, no network, no imports of
  * anything else. The value of the program is what `answer` holds, else its last expression, else its last `print`. */
 object Prog:
@@ -25,6 +25,11 @@ object Prog:
   final case class Fn(name: String, params: List[(String, Option[Expr])], body: List[Stmt], closure: Env) extends V
   final case class Builtin(name: String, f: List[V] => V) extends V
   final case class Module(name: String) extends V
+  /** a date with its time, or (`date`) a date alone; a period of time */
+  final case class At(v: java.time.LocalDateTime, date: Boolean) extends V
+  final case class Took(micros: BigInt) extends V
+  /** a type that is called to make a value and has functions of its own (`date.today()`) */
+  final case class Cls(name: String, make: List[V] => V, has: Map[String, V]) extends V
   /** keyword arguments given to a builtin: the last argument it receives */
   final case class Kw(v: Map[String, V]) extends V
 
@@ -61,6 +66,8 @@ object Prog:
   case object Continue extends Stmt
   case object Pass extends Stmt
   final case class Assert(c: Expr, msg: Option[Expr]) extends Stmt
+  /** modules, each with the name it is given: one that is not known here is an error where it is used */
+  final case class Import(names: List[(String, String)]) extends Stmt
   final case class ImportFrom(module: String, names: List[(String, String)]) extends Stmt
 
   // ---- lexer (with indentation)
@@ -175,6 +182,8 @@ object Prog:
       b += simple()
       while accept(";") do if peek != T.NL then b += simple()
       if peek == T.NL then p += 1
+      // `val d = 1`, another language's: two statements it was, the second one good
+      else if peek != T.Dedent && peek != T.End then throw Error(s"invalid syntax at `${show(peek)}`")
       b.result()
 
     def statement(): List[Stmt] = peek match
@@ -217,7 +226,16 @@ object Prog:
         p += 1
         val c = expr()
         Assert(c, if accept(",") then Some(expr()) else None)
-      case T.Id("import") => p += 1; while peek != T.NL && peek != T.End && !isOp(";") do p += 1; Pass
+      case T.Id("import") =>
+        p += 1
+        val names = List.newBuilder[(String, String)]
+        while
+          val n = ident()
+          while accept(".") do ident()
+          names += n -> (if acceptId("as") then ident() else n)
+          accept(",")
+        do ()
+        Import(names.result())
       case T.Id("from") =>
         p += 1
         val mod = ident()
@@ -258,7 +276,8 @@ object Prog:
           val end = s.indexOf('}', j)
           if end < 0 then throw Error("an f-string `{` is not closed")
           val inner = s.substring(j + 1, end)
-          val colon = inner.lastIndexOf(':')
+          // the format of a date has colons of its own: {d:%H:%M}
+          val colon = Some(inner.indexOf(":%")).filter(_ >= 0).getOrElse(inner.lastIndexOf(':'))
           val (code, spec) = if colon >= 0 && !inner.substring(0, colon).endsWith("!") then (inner.take(colon), inner.drop(colon + 1)) else (inner, "")
           flush()
           val sub = new Parser(lex(code.trim) :+ T.NL)
@@ -531,7 +550,7 @@ object Prog:
     def printed: String = out.mkString("\n")
     /** the program's own names and what they hold at its end */
     def held: Map[String, V] = globals.vars.toMap.filter((k, v) => !input.contains(k) && (v match
-      case _: Fn | _: Builtin | _: Module => false
+      case _: Fn | _: Builtin | _: Module | _: Cls => false
       case _ => true))
 
     private def block(ss: List[Stmt], env: Env): Unit = ss.foreach(exec(_, env))
@@ -571,8 +590,9 @@ object Prog:
         case Break => throw BreakF
         case Continue => throw ContinueF
         case Pass => ()
+        case Import(names) => names.foreach((n, alias) => lib.module(n).foreach(env.set(alias, _)))
         case ImportFrom(mod, names) =>
-          val src = if mod == "math" then lib.mathLib else lib.all
+          val src = lib.times.modules.getOrElse(mod, if mod == "math" then lib.mathLib else lib.all)
           names.foreach {
             case ("*", _) => src.foreach((k, v) => env.set(k, v))
             case (n, alias) => env.set(alias, src.getOrElse(n, lib.all.getOrElse(n, throw Error(s"cannot import `$n` from $mod"))))
@@ -626,11 +646,13 @@ object Prog:
 
     def typeName(v: V): String = v match
       case I(_) => "int"; case F(_) => "float"; case B(_) => "bool"; case S(_) => "str"; case L(_, t) => if t then "tuple" else "list"
-      case D(_) => "dict"; case St(_) => "set"; case Q(_, _) => "Fraction"; case NoneV => "None"; case _ => "function"
+      case D(_) => "dict"; case St(_) => "set"; case Q(_, _) => "Fraction"; case NoneV => "None"
+      case At(_, d) => if d then "date" else "datetime"; case Took(_) => "timedelta"; case _ => "function"
 
     def truthy(v: V): Boolean = v match
       case B(b) => b; case I(i) => i != 0; case F(f) => f != 0; case S(s) => s.nonEmpty; case L(xs, _) => xs.nonEmpty
-      case D(m) => m.nonEmpty; case St(s) => s.nonEmpty; case Q(n, _) => n != 0; case NoneV => false; case _ => true
+      case D(m) => m.nonEmpty; case St(s) => s.nonEmpty; case Q(n, _) => n != 0; case NoneV => false
+      case Took(us) => us != 0; case _ => true
 
     def iterate(v: V): Iterator[V] = v match
       case L(xs, _) => xs.iterator
@@ -648,6 +670,7 @@ object Prog:
         case Un("not", a) => B(!truthy(eval(a, env)))
         case Un("-", a) => eval(a, env) match
           case I(i) => I(-i); case F(f) => F(-f); case B(b) => I(if b then -1 else 0); case Q(n, d) => Q(-n, d)
+          case Took(us) => Took(-us)
           case x => throw Error(s"bad operand for -: ${typeName(x)}")
         case Un("~", a) => eval(a, env) match { case I(i) => I(-i - 1); case x => throw Error("bad operand for ~") }
         case Un(_, a) => eval(a, env)
@@ -708,6 +731,7 @@ object Prog:
 
     def apply(f: V, args: List[V], kw: List[(String, V)] = Nil): V = f match
       case Builtin(_, g) => g(if kw.isEmpty then args else args :+ Kw(kw.toMap))
+      case Cls(_, make, _) => make(if kw.isEmpty then args else args :+ Kw(kw.toMap))
       case Fn(name, ps, body, closure) =>
         depth += 1
         if depth > 400 then { depth = 0; throw Error("recursion too deep") }
@@ -728,15 +752,16 @@ object Prog:
 
     private def attr(v: V, n: String): V = v match
       case Module("math") => lib.mathLib.getOrElse(n, throw Error(s"math has no `$n`"))
-      case Module(m) => lib.all.getOrElse(n, throw Error(s"$m has no `$n`"))
+      case Module(m) => lib.times.modules.getOrElse(m, lib.all).getOrElse(n, throw Error(s"$m has no `$n`"))
       case Q(a, b) if n == "numerator" => I(a)
       case Q(a, b) if n == "denominator" => I(b)
       // a method named, not called (`max(t, key=t.get)`): the bound method is the value
-      case x => lib.bound(x, n).getOrElse(throw Error(s"${typeName(x)} has no attribute `$n`"))
+      case x => lib.times.field(x, n).orElse(lib.bound(x, n))
+        .getOrElse(throw Error(s"${typeName(x)} has no attribute `$n`"))
 
     /** a method of a value: a function bound to it (a list's `append` returns the new list, and the name it was called on is assigned) */
     private def method(obj: V, n: String, target: Expr, env: Env): V = obj match
-      case Module(_) => attr(obj, n)
+      case Module(_) | Cls(_, _, _) => attr(obj, n)
       case L(xs, tu) if !tu && Set("append", "extend", "pop", "insert", "remove", "sort", "reverse", "clear").contains(n) =>
         Builtin(n, args =>
           val (res, ret): (Vector[V], V) = n match
@@ -798,6 +823,8 @@ object Prog:
     def binary(op: String, a0: V, b0: V): V =
       val (a, b) = (num(a0), num(b0))
       (op, a, b) match
+        case ("%", S(_), _) if lib.times.takes(a, b) => S(lib.printf(show(a), List(b)))
+        case (_, x, y) if lib.times.takes(x, y) => lib.times.binary(op, x, y)
         case ("+", S(x), S(y)) => S(x + y)
         case ("+", L(x, t), L(y, _)) => L(x ++ y, t)
         case ("*", L(x, t), I(k)) => if x.length * k > 5_000_000 then throw Error("too large") else L(Vector.fill(k.toInt)(x).flatten, t)
@@ -863,6 +890,7 @@ object Prog:
         val c = (num(a), num(b)) match
           case (I(x), I(y)) => x.compare(y)
           case (S(x), S(y)) => x.compareTo(y)
+          case (x, y) if lib.times.takes(x, y) => lib.times.compare(x, y)
           case (L(x, _), L(y, _)) =>
             val i = x.zip(y).iterator.map((p, q) => if equal(p, q) then 0 else if compare("<", p, q) then -1 else 1).find(_ != 0)
             i.getOrElse(x.length.compare(y.length))
@@ -882,6 +910,8 @@ object Prog:
     case St(s) => s.map(showIn).mkString("{", ", ", "}")
     case Q(n, d) => if d == 1 then n.toString else s"$n/$d"
     case NoneV => "None"
+    case At(d, date) => ProgTime.show(d, date)
+    case Took(us) => ProgTime.show(us)
     case _ => "<function>"
   /** as Python writes it: no exponent from 1e-4 to 1e16, else `1e-07`, `2e+16` */
   private def float(f: Double): String =
@@ -895,7 +925,11 @@ object Prog:
         val digits = d.unscaledValue.abs.toString
         (if f < 0 then "-" else "") + digits.head + (if digits.length > 1 then "." + digits.tail else "") + "e" +
           (if e < 0 then "-" else "+") + (if e.abs < 10 then "0" else "") + e.abs
-  private def showIn(v: V): String = v match { case S(s) => "'" + s + "'"; case x => show(x) }
+  private def showIn(v: V): String = v match
+    case S(s) => "'" + s + "'"
+    case At(d, date) => ProgTime.inner(d, date)
+    case Took(us) => ProgTime.inner(us)
+    case x => show(x)
 
   /** the outcome of a program: its value (as text and number if it is one) and what it printed, or why it failed */
   final case class Done(value: V, printed: String)

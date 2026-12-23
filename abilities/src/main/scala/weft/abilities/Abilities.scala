@@ -5,6 +5,7 @@ import weft.graph.loop.{LoopDoor, Solve, Ty}
 import weft.organs.door.{Domain, Door, Models}
 
 import java.nio.file.{Files, Path}
+import java.time.LocalDate
 
 /** THE LOOP AS AN ABILITY: a task told in words alone, its meaning WRITTEN as typed data and validated against the
  * words, then solved exactly (specs/loop.md). `run`: the loop on a text, waited for to its end */
@@ -81,10 +82,10 @@ enum Seen:
  *
  * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
  * written — one option of a few, a list of parts. `note`: which calculator was chosen and why a solver refused, for a log;
- * never the message.
+ * never the message. `today`: the date a message counts from when it says none.
  */
 final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed,
-    note: String => Unit = _ => ()):
+    note: String => Unit = _ => (), today: () => LocalDate = () => weft.graph.Now.local.toLocalDate):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -120,8 +121,19 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def partly(t: weft.graph.Prog.Trace) =
     Reply.Partly("the program given was run exactly as it is", Programs.told(t), Sure.Checked)
 
-  /** a task told in words alone, by the calculator chosen for it */
+  /** a task told in words alone, by the calculator chosen for it. One of dates that counts from today is told what
+   * day it is: a model asked "3 weeks from today" took a June of its training for it */
   private def worded(task: Task, by: Calculator): Reply =
+    if by.name != "dates" || !Abilities.fromToday(task.text) then computed(task, by)
+    else
+      val now = s"Today is ${today()}, a ${today().getDayOfWeek.toString.toLowerCase.capitalize}"
+      val because = s"$now, by this machine's clock"
+      computed(task.copy(text = s"${task.text}\n($now.)"), by) match
+        case a: Reply.Answered => a.copy(because = because +: a.because)
+        case p: Reply.Partly => p.copy(found = because +: p.found)
+        case _ => Reply.Partly("the day a message counts from", Vector(because), Sure.Checked)
+
+  private def computed(task: Task, by: Calculator): Reply =
     val facts = domains.find(_.name == by.name).fold(Vector.empty)(told(_, task.text))
     val made = catalogue.usable.find(_.name == by.name)
     val solved =
@@ -319,7 +331,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       .getOrElse(Vector.empty)
 
   /** what the model itself is given: these three, however many abilities there are */
-  val tools: Vector[Tool] = Vector(
+  val tools: Vector[Tool] = Vector[Tool](
     Tool("solve", "Get an EXACT answer: a number, a count, a value from a table, a program's output, a puzzle, or " +
       "who is related to whom. Use it instead of calculating or deducing yourself. Give the whole task in its " +
       "own words.",
@@ -327,11 +339,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         "facts" -> array("only when the task is about relations: each fact as [predicate, a, b], e.g. " +
           "[\"parent\", \"Olga\", \"Anna\"]", array("", Json.obj("type" -> Str("string"))))),
       a => solve(Task(a.field("task").collect { case Str(s) => s }.getOrElse(""), facts(a))).text),
-    Tool("compute", "Run a short Python program exactly and see what it prints. For any arithmetic, count or trace: " +
-      "never work out numbers in your head. No files, no network, no imports but math and itertools.",
+    Tool("compute", "Run a short Python program exactly and see what it prints. For any arithmetic, count, date or " +
+      "trace: never work out numbers in your head. No files, no network, no imports but math, itertools and " +
+      "datetime. Only for a value you need: code you write for the user is not tried out here.",
       schema("program")("program" -> string("the program; print every value you need, with its name")),
       a => Programs.run(a.field("program").collect { case Str(s) => s }.getOrElse("")).fold(
-        why => s"NOT RUN: $why", t => (Programs.told(t) :+ "SURE: exact for this program").mkString("\n"))),
+        why => s"NOT RUN: $why. ${Abilities.python}", t => (Programs.told(t) :+ "SURE: exact for this program").mkString("\n"))),
     Tool("teach", "Add what `solve` lacks. For a value that follows by a formula give the question alone: a " +
       "calculator for all questions of its kind is written and checked for you. For who is related to whom give " +
       s"examples, ${Abilities.enough} or more, one of them expecting nobody.",
@@ -341,7 +354,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
           Json.obj("type" -> Str("object"))),
         "predicates" -> Json.obj("type" -> Str("object"), "description" ->
           Str("for predicates not known yet, what each means: {\"reports\": \"reports(A, B): A reports to B\"}"))),
-      teach))
+      teach)).map(t => t.copy(call = args =>
+        val said = t.call(args)
+        // a call inside a turn is seen by nobody: how it ended is noted, not what it was about
+        note(s"the model called ${t.name}: ${said.takeWhile(c => c != ':' && c != '\n').take(20)}")
+        said))
 
   /** what an MCP client has besides: a person's side */
   val managing: Vector[Tool] = Vector(
@@ -370,6 +387,16 @@ object Abilities:
         s"${model.field("class").fold("")(say)}; ${held.mkString("; ")}; asked: " +
           model.field("ask").flatMap(_.field("what")).fold("")(say)
       case other => say(other)
+
+  private[abilities] val python = "Only Python with math, itertools and datetime runs here"
+
+  private val relative = weft.graph.Around(("(?:today|tomorrow|yesterday|now|this (?:week|month|year)|сегодня|" +
+    "сегодняшн[а-я]*|завтра|вчера|сейчас|сьогодні|вчора|зараз|dzisiaj|dziś|jutro|wczoraj|teraz)").r,
+    c => !c.isLetterOrDigit, c => !c.isLetterOrDigit)
+  /** a question of dates that counts from today: it says so, or states no full date */
+  private[abilities] def fromToday(text: String): Boolean =
+    relative.in(text.toLowerCase) || !"\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}[./]\\d{4}".r.unanchored
+      .matches(weft.graph.loop.Plain.dates(text))
 
   /** a name is in the text, as it is or, in a language that inflects names, with another ending (Анны, Анна) */
   private[abilities] def says(text: String, name: String): Boolean =

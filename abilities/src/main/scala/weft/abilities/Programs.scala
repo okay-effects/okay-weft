@@ -43,8 +43,8 @@ object Programs:
     "You write one short Python program that computes, from the data in a message, the values that help to answer it. " +
       "It is run, not you: never write a result yourself. Take every number from the message as it is written there, " +
       "with every condition on it (a limit, an exception, a unit). Print each value with its name and unit: " +
-      "print(\"total wait, s:\", total). At most eight prints. No input, no files, no imports but math and " +
-      "itertools. Answer with the program in one ```python block and nothing else. If the message gives nothing to " +
+      "print(\"total wait, s:\", total). At most eight prints. No input, no files, no imports but math, itertools " +
+      "and datetime. Answer with the program in one ```python block and nothing else. If the message gives nothing to " +
       "compute from, answer only: NONE"
 
   /** a program written for a message and run; one that fails is written once more, told why */

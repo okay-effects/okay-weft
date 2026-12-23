@@ -122,7 +122,16 @@ repeated as a fact (33.44 for 29.65).
 - else the model WRITES one short program over the message's data. It is told together with what it printed: the program
   is how the message was understood. Numbers in it that the message does not state are named;
 - "run exactly" is said only where the machine is Python: `Prog.trace` refuses a program where two names hold one list
-  that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong.
+  that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong;
+- `datetime` is in the language (`date`, `datetime`, `timedelta`): a model asked for a date writes it whatever it was
+  told of imports, and six calls failed in a row. Another language's program is refused as no Python.
+
+**Today.** A question of dates that counts from today, or names no full date, is told what day it is by this machine's
+clock, and the answer says so: a model left to itself took a day of its training ("today is June 25, 2025").
+
+**A turn's own calls** (okay-llm `Abled`) end when the same call is made again, after six rounds, or after two minutes. A
+turn that would then end with nothing said is begun once more without the tools: "write a function that adds 45 days" was
+an empty answer after two minutes of trying the function out. How each hidden call ended is in the gateway's log.
 
 Measured on Qwen4-35B, the option held by the grammar, on 105 messages (39 generated tasks, 28 written questions, 38
 about code or with nothing to compute):
@@ -196,7 +205,7 @@ Three tools, however many abilities there are:
   first run it was offered in, where `solve` was called in 1 of 4.
 - `teach {question, examples}`: after a `cannot`. An author model writes the rules; the examples decide.
 
-A person has two more on `/mcp`: `abilities` (what there is, what waits) and `confirm`.
+On `/mcp` there are two more: `abilities` (what there is, what waits) and `suspend`. To confirm is a person's (§4.1).
 
 Rules of the gate, from the measurements of organs.md §15:
 
@@ -235,10 +244,11 @@ wrong twice in the same way: so what passes is provisional and never more.
 **Used** only when it takes the whole message: every number of the message must be an input. "60 km/h for 30 min, then
 stands for 10 min" is refused by distance = speed * time and goes to a program.
 
-**To confirmed: a person**, in a terminal: `okay-mlx taught` lists what waits, `okay-mlx confirm <name>` shows the formula,
+**To confirmed: a person**, in the panel of okay-mlx (its Abilities tab, after Touch ID or the password) or in a
+terminal: `okay-mlx taught` lists what waits, `okay-mlx confirm <name>` shows the formula,
 the inputs and a worked example and asks for the name typed again. Uses without a complaint prove nothing and confirm
 nothing. No model has a tool for it, and words in a message do not count, for a message may hold somebody else's text.
-(An agent with a shell could still run the command: *open*, a panel with a person's session would close it.)
+The name is read from the terminal itself, so a command piped by an agent's shell is refused.
 A result said to be wrong suspends the calculator at once (`suspend`, a tool too): that only takes away.
 
 **Measured** (2026-12-23): of six questions three were made, right all three, and three refused (a value misread each time;

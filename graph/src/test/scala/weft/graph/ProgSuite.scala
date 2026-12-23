@@ -180,3 +180,58 @@ class ProgSuite extends munit.FunSuite:
       "def total(xs): return sum(xs)\nxs=[1,2]\nprint(total(xs))\nys=[5]\nys.append(1)\nprint(ys)" -> "3\n[5, 1]",
       "a=[1]\na+=[2]\nprint(a)" -> "[1, 2]").foreach((p, o) => assertEquals(Prog.trace(p).map(_.printed), Right(o), p))
   }
+
+  // expected: CPython 3's own output
+  test("dates: Python's `datetime` and `calendar`") {
+    Vector(
+      "from datetime import date, timedelta\nd = date(2026, 11, 20) + timedelta(days=45)\nprint(d, " +
+        "d.strftime('%A, %d %B %Y'), d.weekday())" ->
+        "2027-01-04 Monday, 04 January 2027 0",
+      "import datetime\na = datetime.date(2026, 3, 3)\nb = datetime.date(2026, 10, 17)\n" +
+        "print((b - a).days, b - a, a < b, a == b)" ->
+        "228 228 days, 0:00:00 True False",
+      "from datetime import datetime, timedelta\nt = datetime(2026, 12, 23, 22, 30) + timedelta(hours=3, " +
+        "minutes=45)\nprint(t, f'{t:%H:%M}', t.isoformat(), t.date(), [t, t.date()])" ->
+        ("2026-12-24 02:15:00 02:15 2026-12-24T02:15:00 2026-12-24 [datetime.datetime(2026, 12, 24, 2, 15), " +
+        "datetime.date(2026, 12, 24)]"),
+      "from datetime import datetime\na = datetime.strptime('09:15', '%H:%M')\n" +
+        "b = datetime.strptime('17:40', '%H:%M')\nprint(b - a, (b - a).total_seconds() / 3600, " +
+        "(a - b).days, a - b)" ->
+        "8:25:00 8.416666666666666 -1 -1 day, 15:35:00",
+      "import datetime as dt\nd = dt.datetime.strptime('March 5, 2027', '%B %d, %Y').date()\nprint(d, " +
+        "d.replace(day=1), d.isoweekday(), d.toordinal())" ->
+        "2027-03-05 2027-03-01 5 740045",
+      "from datetime import timedelta\nt = sum([timedelta(minutes=50), timedelta(hours=1.5)], " +
+        "timedelta())\nprint(t, t * 3, t / 2, t // timedelta(minutes=7), t / timedelta(hours=1), -t, [t, " +
+        "timedelta(0)], abs(-t))" ->
+        ("2:20:00 7:00:00 1:10:00 20 2.3333333333333335 -1 day, 21:40:00 [datetime.timedelta(seconds=8400), " +
+        "datetime.timedelta(0)] 2:20:00"),
+      "import calendar\nprint(calendar.isleap(2028), calendar.monthrange(2027, 2)[1], " +
+        "calendar.day_name[0], calendar.month_name[12])" ->
+        "True 28 Monday December",
+      "from datetime import date, timedelta\nd = date(2026, 12, 23)\nn = 5\nwhile n > 0:\n" +
+        "    d += timedelta(days=1)\n    if d.weekday() < 5: n -= 1\nprint(d)" ->
+        "2026-12-30",
+      "from datetime import date\nprint(max(date(2026, 1, 2), date(2025, 12, 31)), sorted([date(2026, 2, " +
+        "1), date(2026, 1, 1)]), date.fromisoformat('2026-02-03'))" ->
+        "2026-01-02 [datetime.date(2026, 1, 1), datetime.date(2026, 2, 1)] 2026-02-03",
+      "import math as m, calendar as c\nprint(m.floor(2.5), c.isleap(1900))" ->
+        "2 False",
+      "from datetime import datetime\nprint(datetime(2026, 1, 2, 3, 4, 5, " +
+        "60).strftime('%-d/%-m/%y %I:%M %p %j %a %b'), 'on %s' % datetime(2026, 1, 2))" ->
+        "2/1/26 03:04 AM 002 Fri Jan on 2026-01-02 00:00:00")
+      .foreach((p, o) => assertEquals(Prog.trace(p).map(_.printed), Right(o), p))
+  }
+
+  test("dates: today is this machine's; what is no date is refused; another language is not Python") {
+    val today = java.time.LocalDate.now()
+    val said = Prog.trace("from datetime import date, datetime\nprint(date.today())\nprint(datetime.now().date())")
+      .map(_.printed)
+    assert(Set(today, today.plusDays(-1)).exists(d => said == Right(s"$d\n$d")), said.toString)
+    Vector("from datetime import date\nprint(date(2026, 2, 30))",
+      "from datetime import date\nprint(date(2026, 1, 1) + 5)",
+      "from datetime import date, datetime\nprint(date(2026, 1, 1) < datetime(2026, 1, 1))",
+      "import java.time.LocalDate\nval d = LocalDate.of(2024, 1, 1)\nprintln(d.plusDays(45))", "print(1) print(2)")
+      .foreach(p => assert(Prog.trace(p).isLeft, p))
+    assertEquals(Prog.trace("val d = 1"), Left("invalid syntax at `d`"))
+  }
