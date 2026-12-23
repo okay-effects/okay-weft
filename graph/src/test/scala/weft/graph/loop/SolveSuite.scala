@@ -86,6 +86,66 @@ class SolveSuite extends munit.FunSuite:
     assertEquals(Solve(s).map(_.answer.show), Right("192.168.7.255"))
     assert(Solve(Subnet(Addr(1L), 24, Ask("hosts", AskKind.Typed(Ty.Date)))).isLeft)
 
+  /** a class's answer to a question, a number rounded; none when it is refused */
+  private def of(p: Ask => Problem)(what: String): Option[String] =
+    Solve(p(Ask(what, if what.startsWith("Which") then
+      AskKind.Typed(Ty.Text) else AskKind.Quantity("", 0.01)))).toOption.map(_.answer.show)
+      .map(s => s.toDoubleOption.fold(s)(d => BigDecimal(d).setScale(2, BigDecimal.RoundingMode.HALF_UP).toString))
+
+  test("a growth: the increase, the yearly rate and the whole percent are three questions"):
+    val g = of(Growth(100, 121, 2, _))
+    assertEquals(g("the total absolute increase over the period"), Some("21.00"))
+    assertEquals(g("the total increase, at a constant yearly rate"), Some("21.00"))
+    assertEquals(g("the yearly percentage increase"), Some("10.00"))
+    assertEquals(g("the yearly rate of increase"), Some("10.00"))
+    assertEquals(g("the total growth in percent"), Some("21.00"))
+
+  test("an order policy: of a quantity and its cost, the one named first is asked"):
+    val e = of(Eoq(1000, 10, 2, _))
+    assertEquals(e("the order quantity that minimizes the total cost"), Some("100.00"))
+    assertEquals(e("How many units to order for minimum cost?"), Some("100.00"))
+    assertEquals(e("the total cost at the economic order quantity"), Some("200.00"))
+    assertEquals(e("How many orders a year?"), Some("10.00"))
+
+  test("a price change: percent, money and units are not taken for each other"):
+    val e = of(Elasticity(-2, 20, 18, 200, _))
+    assertEquals(e("the percent change in revenue"), Some("8.00"))
+    assertEquals(e("the new revenue"), Some("4320.00"))
+    assertEquals(e("the new quantity"), Some("240.00"))
+    assertEquals(e("the percent change in quantity demanded"), Some("20.00"))
+    assertEquals(e("the new quantity after the price falls by 10 percent"), Some("240.00"))
+    assertEquals(e("the new revenue after the price falls by 10 percent"), Some("4320.00"))
+    assertEquals(e("the change in revenue"), None)
+
+  test("a market: the price of buyers, of sellers, neither when both are named"):
+    val m = of(Equilibrium(136, 2, 13, 1, 5, _))
+    assertEquals(m("the equilibrium price paid by buyers"), Some("42.67"))
+    assertEquals(m("the price sellers receive"), Some("37.67"))
+    assertEquals(m("the gap of the buyers' price and the sellers' price"), None)
+
+  test("a deposit: real value, real rate, nominal value; break-even in units or money"):
+    val r = of(RealValue(5000, 0.09, 0.04, 4, _))
+    assertEquals(r("worth after 4 years in purchasing power of today's money"), Some("6033.13"))
+    assertEquals(r("the nominal worth after 4 years"), Some("7057.91"))
+    assertEquals(r("what the real rate is worth"), Some("4.81"))
+    val b = of(Breakeven(25, 10, 9000, 0, 0, _))
+    assertEquals(b("How many units must be sold for the revenue to cover the costs?"), Some("600.00"))
+    assertEquals((b("units to break even"), b("the break-even revenue")), (Some("600.00"), Some("15000.00")))
+
+  test("a table: a slice by a value alone, averages, and what a slice cannot tell is refused"):
+    val rows = List(("North", "C", 10), ("North", "B", 50), ("South", "C", 40), ("South", "C", 10), ("South", "A", 5))
+    val t = of(Table(List(Column("region"), Column("product"), Column("amount", Ty.Int)),
+      rows.map((r, p, n) => List(Val.VText(r), Val.VText(p), Val.int(n))), _))
+    assertEquals(t("the total amount"), Some("115.00"))
+    assertEquals(t("the total of C"), Some("60.00"))
+    assertEquals(t("the total amount of product C"), Some("60.00"))
+    assertEquals(t("Which region has the largest total amount?"), Some("North"))
+    assertEquals(t("Which region has the highest average amount?"), Some("North"))
+    assertEquals(t("Which region has the smallest average amount?"), Some("South"))
+    assertEquals(t("the total amount in the region with the largest total"), Some("60.00"))
+    for what <- List("the total of amounts over 20", "the total of A and C", "the total without product C",
+        "Which region has the most sales, by number of rows?") do assertEquals(t(what), None, what)
+
   test("a class with no solver says so"):
     assert(Solve(Table(Nil, Nil, ask)).isLeft)
 

@@ -17,8 +17,10 @@ object Calculator:
     Calculator("run-program", "run a program whose code is in the message: what it prints, returns, how often a line " +
       "runs", List("program")),
     of("circuit", "currents, voltages, power in a circuit of resistors and sources with given values"),
-    of("beam", "deflection or stress of a simply supported beam with given load and section"),
-    of("projectile", "height, range or time of a body thrown with given speed and angle"),
+    of("beam", "deflection or stress of a loaded beam on two supports with given load and section"),
+    // as "projectile" it lost a thrown ball to "beam" now and then
+    Calculator("thrown-ball", "height, range or time of flight of a ball or another body thrown at a given speed and " +
+      "angle", List("projectile")),
     of("reaction", "masses or moles in a chemical reaction with given amounts"),
     of("genetics", "chance of offspring with a phenotype from given parents"),
     of("memory-hierarchy", "average access time of caches with given hit rates and times"),
@@ -29,11 +31,17 @@ object Calculator:
     of("grid-paths", "how many paths cross a given grid with blocked cells"),
     of("scheduling", "the shortest time for given jobs with durations and order on given workers"),
     of("loan", "what is still owed on a loan with given sum, rate and monthly payment"),
-    Calculator("business", "net present value, real value, growth rate, order quantity, break-even, elasticity or " +
-      "market equilibrium from given numbers",
-      List("npv", "real-value", "growth", "eoq", "breakeven", "elasticity", "equilibrium")),
+    // each by its own name: seven behind one word, "business", were passed over for "arithmetic" (15 tasks of 21)
+    of("npv", "net present value of an outlay and yearly returns at a given discount rate"),
+    of("real-value", "what a deposit is worth after inflation, or its real rate"),
+    of("growth", "yearly growth rate, total increase or doubling time of a quantity that grew over given years"),
+    of("eoq", "the order quantity of least cost, or that cost, from demand, order cost and holding cost"),
+    of("breakeven", "units to sell to break even or to reach a given profit"),
+    of("elasticity", "how quantity or revenue changes with a price, from a given price elasticity"),
+    of("equilibrium", "price, quantity or tax revenue where given demand and supply meet"),
     of("stats", "mean, median or spread of given numbers"),
-    of("table", "a value from the rows of a table that is in the message"),
+    of("table", "a total, average, count or the group with the largest total, over records or table rows that are in " +
+      "the message"),
     of("assignment", "who has what, from given clues, one to one"),
     of("statements", "who tells the truth and who lies, from what they are quoted to say"))
 

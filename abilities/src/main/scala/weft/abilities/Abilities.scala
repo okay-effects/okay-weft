@@ -28,7 +28,12 @@ final class Prose(run: String => Json) extends Ability:
         // cache was once "exact" and wrong. So how the task was understood is shown, and the answer is exact for that
         Reply.Answered(r.field("model").fold("")(Abilities.shown), because.filterNot(_.matches("h\\d+")), words(a),
           Sure.Read)
-      case None => Reply.Cannot(r.field("exit").orElse(r.field("state")).fold("no answer")(words))
+      case None => r.field("exit").orElse(r.field("state")).fold("no answer")(words) match
+        // solved, and more than one answer fits: that IS the answer. Told as a finding, or left to a program, the model
+        // still named one of them
+        case why if why.endsWith(Solve.undecided) => Reply.Answered(r.field("model").fold("")(Abilities.shown),
+          Vector("solved exactly: there is no single answer"), why, Sure.Read)
+        case why => Reply.Cannot(why)
 
 /** A DOMAIN OF ORGANS AS AN ABILITY: facts as data, the meaning CHOSEN among the domain's relations, the answer
  * datalog's */
@@ -132,11 +137,6 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
-      // solved, and more than one answer fits: a program would print one of them, and the model believed it
-      case Reply.Cannot(why) if why.endsWith(Solve.undecided) =>
-        Reply.Partly("the task was solved exactly and has no single answer",
-          Vector(s"RESULT: $why", "Say so and name them all; do not pick one, whatever form of answer is asked for."),
-          Sure.Read)
       // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty => Programs.written(task.text, models.write)
           .map(p => if by.classes.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))

@@ -376,10 +376,19 @@ object Solve:
     def cell(r: List[Val], i: Int): String = r(i) match { case Val.VText(x) => x; case v => v.show }
     if t.rows.exists(_.size != t.columns.size) then return left("a row has not one cell per column")
     // a slice: a text column's name followed by one of its values ("product C")
-    val filters = texts.flatMap { (c, i) =>
+    val named = texts.flatMap { (c, i) =>
       t.rows.map(cell(_, i)).distinct.filter(v => weft.graph.Around.word(
           Vector(c.name, v).map(x => java.util.regex.Pattern.quote(x.toLowerCase)).mkString(raw"\s+")).in(low))
         .map(v => i -> v) }
+    // or the value alone, in its own letters ("the total of C"): it was passed over, and the total was of all rows
+    val alone = texts.filterNot(c => named.exists(_._1 == c._2)).flatMap { (_, i) =>
+      t.rows.map(cell(_, i)).distinct.filter(v => v.nonEmpty && !t.ask.what.startsWith(v + " ") &&
+        weft.graph.Around.word(java.util.regex.Pattern.quote(v)).in(t.ask.what)).map(v => i -> v) }
+    val filters = named ++ alone
+    if filters.map(_._1).distinct.size != filters.size then return left("the question names two values of one column")
+    // a condition no slice holds: an answer over all the rows would be another question's
+    raw"\b(over|above|below|under|than|at least|at most|between|except|excluding|without|single|not)\b".r
+      .findFirstIn(low).foreach(w => return left(s"the question has a condition ('$w') a slice of rows cannot tell"))
     val rowsFiltered = t.rows.filter(r => filters.forall((i, v) => cell(r, i) == v))
     val groupCol = texts.find(c => word(c._1.name) && !filters.exists(_._1 == c._2))
     def value(r: List[Val]): BigDecimal = r(measure._2).number.map(_.toBigDecimal).getOrElse(BigDecimal(0))
@@ -387,7 +396,11 @@ object Solve:
     val ranking = raw"\b(largest|biggest|highest|most|greatest|maximum|max|smallest|lowest|least|minimum|min|fewest)\b".r.findFirstIn(low)
     val wantsSmall = ranking.exists(w => Set("smallest", "lowest", "least", "minimum", "min", "fewest")(w))
     def topGroup(rows: List[List[Val]], gi: Int): Either[String, String] =
-      val sums = rows.groupBy(cell(_, gi)).view.mapValues(_.map(value).sum).toList
+      val average = low.contains("average") || word("mean")
+      if low.contains("how many") || word("count") || low.contains("number of") || low.contains("often") then
+        return Left("groups are ranked by a total or an average, not by a count")
+      val sums = rows.groupBy(cell(_, gi)).view.mapValues(rs =>
+        if average then rs.map(value).sum / rs.size else rs.map(value).sum).toList
       if sums.isEmpty then return Left("no rows")
       val best = if wantsSmall then sums.minBy(_._2)._2 else sums.maxBy(_._2)._2
       sums.filter(_._2 == best) match
@@ -421,6 +434,7 @@ object Solve:
     else ask.kind match
       case AskKind.Typed(Ty.Pct) => Right(Solution(Val.VPct(okay.calc.Rational.of(BigDecimal(d / 100).round(new java.math.MathContext(9)))), why.toList))
       case _ => Right(Solution(dnum(d, ask), why.toList))
+  private def percent(ask: Ask): Boolean = has(ask, "percent", "%") || ask.kind == AskKind.Typed(Ty.Pct)
   private def has(ask: Ask, words: String*): Boolean = words.exists(ask.what.toLowerCase.contains)
   private def one(d: Double, ask: Ask, why: String*): Either[String, Solution] =
     if d.isNaN || d.isInfinite then left("the formula has no value for these numbers") else Right(Solution(dnum(d, ask), why.toList))
@@ -437,26 +451,40 @@ object Solve:
     val nominal = r.principal * Math.pow(1 + r.nominalRate, r.years)
     val real = nominal / Math.pow(1 + r.inflation, r.years)
     val realRate = (1 + r.nominalRate) / (1 + r.inflation) - 1
-    if has(r.ask, "purchasing power", "today's money", "real value", "worth") then one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
-    else if has(r.ask, "real rate", "real interest") then pct(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
-    else if has(r.ask, "nominal") then one(nominal, r.ask, s"nominal value after ${r.years} years = $nominal")
+    if has(r.ask, "real rate", "real interest", "real yearly", "real annual") then
+      pct(realRate * 100, r.ask, s"real rate = (1 + nominal) / (1 + inflation) - 1 = $realRate")
+    else if has(r.ask, "nominal") && !has(r.ask, "purchasing", "today", "real") then
+      one(nominal, r.ask, s"nominal value after ${r.years} years = $nominal")
+    else if has(r.ask, "purchasing power", "today's money", "real value", "worth") then
+      one(real, r.ask, s"nominal after ${r.years} years $nominal, deflated by (1 + inflation)^years = $real")
     else left(s"cannot tell what '${r.ask.what}' asks of a deposit")
 
   private def growth(g: Growth): Either[String, Solution] =
     if g.start <= 0 || g.end <= 0 || g.years <= 0 then return left("start, end and years must be positive")
     val rate = Math.pow(g.end / g.start, 1 / g.years) - 1
+    val whole = has(g.ask, "total", "overall", "absolute", "whole")
     if has(g.ask, "double", "doubl") then one(Math.log(2) / Math.log(1 + rate), g.ask, s"yearly rate $rate; years to double = ln 2 / ln(1 + rate)")
-    else if has(g.ask, "absolute", "increase", "difference") then one(g.end - g.start, g.ask, s"end - start = ${g.end - g.start}")
-    else if has(g.ask, "total growth", "total percent") then pct((g.end / g.start - 1) * 100, g.ask, "total growth in percent")
-    else if has(g.ask, "growth rate", "cagr", "rate") then pct(rate * 100, g.ask, s"CAGR = (end/start)^(1/years) - 1 = $rate (asked in percent)")
+    else if has(g.ask, "increase", "difference", "absolute") && !percent(g.ask) && (whole ||
+      !has(g.ask, "rate", "yearly", "annual", "per year", "a year", "each year")) then
+        one(g.end - g.start, g.ask, s"end - start = ${g.end - g.start}")
+    else if whole && (percent(g.ask) || has(g.ask, "growth")) then
+      pct((g.end / g.start - 1) * 100, g.ask, "total growth in percent")
+    else if has(g.ask, "growth rate", "cagr", "rate", "yearly", "annual", "per year", "a year", "each year") then
+      pct(rate * 100, g.ask, s"CAGR = (end/start)^(1/years) - 1 = $rate (asked in percent)")
     else left(s"cannot tell what '${g.ask.what}' asks of a growth")
 
   private def eoq(e: Eoq): Either[String, Solution] =
     if e.demand <= 0 || e.orderCost <= 0 || e.holdingCost <= 0 then return left("demand and costs must be positive")
     val q = Math.sqrt(2 * e.demand * e.orderCost / e.holdingCost)
     val total = e.demand / q * e.orderCost + q / 2 * e.holdingCost
-    if has(e.ask, "total", "minimum", "cost") then one(total, e.ask, s"Q* = $q; ordering + holding at Q* = $total")
-    else if has(e.ask, "order quantity", "eoq", "units", "how many") then one(q, e.ask, s"Q* = sqrt(2 D S / H) = $q")
+    // "the quantity that minimises the cost" and "the cost at that quantity" name both: the first named is asked
+    val low = e.ask.what.toLowerCase
+    def first(words: String*) = words.map(low.indexOf).filter(_ >= 0).minOption.getOrElse(Int.MaxValue)
+    val (cost, units) = (first("cost"), first("quantity", "eoq", "units", "how many", "size"))
+    if has(e.ask, "number of orders", "how many orders", "orders per", "orders a year", "orders each") then
+      one(e.demand / q, e.ask, s"Q* = $q; orders a year = demand / Q*")
+    else if cost < units then one(total, e.ask, s"Q* = $q; ordering + holding at Q* = $total")
+    else if units < Int.MaxValue then one(q, e.ask, s"Q* = sqrt(2 D S / H) = $q")
     else left(s"cannot tell what '${e.ask.what}' asks of an order policy")
 
   private def breakeven(b: Breakeven): Either[String, Solution] =
@@ -464,14 +492,28 @@ object Solve:
     if margin <= 0 then return left("the price does not cover the variable cost")
     if b.taxRate < 0 || b.taxRate >= 1 then return left("a tax rate is a fraction below 1")
     val pretax = b.targetProfit / (1 - b.taxRate)
-    one((b.fixedCosts + pretax) / margin, b.ask, s"units = (fixed + target / (1 - tax)) / (price - variable) = ${(b.fixedCosts + pretax) / margin}")
+    val units = (b.fixedCosts + pretax) / margin
+    if has(b.ask, "revenue", "sales value", "turnover") && !has(b.ask, "units", "how many") then
+      one(units * b.price, b.ask, s"$units units")
+    else one(units, b.ask,
+      s"units = (fixed + target / (1 - tax)) / (price - variable) = ${(b.fixedCosts + pretax) / margin}")
 
   private def elasticity(e: Elasticity): Either[String, Solution] =
     if e.oldPrice == 0 then return left("the old price is zero")
     val dp = (e.newPrice - e.oldPrice) / e.oldPrice
     val q1 = e.quantity * (1 + e.elasticity * dp)
     val rev = (e.newPrice * q1) / (e.oldPrice * e.quantity) - 1
-    if has(e.ask, "revenue") then pct(rev * 100, e.ask, s"quantity $q1; revenue changes by ${rev * 100} percent")
+    val change = percent(e.ask) || has(e.ask, "change")
+    if has(e.ask, "new quantity") then one(q1, e.ask, s"quantity = q0 (1 + elasticity * change of price) = $q1")
+    else if has(e.ask, "revenue") && (!change || has(e.ask, "new revenue")) then
+      one(e.newPrice * q1, e.ask, s"revenue = ${e.newPrice} * $q1")
+    else if has(e.ask, "quantity", "demand") && !has(e.ask, "revenue") && percent(e.ask) then
+      pct(e.elasticity * dp * 100, e.ask, "percent change of quantity = elasticity * percent change of price")
+    else if has(e.ask, "quantity") && !has(e.ask, "revenue") && change then
+      left("a change of the quantity in units or in percent: the question does not say which")
+    else if has(e.ask, "revenue") && !percent(e.ask) then
+      left("a change of revenue in money or in percent: the question does not say which")
+    else if has(e.ask, "revenue") then pct(rev * 100, e.ask, s"quantity $q1; revenue changes by ${rev * 100} percent")
     else if has(e.ask, "quantity") then one(q1, e.ask, s"quantity = q0 (1 + elasticity * percent change of price) = $q1")
     else left(s"cannot tell what '${e.ask.what}' asks of a demand")
 
@@ -503,7 +545,11 @@ object Solve:
     val buyers = sellers + e.tax
     val qty = e.supplyIntercept + e.supplySlope * sellers
     val low = e.ask.what.toLowerCase
-    if low.contains("quantity") then one(qty, e.ask, s"sellers receive $sellers, buyers pay $buyers, quantity $qty")
+    if low.contains("tax revenue") then one(e.tax * qty, e.ask, s"tax revenue = tax * quantity $qty")
+    else if low.contains("quantity") then
+      one(qty, e.ask, s"sellers receive $sellers, buyers pay $buyers, quantity $qty")
+    else if low.contains("price") && low.contains("buyer") && low.contains("seller") then
+      left("the question names the buyers' price and the sellers': which one is asked?")
     else if low.contains("price") && (low.contains("seller") || low.contains("receive")) then one(sellers, e.ask, s"sellers receive $sellers")
     else if low.contains("price") then one(buyers, e.ask, s"buyers pay $buyers (sellers receive $sellers)")
     else if low.contains("tax") && (low.contains("revenue") || low.contains("total")) then one(e.tax * qty, e.ask, s"tax revenue = tax * quantity")

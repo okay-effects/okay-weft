@@ -174,12 +174,13 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(Programs.numbers("a loan of 12000 at 0.06 or 6.0% for 2.5 years").subsetOf(stated), stated)
     assert(!Programs.numbers("13000").subsetOf(stated))
 
-  test("a task with two answers: both are the result, no program is asked for one"):
+  test("a task with two answers: that is the answer, and the model is not left to pick one"):
     val a = abilities("```python\nprint('nurse')\n```",
-      s"""{"exit":"the facts allow nurse, pilot: ${weft.graph.loop.Solve.undecided}"}""")
+      s"""{"exit":"the facts allow nurse, pilot: ${weft.graph.loop.Solve.undecided}",""" +
+        """"model":{"class":"assignment","people":["Ann","Bob"]}}""")
     a.look("solve this") match
-      case Seen.Findings(t) =>
-        assert(t.contains("RESULT: the facts allow nurse, pilot") && !t.contains("PRINTED"), t)
+      case Seen.Answer(t) =>
+        assert(t.contains("ANSWER: the facts allow nurse, pilot") && t.contains("UNDERSTOOD: assignment"), t)
       case other => fail(other.toString)
 
   test("compute runs the model's own program, or says why not"):

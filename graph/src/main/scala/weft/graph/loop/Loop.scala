@@ -123,7 +123,7 @@ object Loop:
             analysis match
               case Analysis.Answer(v, because) =>
                 finish(store, id, Result.Answered(v, because, n), if exact.isRight then "solver" else "model", Some(p))
-              case Analysis.Exit(r) => finish(store, id, Result.Exited(r, n))
+              case Analysis.Exit(r) => finish(store, id, Result.Exited(r, n), of = Some(p))
               case Analysis.Diagnose(summary, causes) =>
                 if n >= maxCycles || causes.isEmpty then finish(store, id, Result.Exited(summary, n))
                 else causes.iterator.flatMap(c => host.amend(p, c).map(a => (a, s"$dir/analysis.json#$c"))).nextOption() match
@@ -163,5 +163,6 @@ object Loop:
     store.write(s"$id/result.json", (r match
       case Result.Answered(v, b, n) => obj(Vector("answer" -> str(v.toString), "because" -> arr(b.map(str)*),
         "by" -> str(by), "cycles" -> num(n)) ++ of.map(p => "model" -> ModelJson.encode(p))*)
-      case Result.Exited(why, n) => obj("exit" -> str(why), "cycles" -> num(n))).render)
+      case Result.Exited(why, n) =>
+        obj(Vector("exit" -> str(why), "cycles" -> num(n)) ++ of.map(p => "model" -> ModelJson.encode(p))*)).render)
     r
