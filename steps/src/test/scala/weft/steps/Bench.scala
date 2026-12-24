@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import okay.effects.json.Json
 
 /** A MEASURE, not a test: prose tasks made for this file, the answer of each by brute force here, never shown to the
- * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [names…]"`; plain: the model alone, asked for the
+ * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from "nineteen" on; plain: the model alone, asked for the
  * numbers */
 object Bench:
   /** `answers`: every answer, each its numbers in the order asked */
@@ -110,6 +110,70 @@ object Bench:
       "The difference of the squares of two positive integers is 45. What are the larger and the smaller? Give every " +
         "possibility.",
       () => for a <- r(1, 100); b <- r(1, a) if a * a - b * b == 45 yield List(a, b)
+    ),
+    // harder: many answers, or a tempting wrong one
+    Case(
+      "nineteen",
+      "A three-digit number is 19 times the sum of its digits, and its digits are all different. What are its " +
+        "hundreds, tens and units digits? Give every possibility.",
+      () =>
+        for
+          h <- r(1, 9); t <- r(0, 9); u <- r(0, 9)
+          if 100 * h + 10 * t + u == 19 * (h + t + u) && h != t && t != u && h != u
+        yield List(h, t, u)
+    ),
+    Case(
+      "crates",
+      "A lorry carries crates of 17 kg and crates of 23 kg, 1000 kg in all exactly. How many of each does it carry? " +
+        "Give every possibility: first the crates of 17 kg, then those of 23 kg.",
+      () => for a <- r(0, 60); b <- r(0, 60) if 17 * a + 23 * b == 1000 yield List(a, b)
+    ),
+    Case(
+      "stamps",
+      "Stamps are sold at 7, 12 and 17 cents. A letter needs exactly 163 cents of stamps. What is the smallest number " +
+        "of stamps that can be put on it?",
+      () =>
+        val n = for a <- r(0, 23); b <- r(0, 13); c <- r(0, 9) if 7 * a + 12 * b + 17 * c == 163 yield a + b + c
+        List(List(n.min))
+    ),
+    Case(
+      "products",
+      "Two positive integers, the first smaller than the second: their product added to their sum gives 71, and their " +
+        "product multiplied by their sum gives 880. What are they?",
+      () => for a <- r(1, 80); b <- r(a + 1, 80) if a * b + a + b == 71 && a * b * (a + b) == 880 yield List(a, b)
+    ),
+    Case(
+      "sumsquares",
+      "The squares of two positive integers add up to 325, and the first is smaller than the second. What are the two " +
+        "numbers? Give every possibility.",
+      () => for a <- r(1, 18); b <- r(a + 1, 18) if a * a + b * b == 325 yield List(a, b)
+    ),
+    Case(
+      "workshop",
+      "A workshop makes chairs, desks and lamps. A chair takes 3 hours, 4 boards and 1 bolt; a desk 7 hours, 9 boards " +
+        "and 5 bolts; a lamp 2 hours, 1 board and 4 bolts. There are 40 hours, 47 boards and 31 bolts. A chair brings " +
+        "11 euro, a desk 27 and a lamp 8. What is the largest number of euro it can earn?",
+      () =>
+        val earned =
+          for
+            c <- r(0, 13); d <- r(0, 5); l <- r(0, 7)
+            if 3 * c + 7 * d + 2 * l <= 40 && 4 * c + 9 * d + l <= 47 && c + 5 * d + 4 * l <= 31
+          yield 11 * c + 27 * d + 8 * l
+        List(List(earned.max))
+    ),
+    Case(
+      "parity",
+      "Fifteen boxes hold 3, 5 or 7 balls each, and there are 60 balls in all. How many boxes of 3, of 5 and of 7 are " +
+        "there? Give every possibility.",
+      () =>
+        for a <- r(0, 15); b <- r(0, 15); c <- r(0, 15) if a + b + c == 15 && 3 * a + 5 * b + 7 * c == 60
+        yield List(a, b, c)
+    ),
+    Case(
+      "soldiers",
+      "A company has between 200 and 900 soldiers. In rows of 9, 4 are left over; in rows of 10, 7 are left over; in " +
+        "rows of 4, 1 is left over. How many soldiers are there? Give every possibility.",
+      () => r(200, 900).filter(n => n % 9 == 4 && n % 10 == 7 && n % 4 == 1).map(List(_))
     )
   )
 
@@ -136,14 +200,19 @@ object Bench:
     println(reply.takeRight(400))
     raw"ANSWERS:[\s*]*(\[.*\])".r.findAllMatchIn(reply).toList.lastOption
       .flatMap(m => scala.util.Try(Json.fromText(m.group(1))).toOption).collect { case Json.Arr(xs) =>
-        xs.collect { case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList }.toSet
+        // one number asked: [18] is what [[18]] is
+        xs.collect {
+          case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList
+          case Json.Num(n) => List(n.toInt)
+        }.toSet
       }
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
-    val names = args.filterNot(_ == "plain").toSet
+    val names = args.filterNot(a => a == "plain" || a == "hard").toSet
     var right, wrong, none = 0
-    for c <- cases if names.isEmpty || names(c.name) do
+    val from = if args.contains("hard") then cases.dropWhile(_.name != "nineteen") else cases
+    for c <- from if names.isEmpty || names(c.name) do
       val want = c.answers().toSet
       val tokens = AtomicInteger(0)
       val t0 = System.nanoTime()

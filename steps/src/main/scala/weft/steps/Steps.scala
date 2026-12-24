@@ -111,7 +111,10 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       if left <= 0 then Run(Outcome.GaveUp(s.frames.last.facts.reverse.map(f => show(f.thm.concl))), s.turns.reverse)
       else
         val (move, why) = next(view(s, left))
-        val (after1, verdict) = step(s, move)
+        val (after1, verdict) =
+          if refused(s, move) then
+            (Right(s), Verdict.Unfit("this very step was refused already and nothing new is known: take another way"))
+          else step(s, move)
         val turn = Turn(move, why, verdict)
         heard(turn)
         after1 match
@@ -120,6 +123,12 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1)) match
       case Left(end) => Run(end, Nil)
       case Right(s) => go(s, budget)
+
+  /** the move was made since the last thing learnt, and came to nothing */
+  private def refused(s: State, m: Move): Boolean =
+    s.turns.takeWhile(_.verdict match
+      case Verdict.Proved(_) | Verdict.Opened(_) => false
+      case _ => true).exists(_.move == m)
 
   private type Next = (Either[Outcome, State], Verdict)
 

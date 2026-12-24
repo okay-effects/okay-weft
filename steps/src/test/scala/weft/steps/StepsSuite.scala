@@ -25,6 +25,9 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x is even"), Right("(x mod 2) = 0"))
     assertEquals(s("x/2 + y/3 = 5"), Right("3*x + 2*y = 30"))
     assertEquals(s("x is an integer and x > 1"), Right("0 = 0 and 1 < x"))
+    assertEquals(s("x >= 1; x, y are non-negative integers"), Right("1 <= x and (0 <= x and (0 <= y and (0 = 0 and 0 = 0)))"))
+    assertEquals(s("x and y are different"), Right("x != y"))
+    assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
     assert(s("1/x = 2").left.exists(_.contains("division by an unknown")))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
@@ -83,6 +86,31 @@ class StepsSuite extends munit.FunSuite:
     )
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
     assert(verdicts(r).mkString.contains("no branch is open now"), verdicts(r))
+
+  test("a product that is zero has a factor that is; a step refused is not judged twice"):
+    val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a >= 1 and b >= 1", "a*b = 84", "2*a + 2*b = 38", "a >= b")
+    val r = play(
+      t,
+      Move.Claim("a + b = 19"),
+      Move.Claim("a*(19 - a) = 84"),
+      Move.Claim("a^2 - 19*a + 84 = 0"),
+      Move.Claim("(a - 7)*(a - 12) = 0"),
+      Move.Claim("a = 7"),
+      Move.Claim("a = 7"),
+      Move.Cases("a - 7 = 0 or a - 12 = 0"),
+      Move.Answer("a = 12 and b = 7"),
+      Move.Answer("a = 12 and b = 7")
+    )
+    assert(verdicts(r)(4).isInstanceOf[Verdict.NotSo], verdicts(r)(4))
+    assert(verdicts(r)(5).isInstanceOf[Verdict.Unfit], verdicts(r)(5))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+
+  test("disjunctions nested to the left: claimed, and gone through as cases"):
+    val t = task(ints("x", "y"), Ask.Find(List("x")), "0 <= x <= 2", "x != 0", "y = x")
+    val r = play(t, Move.Claim("(x <= 1 and y = 0) -> x = 0"), Move.Cases("(x = 0 or x = 1) or x = 2"),
+      Move.Conclude("x = 1"), Move.Conclude("x = 2"), Move.Answer("x = 1 or x = 2"))
+    assert(verdicts(r)(0).isInstanceOf[Verdict.Proved], verdicts(r)(0))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
   test("a product of unknowns: found and proved, and in bounded time"):
     val t = task(ints("n", "m"), Ask.Find(List("n")), "n * m = 182", "m = n + 1", "n >= 1", "m >= 1")

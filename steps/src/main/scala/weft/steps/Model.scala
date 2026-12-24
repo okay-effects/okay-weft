@@ -90,7 +90,8 @@ object Model:
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->". Only the unknowns' names, numbers, + - * ( ) and division by
-a number. No division by an unknown (multiply it out), no functions, no words."""
+a number. No division by an unknown (multiply it out), no functions, no words, no new names: not "n = 7*k + 2 for some
+k" but n mod 7 = 2."""
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
@@ -98,8 +99,9 @@ a number. No division by an unknown (multiply it out), no functions, no words.""
   (a count of things is) or a real number.
 - givens: one condition for each thing the text says, with the exact words of the text it comes from (copied, not
   changed), and the statement. Also what the words imply: a count is not negative, a digit is from 0 to 9, a leading
-  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply.
-- ask: "find" (says: the names asked, separated by commas), "prove" or "decide" (says: the statement; decide: a
+  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply. A quote with no condition of
+  its own is left out; no remarks in a statement.
+- ask: "find" (says: only the names asked, separated by commas: a, b), "prove" or "decide" (says: the statement; decide: a
   yes-or-no question), "max" or "min" (says: the expression).
 $language"""
 
@@ -149,7 +151,7 @@ $language"""
       l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")),
       l("givens").map(g => Given(s(g, "quote"), s(g, "says"))),
       s(a, "kind") match
-        case "find" => Ask.Find(says.split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
+        case "find" => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
         case "prove" => Ask.Prove(says)
         case "decide" => Ask.Decide(says)
         case "max" => Ask.Max(says)

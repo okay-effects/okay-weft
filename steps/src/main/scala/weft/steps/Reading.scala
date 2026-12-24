@@ -17,7 +17,8 @@ object Reading:
   def faults(t: Task): List[String] =
     val prose = plain(t.text)
     val unquoted = t.givens.filterNot(g => plain(g.quote).nonEmpty && prose.contains(plain(g.quote)))
-      .map(g => s"the quote \"${g.quote}\" is not in the task's text: quote its exact words")
+      .map(g => s"the quote \"${g.quote}\" is not in the task's text: quote its exact words " +
+        "(for a condition only implied, the words that imply it)")
     val used = (t.givens.map(_.quote) :+ (t.ask match
       case Ask.Find(ns) => ""
       case Ask.Prove(s) => s

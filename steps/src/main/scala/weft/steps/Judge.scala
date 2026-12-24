@@ -1,6 +1,6 @@
 package weft.steps
 
-import okay.proof.{Formula, Kernel, Lemmas, Linarith, Linear, Rule, Sort, Term, Theory}
+import okay.proof.{Fns, Formula, Kernel, Lemmas, Linarith, Linear, Rule, Sort, Term, Theory}
 import okay.proof.Formula.*
 import okay.proof.Kernel.Thm
 import okay.proof.Term.{D, I, V}
@@ -30,11 +30,17 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     val target = ends.map(_.concl).filter(_ != False).distinct match
       case Nil => False
       case cs => cs.reduceRight(Or(_, _))
-    def go(t: Thm, es: List[Thm]): Thm = (t.concl, es) match
-      case (Or(_, b), e :: rest) if rest.nonEmpty => get(Rule.OrE(t, into(e, target), go(assume(b), rest)))
-      case (_, List(e)) => cut(e, t, target)
+    // along the disjunction as it is nested, an end for each leaf, from the left
+    def go(t: Thm, es: List[Thm]): (Thm, List[Thm]) = (t.concl, es) match
+      case (Or(a, b), _) =>
+        val (x, more) = go(assume(a), es)
+        val (y, rest) = go(assume(b), more)
+        (get(Rule.OrE(t, x, y)), rest)
+      case (_, e :: rest) => (cut(e, t, target), rest)
       case _ => throw Refused("as many ends as cases")
-    go(cases, ends)
+    go(cases, ends) match
+      case (t, Nil) => t
+      case _ => throw Refused("as many ends as cases")
 
   /** the one case not refuted holds */
   def onlyLeft(cases: Thm, ends: List[Thm], survivor: Int): Thm =
@@ -60,9 +66,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     else if t.concl == False then get(Rule.FalseE(t, target))
     else
       target match
-        case Or(a, b) if t.concl == a => get(Rule.OrI1(t, b))
+        case Or(a, b) if within(t.concl, a) => get(Rule.OrI1(into(t, a), b))
         case Or(a, b) => get(Rule.OrI2(a, into(t, b)))
         case _ => throw Refused(s"${t.concl} is not of $target")
+
+  private def within(f: Formula, of: Formula): Boolean = f == of || (of match
+    case Or(a, b) => within(f, a) || within(f, b)
+    case _ => false)
 
   private final class Search(until: Long):
     private var left = splits
@@ -76,7 +86,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
         case And(a, b) => for x <- goal(a, known); y <- goal(b, known) yield get(Rule.AndI(x, y))
         case _: Or => cover(g, Statement.options(g), known)
         case Not(f) => falsum(assume(f) :: known).map(e => get(Rule.NotI(f, e)))
-        case _ => direct(g, known).orElse(
+        case _ => (if known.exists(nonlinear) || nonlinear(g) then direct(g, Nil) else direct(g, known)).orElse(
             falsum(assume(Not(g)) :: known).map(e => get(Rule.Classic(get(Rule.NotI(Not(g), e)))))
           ))
 
@@ -94,11 +104,29 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       Linarith.decide(kernel, g, Nil, known.filter(t => Linear.comparison(t.concl).isDefined)).toOption.flatten
 
     private val absurd = Map(Sort.Int -> Lt(I(1), I(0)), Sort.Dec -> Lt(D(1), D(0)))
-    private def numbers(known: List[Thm]): Option[Thm] =
-      val cs = known.filter(t => Linear.comparison(t.concl).isDefined)
+    private def refuted(cs: List[Thm]): Option[Thm] =
+      tick()
       cs.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap { s =>
         direct(absurd(s), cs).map(t => get(Rule.NotE(get(Rule.Compute(Not(absurd(s)))), t)))
       }
+
+    /** the comparisons, each polynomial once */
+    private def comparisons(known: List[Thm]): List[Thm] =
+      known.flatMap(t => Linear.comparison(t.concl).map((l, k, _) => (l, k) -> t)).distinctBy(_._1).map(_._2)
+
+    /** a contradiction of the numbers, soon or not at all: the linear ones together; then each with a product, beside
+     * the linear ones of its own unknowns — products of many premises grow without end, of these few do not */
+    private def numbers(known: List[Thm]): Option[Thm] =
+      val (products, linear) = comparisons(known).partition(nonlinear)
+      refuted(linear).orElse(
+        products.sortBy(_.concl.free.size).iterator
+          .map(p => refuted(p :: linear.filter(_.concl.free.subsetOf(p.concl.free)))).collectFirst { case Some(t) => t }
+      )
+
+    /** all of them together, where no case is left to open */
+    private def together(known: List[Thm]): Option[Thm] =
+      val cs = comparisons(known)
+      if cs.exists(nonlinear) then refuted(cs) else None
 
     /** a contradiction in `known`: opened up, the arithmetic asked, equalities put in, then cases */
     def falsum(known: List[Thm]): Option[Thm] =
@@ -151,11 +179,28 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       case (Eq(x, y), Eq(p, q)) => (x == p && y == q) || (x == q && y == p)
       case _ => false
 
-    /** the theorem read as `v = t`, `v` not in `t`; one of the form `t = v` turned round */
+    /** the theorem read as `v = t`, `v` not in `t`: as it is, turned round, or a linear equation solved for an unknown
+     * whose coefficient is 1 or -1 */
     private def solved(t: Thm): Option[Thm] = t.concl match
       case Eq(v: V, u) if !u.free.contains(v) => Some(t)
       case Eq(u, v: V) if !u.free.contains(v) => direct(Eq(v, u), List(t))
+      case e: Eq => Linear.comparison(e).flatMap { (form, _, sort) =>
+          val terms = form.coeffs.toList.sortBy(_._1.key)
+          terms.collectFirst {
+            case (v: V, c) if c.abs.compareTo(One) == 0 && terms.forall((m, _) => m == v || !m.free.contains(v)) =>
+              val rest = terms.filter(_._1 != v).map((m, k) => (m, k.multiply(c).negate))
+              Eq(v, sum(rest, form.const.multiply(c).negate, sort))
+          }.flatMap(direct(_, List(t)))
+        }
       case _ => None
+
+    private def sum(terms: List[(Term, java.math.BigDecimal)], const: java.math.BigDecimal, sort: Sort): Term =
+      val whole = sort == Sort.Int
+      def lit(d: java.math.BigDecimal): Term = if whole then I(BigInt(d.toBigIntegerExact)) else D(BigDecimal(d))
+      val parts = terms.map((m, k) =>
+        if k.compareTo(One) == 0 then m else Term.Ap(if whole then Fns.mul else Fns.dmul, List(lit(k), m)))
+      (if const.signum == 0 && parts.nonEmpty then parts else parts :+ lit(const))
+        .reduceLeft((a, b) => Term.Ap(if whole then Fns.add else Fns.dadd, List(a, b)))
 
     /** two cases, each of which must end in a contradiction: an `or` known, or a `≠` (less, or more) */
     private def split(known: List[Thm]): Option[Thm] =
@@ -172,7 +217,10 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
             case (t, Not(Eq(a, b))) if Linear.comparison(Eq(a, b)).isDefined =>
               unequal(t, a, b, known.filterNot(_ eq t))
             case (t, Not(And(a, b))) => notBoth(t, a, b, known.filterNot(_ eq t))
-          }.flatten
+          }.getOrElse(together(known))
+
+    private def nonlinear(t: Thm): Boolean = Judge.nonlinear(t.concl)
+    private def nonlinear(f: Formula): Boolean = Judge.nonlinear(f)
 
     private def either(f: Formula, yes: Thm => Option[Thm], no: Thm => Option[Thm]): Option[Thm] =
       for a <- yes(assume(f)); b <- no(assume(Not(f)))
@@ -195,6 +243,10 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       )
 
 object Judge:
+  private def nonlinear(f: Formula): Boolean =
+    Linear.comparison(f).exists(_._1.coeffs.keysIterator.exists(m => Linear.factors(m).length > 1))
+
+  private val One = java.math.BigDecimal.ONE
   private final class Late extends RuntimeException(null, null, false, false)
 
   /** the kernel refused a step this code thought sound: a bug here, never a wrong theorem */

@@ -20,7 +20,7 @@ final class Statement(val names: List[String], val sort: Sort):
   /** the formula, or why the text is none */
   def read(text: String): Either[String, Formula] =
     try
-      val p = Parser(tokens(text))
+      val p = Parser(tokens(said(text)))
       val f = p.implication()
       p.end()
       Right(f)
@@ -34,6 +34,24 @@ final class Statement(val names: List[String], val sort: Sort):
       p.end()
       if e.den == 1 then Right(e.num) else Left(s"\"$text\": a fraction: ask for its multiple by ${e.den}")
     catch case e: Unreadable => Left(s"\"$text\": ${e.getMessage}")
+
+  /** what is said of names in words — "a, b and c are positive integers", "x and y are different" — as comparisons */
+  private def said(text: String): String =
+    val name = names.sortBy(-_.length).map(java.util.regex.Pattern.quote).mkString(raw"\b(?:", "|", raw")\b")
+    val list = s"$name(?:\\s*(?:,\\s*and|,|and)\\s+$name)*"
+    val words = (s"($list)\\s+(?:is|are)\\s+(?:both\\s+|all\\s+|an?\\s+)?" +
+      raw"(positive|non-?negative|different|distinct)?\s*(integers?|whole numbers?)?(?=\s*(?:$$|[).,;]|and\b|or\b))").r
+    words.replaceAllIn(text.replace(";", " and "), m =>
+      val ns = name.r.findAllIn(m.group(1)).toList
+      val sign = Option(m.group(2)).toList.flatMap {
+        case "positive" => ns.map(n => s"$n > 0")
+        case "different" | "distinct" => ns.combinations(2).map(p => s"${p.head} != ${p.last}").toList
+        case _ => ns.map(n => s"$n >= 0")
+      }
+      val whole = Option(m.group(3)).toList.flatMap(_ => ns.map(n => s"$n is an integer"))
+      val all = sign ++ whole
+      if all.isEmpty then java.util.regex.Matcher.quoteReplacement(m.matched) else all.mkString("(", " and ", ")")
+    )
 
   private def lit(n: BigInt): Term = if sort == Sort.Int then I(n) else D(BigDecimal(n))
   private def op(int: Fn, dec: Fn)(a: Term, b: Term): Term = (a, b) match
