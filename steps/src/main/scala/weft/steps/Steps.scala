@@ -91,6 +91,12 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def show(f: Formula): String = Statement.show(f, st.definitions)
   private def show(m: Map[V, Rat]): String = st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")
 
+  /** an example met on the way: where the largest or smallest is asked, with what it comes to */
+  private def seen(m: Map[V, Rat]): String = show(m) + (asked match
+    case Right(Goal.Bound(e, _)) => Examples(st.variables, integers, st.definitions).value(e, m).fold("")(n =>
+        s" (${show(Eq(e, e)).split(" = ").head} = $n)")
+    case _ => "")
+
   private val givenFacts = conditions.zipWithIndex.map { case ((_, f), i) => Fact(s"g${i + 1}", judge.assume(f)) }
 
   /** the known in scope: the outer branches' and this one's, and the definitions of remainders spoken of */
@@ -171,14 +177,15 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Move.Drop => s.frames.head.kind match
           case Kind.Supposed(_) => (Right(s.copy(frames = s.frames.tail)), Verdict.Opened("the supposition is left"))
           case _ => (Right(s), Verdict.Unfit("only a supposition can be dropped: a case must be closed or concluded"))
-      case Move.Try(t) => read(t) { f =>
+      // a try proves nothing: remarks after the statement are let be
+      case Move.Try(t) => read(if st.read(t).isRight then t else t.split(raw"\.\s| satisf| gives").head) { f =>
           examples(f :: known(s).map(_.concl), 6) match
             case Nil => (Right(s), Verdict.Seen("no small example fits (this proves nothing)"))
             case es => (
                 Right(s),
                 Verdict.Seen(
                   s"${if es.length < 6 then "small examples that fit" else "the first small examples that fit"}: ${
-                      es.map(show).mkString("; ")
+                      es.map(seen).mkString("; ")
                     } (this proves nothing)"
                 )
               )
@@ -200,7 +207,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
     examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
-      case Some(e) => (Right(s), Verdict.NotSo(show(e)))
+      case Some(e) => (Right(s), Verdict.NotSo(seen(e)))
       case None => judge.prove(f, known(s)) match
           case Some(t) => next(t)
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))

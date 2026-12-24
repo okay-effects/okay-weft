@@ -56,7 +56,10 @@ object Main:
   private lazy val client = HttpClient.newHttpClient()
 
   def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
-    model.read(text).flatMap(t => Steps.of(t)).map(_.solve(
+    model.read(text).flatMap(solve(_, model, budget, out))
+
+  def solve(task: Task, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
+    Steps.of(task).map(_.solve(
       model.propose,
       budget,
       t =>

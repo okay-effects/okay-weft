@@ -175,18 +175,70 @@ object Bench:
       "A company has between 200 and 900 soldiers. In rows of 9, 4 are left over; in rows of 10, 7 are left over; in " +
         "rows of 4, 1 is left over. How many soldiers are there? Give every possibility.",
       () => r(200, 900).filter(n => n % 9 == 4 && n % 10 == 7 && n % 4 == 1).map(List(_))
+    ),
+    // harder still: more to go through than one likes to write down
+    Case(
+      "sum1105",
+      "The squares of two positive integers add up to 1105, and the first is smaller than the second. What are the " +
+        "two numbers? Give every possibility.",
+      () => for a <- r(1, 34); b <- r(a + 1, 34) if a * a + b * b == 1105 yield List(a, b)
+    ),
+    Case(
+      "sons",
+      "The ages of three brothers, in years, are positive integers. Multiplied they give 360, added they give 23. " +
+        "How old are they, from the youngest to the oldest (two may be of one age)? Give every possibility.",
+      () => for a <- r(1, 23); b <- r(a, 23); c <- r(b, 23) if a * b * c == 360 && a + b + c == 23 yield List(a, b, c)
+    ),
+    Case(
+      "purse",
+      "Twenty coins, each of 2, 5, 10 or 25 crowns, are worth 125 crowns together, with at least one of each kind. " +
+        "How many are there of 2, of 5, of 10 and of 25 crowns? Give every possibility.",
+      () =>
+        for
+          a <- r(1, 20); b <- r(1, 20); c <- r(1, 12); d <- r(1, 5)
+          if a + b + c + d == 20 && 2 * a + 5 * b + 10 * c + 25 * d == 125
+        yield List(a, b, c, d)
+    ),
+    Case(
+      "van",
+      "A van takes at most 53 kg and 41 litres. A box of tea weighs 5 kg, fills 7 litres and brings 13 euro; a box " +
+        "of coffee weighs 8 kg, fills 5 litres and brings 17 euro; a box of sugar weighs 11 kg, fills 4 litres and " +
+        "brings 21 euro. What is the largest number of euro one van can bring, with whole boxes?",
+      () =>
+        val brought =
+          for a <- r(0, 5); b <- r(0, 6); c <- r(0, 4) if 5 * a + 8 * b + 11 * c <= 53 && 7 * a + 5 * b + 4 * c <= 41
+          yield 13 * a + 17 * b + 21 * c
+        List(List(brought.max))
+    ),
+    Case(
+      "weights",
+      "Weights of 6, 10 and 15 grams are put on a scale, any number of each, to make exactly 209 grams. What is the " +
+        "largest number of weights that can be on the scale?",
+      () =>
+        val n = for a <- r(0, 34); b <- r(0, 20); c <- r(0, 13) if 6 * a + 10 * b + 15 * c == 209 yield a + b + c
+        List(List(n.max))
+    ),
+    Case(
+      "thirteen",
+      "A three-digit number is 13 times the sum of its digits. What are its hundreds, tens and units digits? Give " +
+        "every possibility.",
+      () =>
+        for h <- r(1, 9); t <- r(0, 9); u <- r(0, 9) if 100 * h + 10 * t + u == 13 * (h + t + u) yield List(h, t, u)
     )
   )
 
   private val url = sys.env.getOrElse("WEFT_STEPS_URL", "http://127.0.0.1:8090/v1")
   private val name = sys.env.getOrElse("WEFT_STEPS_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp")
 
-  /** the answers a run gives, each its numbers; None: it gives none */
-  private def given_(run: Run, asked: Int): Option[Set[List[Int]]] = run.outcome match
+  /** the answers a run gives, each its numbers in the order asked; None: it gives none */
+  private def given_(run: Run, ask: Ask): Option[Set[List[Int]]] = run.outcome match
     case Outcome.Impossible(_, _) => Some(Set.empty)
-    case Outcome.Solved(a, es, _, _) =>
-      val sets = a.split(" or ").toList.map(o => raw"-?\d+(?=$$|\)| and)".r.findAllIn(o).map(_.toInt).toList)
-      Some(sets.map(_.takeRight(asked)).toSet)
+    case Outcome.Solved(a, es, _, _) => Some(ask match
+        case Ask.Find(names) => es.map(e =>
+            val at = e.split(", ").map(_.split(" = ")).map(p => p(0) -> p(1).toInt).toMap
+            names.map(at)
+          ).toSet
+        case _ => Set(List(raw"-?\d+".r.findAllIn(a.replaceAll(raw"^(-?\d+) <= .*", "$1")).toList.last.toInt)))
     case _ => None
 
   private def plain(c: Case, tokens: AtomicInteger): Option[Set[List[Int]]] =
@@ -222,9 +274,10 @@ object Bench:
         try
           if alone then Right(plain(c, tokens))
           else
-            Main.solve(c.text, Model(Main.chat(url, name, tokens), println), 25, println).map { r =>
-              println(Main.told(r)); given_(r, want.headOption.fold(0)(_.length))
-            }
+            val model = Model(Main.chat(url, name, tokens), println)
+            model.read(c.text).flatMap(t =>
+              Main.solve(t, model, 25, println).map { r => println(Main.told(r)); given_(r, t.ask) }
+            )
         catch case e: Exception => Left(e.toString)
       val verdict = got match
         case Right(Some(x)) if x == want => { right += 1; "RIGHT" }
