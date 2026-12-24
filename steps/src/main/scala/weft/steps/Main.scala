@@ -1,0 +1,52 @@
+package weft.steps
+
+import java.net.URI
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.file.{Files, Path}
+import okay.effects.json.Json
+import okay.proof.Certificate
+
+/** `sbt "steps/run <a task's text, or a file's name>"`: read, solved step by step, every step printed as it is judged.
+ * WEFT_STEPS_URL (http://127.0.0.1:8090/v1), WEFT_STEPS_MODEL, WEFT_STEPS_BUDGET (40 steps) */
+object Main:
+  def chat(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
+      system: String, user: String, schema: Json): String =
+    def msg(r: String, c: String) = Json.obj("role" -> Json.Str(r), "content" -> Json.Str(c))
+    val body = Json.obj("model" -> Json.Str(model), "temperature" -> Json.Num(0), "max_tokens" -> Json.Num(1500),
+      "messages" -> Json.Arr(Vector(msg("system", system), msg("user", user))),
+      "response_format" -> Json.obj("type" -> Json.Str("json_schema"),
+        "json_schema" -> Json.obj("name" -> Json.Str("reply"), "strict" -> Json.Bool(true), "schema" -> schema)))
+    val r = client.send(HttpRequest.newBuilder(URI.create(s"$url/chat/completions")).header("content-type", "application/json")
+      .header("user-agent", "weft-steps").POST(HttpRequest.BodyPublishers.ofString(body.render)).build(),
+      HttpResponse.BodyHandlers.ofString())
+    if r.statusCode != 200 then sys.error(s"the model answers ${r.statusCode}: ${r.body.take(300)}")
+    val j = Json.fromText(r.body)
+    j.field("usage").flatMap(_.field("completion_tokens")).foreach { case Json.Num(n) => tokens.addAndGet(n.toInt); case _ => () }
+    j.field("choices").collect { case Json.Arr(cs) if cs.nonEmpty => cs.head }.flatMap(_.field("message"))
+      .flatMap(_.field("content")).collect { case Json.Str(s) => s }.getOrElse(sys.error(s"no reply: ${r.body.take(300)}"))
+  private lazy val client = HttpClient.newHttpClient()
+
+  def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
+    model.read(text).flatMap(t => Steps.of(t)).map(_.solve(model.propose, budget, t =>
+      out(s"  ${Model.say(t.move)}    (${t.why})\n      ${Model.say(t.verdict)}")))
+
+  def told(r: Run): String = r.outcome match
+    case Outcome.Solved(a, es, rests, p) =>
+      val again = Certificate.checkAlone(Certificate.of(p)).fold(w => s"THE CERTIFICATE DOES NOT CHECK: $w", _ => "the proof checked again from its text")
+      s"SOLVED: $a\n  nothing else is possible: proved from\n${rests.map("    " + _).mkString("\n")}\n  possible: ${es.mkString("; ")}\n  $again"
+    case Outcome.Yes(_) => "PROVED"
+    case Outcome.No(e) => s"NO: $e fits every condition"
+    case Outcome.Impossible(rests, _) => s"THE CONDITIONS CONTRADICT EACH OTHER:\n${rests.map("    " + _).mkString("\n")}"
+    case Outcome.GaveUp(known) => s"NOT SOLVED. Known so far:\n${known.map("    " + _).mkString("\n")}"
+
+  def main(args: Array[String]): Unit =
+    val given_ = args.mkString(" ")
+    val text = if given_.length < 200 && Files.isRegularFile(Path.of(given_)) then Files.readString(Path.of(given_)).trim else given_
+    if text.isEmpty then { System.err.println("a task's text, or a file with it, is wanted"); sys.exit(2) }
+    val tokens = java.util.concurrent.atomic.AtomicInteger(0)
+    val t0 = System.nanoTime()
+    val model = Model(chat(sys.env.getOrElse("WEFT_STEPS_URL", "http://127.0.0.1:8090/v1"),
+      sys.env.getOrElse("WEFT_STEPS_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"), tokens), println)
+    val r = solve(text, model, sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40), println)
+    println(r.fold(why => s"NOT READ: $why", told))
+    println(f"${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens written, ${r.fold(_ => 0, _.turns.length)} steps")

@@ -1,0 +1,179 @@
+package weft.steps
+
+import okay.proof.{Fns, Formula, Kernel, Lemmas, Linarith, Linear, Logic, Rule, Sort, Term, Theory}
+import okay.proof.Formula.*
+import okay.proof.Kernel.Thm
+import okay.proof.Term.{D, I, V}
+
+/** THE JUDGE: whether a statement FOLLOWS from theorems already had. It looks for a proof — the arithmetic by
+ * okay-proof's procedures, round them cases on `or` and `≠`, and known equalities put in — and every step of what it
+ * finds is made by the kernel. So this code can miss a proof; it cannot accept a claim that does not follow. */
+final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8, splits: Int = 200):
+  import Judge.*
+  private val lemmas = Lemmas(kernel)
+
+  private def get(r: Rule): Thm = kernel.derive(r).fold(why => throw Refused(why), identity)
+  def assume(f: Formula): Thm = get(Rule.Assume(f))
+
+  /** a proof of `goal` from `known` found in the time given, or none */
+  def prove(goal: Formula, known: List[Thm]): Option[Thm] =
+    val search = Search(System.nanoTime() + (seconds * 1e9).toLong)
+    try search.goal(goal, known)
+    catch case _: Late => None
+
+  /** `known` contradict each other: the proof */
+  def contradiction(known: List[Thm]): Option[Thm] = prove(False, known)
+
+  /** from `cases` (`a ∨ (b ∨ c)`) and each case's end — its contradiction, or its conclusion proved under it — the
+   * disjunction of the conclusions */
+  def merge(cases: Thm, ends: List[Thm]): Thm =
+    val target = ends.map(_.concl).filter(_ != False).distinct match
+      case Nil => False
+      case cs => cs.reduceRight(Or(_, _))
+    def go(t: Thm, es: List[Thm]): Thm = (t.concl, es) match
+      case (Or(_, b), e :: rest) if rest.nonEmpty => get(Rule.OrE(t, into(e, target), go(assume(b), rest)))
+      case (_, List(e)) => cut(e, t, target)
+      case _ => throw Refused("as many ends as cases")
+    go(cases, ends)
+
+  /** the one case not refuted holds */
+  def onlyLeft(cases: Thm, ends: List[Thm], survivor: Int): Thm =
+    val f = Statement.options(cases.concl)(survivor)
+    merge(cases, ends.zipWithIndex.map((e, i) => if i == survivor then assume(f) else e))
+
+  /** `f` supposed led to `end`: `¬f` from a contradiction, `¬f ∨ C` from a conclusion C */
+  def discharge(f: Formula, end: Thm): Thm =
+    val no = Statement.not(f)
+    val rewritten = prove(no, List(assume(Not(f)))).getOrElse(throw Refused(s"a negation not rewritten: $f"))
+    val target = if end.concl == False then no else Or(no, end.concl)
+    val yes = if end.concl == False then into(end, no) else get(Rule.OrI2(no, end))
+    get(Rule.OrE(lemmas.excludedMiddle(f), yes, into(rewritten, target)))
+
+  /** `t`'s last case: its end holds with the case itself for a hypothesis */
+  private def cut(e: Thm, t: Thm, target: Formula): Thm =
+    val whole = into(e, target)
+    if !whole.hyps.contains(t.concl) then whole else get(Rule.ImpE(get(Rule.ImpI(t.concl, whole)), t))
+
+  /** `t` as one of the disjuncts of `target`; from a contradiction, anything */
+  private def into(t: Thm, target: Formula): Thm =
+    if t.concl == target then t
+    else if t.concl == False then get(Rule.FalseE(t, target))
+    else target match
+      case Or(a, b) if t.concl == a => get(Rule.OrI1(t, b))
+      case Or(a, b) => get(Rule.OrI2(a, into(t, b)))
+      case _ => throw Refused(s"${t.concl} is not of $target")
+
+  private final class Search(until: Long):
+    private var left = splits
+    private def tick(): Unit = if System.nanoTime() > until || left <= 0 then throw Late()
+
+    def goal(g: Formula, known: List[Thm]): Option[Thm] =
+      tick()
+      known.find(_.concl == g).orElse(g match
+        case True => None
+        case False => falsum(known)
+        case And(a, b) => for x <- goal(a, known); y <- goal(b, known) yield get(Rule.AndI(x, y))
+        case _: Or => cover(g, Statement.options(g), known)
+        case Not(f) => falsum(assume(f) :: known).map(e => get(Rule.NotI(f, e)))
+        case _ => direct(g, known).orElse(
+          falsum(assume(Not(g)) :: known).map(e => get(Rule.Classic(get(Rule.NotI(Not(g), e)))))))
+
+    /** one of the options holds: each in turn supposed false, and all false is a contradiction */
+    private def cover(g: Formula, options: List[Formula], known: List[Thm]): Option[Thm] =
+      def go(os: List[Formula], ctx: List[Thm]): Option[Thm] = os match
+        case Nil => falsum(ctx).map(e => get(Rule.FalseE(e, g)))
+        case o :: rest => go(rest, assume(Not(o)) :: ctx).map { no =>
+          if !no.hyps.contains(Not(o)) then no
+          else get(Rule.OrE(lemmas.excludedMiddle(o), into(assume(o), g), no)) }
+      go(options, known)
+
+    private def direct(g: Formula, known: List[Thm]): Option[Thm] =
+      Linarith.decide(kernel, g, Nil, known.filter(t => Linear.comparison(t.concl).isDefined)).toOption.flatten
+
+    private val absurd = Map(Sort.Int -> Lt(I(1), I(0)), Sort.Dec -> Lt(D(1), D(0)))
+    private def numbers(known: List[Thm]): Option[Thm] =
+      val cs = known.filter(t => Linear.comparison(t.concl).isDefined)
+      cs.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap { s =>
+        direct(absurd(s), cs).map(t => get(Rule.NotE(get(Rule.Compute(Not(absurd(s)))), t))) }
+
+    /** a contradiction in `known`: opened up, the arithmetic asked, equalities put in, then cases */
+    def falsum(known: List[Thm]): Option[Thm] =
+      tick()
+      val open = known.flatMap(opened).distinctBy(_.concl)
+      open.find(_.concl == False)
+        .orElse(open.collectFirst(Function.unlift(t => t.concl match
+          case Not(f) => open.find(_.concl == f).map(p => get(Rule.NotE(t, p)))
+          case _ => None)))
+        .orElse(numbers(open))
+        .orElse { val put = substituted(open); (if put eq open then None else numbers(put)).orElse(split(put)) }
+
+    /** conjunctions and negations taken apart */
+    private def opened(t: Thm): List[Thm] = t.concl match
+      case And(_, _) => opened(get(Rule.AndE1(t))) ++ opened(get(Rule.AndE2(t)))
+      case Not(Not(_)) => opened(get(Rule.Classic(t)))
+      case Not(Or(a, b)) =>
+        val na = get(Rule.NotI(a, get(Rule.NotE(t, get(Rule.OrI1(assume(a), b))))))
+        val nb = get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.OrI2(a, assume(b)))))))
+        opened(na) ++ opened(nb)
+      case True => Nil
+      case _ => List(t)
+
+    /** `v = t` known: `v` replaced by `t` in the rest, so a product of unknowns becomes one of numbers. The same list
+     * when there is nothing to put in */
+    private def substituted(known: List[Thm]): List[Thm] =
+      var ts = known
+      var done = Set.empty[V]
+      var going = true
+      while going do
+        tick()
+        ts.iterator.flatMap(t => solved(t).map(t -> _)).find((_, e) => !done(variable(e)) && {
+          val v = variable(e); ts.exists(o => o.concl.free.contains(v) && o.concl != e.concl && !same(o.concl, e.concl)) }) match
+          case Some((from, e)) =>
+            val v = variable(e)
+            done += v
+            ts = ts.map(o => if (o eq from) || !o.concl.free.contains(v) then o else get(Rule.Subst(e, v, o.concl, o)))
+          case None => going = false
+      if done.isEmpty then known else ts
+    private def variable(e: Thm): V = e.concl match
+      case Eq(v: V, _) => v
+      case f => throw Refused(s"not v = t: $f")
+    private def same(a: Formula, b: Formula): Boolean = (a, b) match
+      case (Eq(x, y), Eq(p, q)) => (x == p && y == q) || (x == q && y == p)
+      case _ => false
+    /** the theorem read as `v = t`, `v` not in `t`; one of the form `t = v` turned round */
+    private def solved(t: Thm): Option[Thm] = t.concl match
+      case Eq(v: V, u) if !u.free.contains(v) => Some(t)
+      case Eq(u, v: V) if !u.free.contains(v) => direct(Eq(v, u), List(t))
+      case _ => None
+
+    /** two cases, each of which must end in a contradiction: an `or` known, or a `≠` (less, or more) */
+    private def split(known: List[Thm]): Option[Thm] =
+      left -= 1
+      tick()
+      known.map(t => (t, t.concl)).collectFirst { case (t, Or(a, b)) => (t, a, b) } match
+        case Some((t, a, b)) =>
+          val rest = known.filterNot(_ eq t)
+          for
+            x <- falsum(assume(a) :: rest)
+            y <- if x.hyps.contains(a) then falsum(assume(b) :: rest) else Some(x)
+          yield if y eq x then x else get(Rule.OrE(t, x, y))
+        case None => known.map(t => (t, t.concl)).collectFirst {
+          case (t, Not(Eq(a, b))) if Linear.comparison(Eq(a, b)).isDefined => unequal(t, a, b, known.filterNot(_ eq t))
+          case (t, Not(And(a, b))) => notBoth(t, a, b, known.filterNot(_ eq t)) }.flatten
+
+    private def either(f: Formula, yes: Thm => Option[Thm], no: Thm => Option[Thm]): Option[Thm] =
+      for a <- yes(assume(f)); b <- no(assume(Not(f))) yield
+        if !a.hyps.contains(f) then a else if !b.hyps.contains(Not(f)) then b
+        else get(Rule.OrE(lemmas.excludedMiddle(f), a, b))
+    private def unequal(t: Thm, a: Term, b: Term, rest: List[Thm]): Option[Thm] =
+      either(Le(a, b),
+        le => either(Le(b, a), ge => Some(get(Rule.NotE(t, get(Rule.Antisym(le, ge))))), lt => falsum(lt :: le :: rest)),
+        gt => falsum(gt :: rest))
+    private def notBoth(t: Thm, a: Formula, b: Formula, rest: List[Thm]): Option[Thm] =
+      either(a, x => falsum(get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.AndI(x, assume(b))))))) :: x :: rest),
+        n => falsum(n :: rest))
+
+object Judge:
+  private final class Late extends RuntimeException(null, null, false, false)
+  /** the kernel refused a step this code thought sound: a bug here, never a wrong theorem */
+  final class Refused(why: String) extends RuntimeException(why)

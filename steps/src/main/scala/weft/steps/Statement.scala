@@ -1,0 +1,230 @@
+package weft.steps
+
+import okay.proof.{Fn, Fns, Formula, Sort, Term}
+import okay.proof.Formula.*
+import okay.proof.Term.{Ap, D, I, V}
+
+/** STATEMENTS AS TEXT: `x + y = 12`, `n mod 5 = 2`, `3 | n`, `x = 1 or x = 4`, `x > 2 -> y < 3`. Read into the kernel's
+ * formulas, every negation pushed down to `=`. A task's numbers are all of one sort: integers, or rationals. A division
+ * by a number is cleared (both sides multiplied); by an unknown it is refused.
+ *
+ * `n mod 5` is two new names with their definition (`n = 5q + r`, `0 ≤ r < 5`): `definitions`, hypotheses that say
+ * nothing about the task */
+final class Statement(val names: List[String], val sort: Sort):
+  import Statement.*
+
+  val variables: List[V] = names.map(V(_, sort))
+  private var mods = List.empty[Mod]
+  def definitions: List[Mod] = mods.reverse
+
+  /** the formula, or why the text is none */
+  def read(text: String): Either[String, Formula] =
+    try
+      val p = Parser(tokens(text))
+      val f = p.implication()
+      p.end()
+      Right(f)
+    catch case e: Unreadable => Left(s"\"$text\": ${e.getMessage}")
+
+  /** a number's expression alone (`x + 2*y`): what a task asks the largest of */
+  def readTerm(text: String): Either[String, Term] =
+    try
+      val p = Parser(tokens(text))
+      val e = p.sum()
+      p.end()
+      if e.den == 1 then Right(e.num) else Left(s"\"$text\": a fraction: ask for its multiple by ${e.den}")
+    catch case e: Unreadable => Left(s"\"$text\": ${e.getMessage}")
+
+  private def lit(n: BigInt): Term = if sort == Sort.Int then I(n) else D(BigDecimal(n))
+  private def op(int: Fn, dec: Fn)(a: Term, b: Term): Term = (a, b) match
+    case (I(x), I(y)) => I(if int == Fns.add then x + y else if int == Fns.sub then x - y else x * y)
+    case _ => Ap(if sort == Sort.Int then int else dec, List(a, b))
+  private val add = op(Fns.add, Fns.dadd)
+  private val sub = op(Fns.sub, Fns.dsub)
+  private val mul = op(Fns.mul, Fns.dmul)
+
+  /** `num / den`, `den > 0` */
+  private final case class E(num: Term, den: BigInt = 1):
+    def over(d: BigInt): Term = if d == den then num else mul(lit(d / den), num)
+  private def join(a: E, b: E)(f: (Term, Term) => Term): E =
+    val d = a.den / a.den.gcd(b.den) * b.den
+    E(f(a.over(d), b.over(d)), d)
+  private def number(e: E): Option[BigInt] = e.num match
+    case I(n) if e.den == 1 => Some(n)
+    case D(n) if e.den == 1 && n.isWhole => Some(n.toBigInt)
+    case _ => None
+
+  private def mod(of: E, by: E): Mod =
+    if sort != Sort.Int then fail("a remainder is of integers, and this task has numbers that are not")
+    val m = number(by).filter(_ > 0).getOrElse(fail("a remainder by something that is not a positive number"))
+    if of.den != 1 then fail("a remainder of a fraction")
+    mods.find(x => x.of == of.num && x.by == m).getOrElse {
+      val k = mods.length + 1
+      val made = Mod(of.num, m, V(s"q$k'", sort), V(s"r$k'", sort))
+      mods ::= made
+      made }
+
+  private final class Parser(ts: Vector[String]):
+    private var i = 0
+    private def peek: String = if i < ts.length then ts(i) else ""
+    private def take(): String = { val t = peek; i += 1; t }
+    private def skip(t: String): Boolean = if peek == t then { i += 1; true } else false
+    private def need(t: String): Unit = if !skip(t) then fail(s"'$t' expected" + (if peek == "" then " at the end" else s" before '$peek'"))
+    def end(): Unit = if i < ts.length then fail(s"not understood from '$peek' on")
+
+    def implication(): Formula =
+      val a = or()
+      if skip("->") then Or(not(a), implication()) else a
+    private def or(): Formula =
+      val a = and()
+      if skip("or") then Or(a, or()) else a
+    private def and(): Formula =
+      val a = atom()
+      if skip("and") || skip(",") then And(a, and()) else a
+    private def atom(): Formula =
+      if skip("not") then not(atom())
+      else if peek == "(" then
+        // a statement in brackets, or a number's expression that begins with one: the first that reads
+        val at = i
+        try { need("("); val f = implication(); need(")"); if after(peek) then f else fail("an expression") }
+        catch case _: Unreadable => { i = at; comparison() }
+      else comparison()
+    private def after(t: String): Boolean = Set("", ")", "or", "and", ",", "->")(t)
+
+    private def comparison(): Formula =
+      val first = sum()
+      if skip("|") then
+        val m = mod(sum(), first)
+        return Eq(m.rest, lit(0))
+      if Set("even", "odd")(peek) then
+        val m = mod(first, E(lit(2)))
+        return Eq(m.rest, lit(if take() == "even" then 0 else 1))
+      var left = first
+      var all = List.empty[Formula]
+      while comparisons(peek) do
+        val c = take()
+        val right = sum()
+        val (a, b) = { val e = join(left, right)((x, _) => x); (left.over(e.den), right.over(e.den)) }
+        all ::= (c match
+          case "=" => Eq(a, b)
+          case "!=" => Not(Eq(a, b))
+          case "<" => Lt(a, b)
+          case "<=" => Le(a, b)
+          case ">" => Lt(b, a)
+          case _ => Le(b, a))
+        left = right
+      if all.isEmpty then fail("no comparison (=, <, <=, !=, |)" + (if peek == "" then "" else s" before '$peek'"))
+      all.reverse.reduceRight(And(_, _))
+
+    def sum(): E =
+      var a = product()
+      while peek == "+" || peek == "-" do
+        val o = take()
+        a = join(a, product())(if o == "+" then add else sub)
+      a
+    private def product(): E =
+      var a = power()
+      while true do
+        if skip("*") then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) }
+        else if skip("/") then
+          val b = power()
+          val n = number(b).filter(_ != 0).getOrElse(fail("a division by an unknown: multiply it out"))
+          a = E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs)
+        else if skip("mod") || skip("%") then a = E(mod(a, power()).rest)
+        else if startsFactor(peek) then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) }   // 2x, 3(a + b)
+        else return a
+      a
+    private def startsFactor(t: String): Boolean = t == "(" || names.contains(t)
+    private def power(): E =
+      val a = unary()
+      if skip("^") then
+        val n = number(unary()).filter(n => n >= 1 && n <= 8).getOrElse(fail("a power that is not a number from 1 to 8"))
+        (1 until n.toInt).foldLeft(a)((x, _) => E(mul(x.num, a.num), x.den * a.den))
+      else a
+    private def unary(): E =
+      if skip("-") then
+        val e = unary()
+        e.num match
+          case I(n) => E(I(-n), e.den)
+          case D(n) => E(D(-n), e.den)
+          case t => E(sub(lit(0), t), e.den)
+      else if skip("(") then { val e = sum(); need(")"); e }
+      else
+        val t = take()
+        if t.nonEmpty && t.head.isDigit then
+          val d = BigDecimal(t)
+          if sort == Sort.Dec then E(D(d))
+          else if d.isWhole then E(I(d.toBigInt))
+          else { val s = d.scale; E(I((d * BigDecimal(10).pow(s)).toBigInt), BigInt(10).pow(s)) }
+        else if names.contains(t) then E(V(t, sort))
+        else if t == "" then fail("it ends too early")
+        else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")})")
+
+object Statement:
+  /** `of = by * times + rest`, `0 ≤ rest < by`: the names a remainder is written with */
+  final case class Mod(of: Term, by: BigInt, times: V, rest: V):
+    def says: List[Formula] = List(
+      Eq(of, Ap(Fns.add, List(Ap(Fns.mul, List(I(by), times)), rest))), Le(I(0), rest), Lt(rest, I(by)))
+
+  private final class Unreadable(why: String) extends RuntimeException(why, null, false, false)
+  private def fail(why: String): Nothing = throw Unreadable(why)
+  private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
+
+  private val token = raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,|≤≥≠·×−∧∨¬→∣])".r
+  private val same = Map("=>" -> "->", "→" -> "->", "≤" -> "<=", "≥" -> ">=", "≠" -> "!=", "<>" -> "!=", "==" -> "=",
+    "·" -> "*", "×" -> "*", "−" -> "-", "∧" -> "and", "&&" -> "and", "∨" -> "or", "||" -> "or", "¬" -> "not", "∣" -> "|")
+  private def tokens(text: String): Vector[String] =
+    val out = Vector.newBuilder[String]
+    var at = 0
+    val s = text.trim.stripSuffix(".")
+    while at < s.length do
+      token.findPrefixMatchOf(s.substring(at)) match
+        case Some(m) => { out += same.getOrElse(m.group(1), m.group(1)); at += m.end }
+        case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood")
+    // "n is even"
+    out.result().filterNot(_ == "is")
+
+  /** the negation, pushed down: of `≤` it is `<` the other way */
+  def not(f: Formula): Formula = f match
+    case True => False
+    case False => True
+    case Le(a, b) => Lt(b, a)
+    case Lt(a, b) => Le(b, a)
+    case Not(g) => g
+    case And(a, b) => Or(not(a), not(b))
+    case Or(a, b) => And(not(a), not(b))
+    case g => Not(g)
+
+  /** the parts of `a or b or c` */
+  def options(f: Formula): List[Formula] = f match
+    case Or(a, b) => options(a) ++ options(b)
+    case g => List(g)
+  def parts(f: Formula): List[Formula] = f match
+    case And(a, b) => parts(a) ++ parts(b)
+    case g => List(g)
+
+  /** a formula as one reads it; a remainder's names written as what they are */
+  def show(f: Formula, mods: List[Mod] = Nil): String =
+    def t(x: Term, level: Int): String = x match
+      case v: V => mods.find(_.rest == v).map(m => s"(${t(m.of, 0)} mod ${m.by})")
+        .orElse(mods.find(_.times == v).map(m => s"(${t(m.of, 0)} div ${m.by})")).getOrElse(v.name)
+      case Ap(fn, List(a, b)) =>
+        val (sym, l) = fn.name match
+          case "+" | "d+" => ("+", 1)
+          case "-" | "d-" => ("-", 1)
+          case _ => ("*", 2)
+        val s = s"${t(a, l)}${if l == 1 then s" $sym " else sym}${t(b, l + (if sym == "-" then 1 else 0))}"
+        if l < level then s"($s)" else s
+      case other => other.toString
+    def g(x: Formula, inside: Boolean): String = x match
+      case Eq(a, b) => s"${t(a, 0)} = ${t(b, 0)}"
+      case Lt(a, b) => s"${t(a, 0)} < ${t(b, 0)}"
+      case Le(a, b) => s"${t(a, 0)} <= ${t(b, 0)}"
+      case Not(Eq(a, b)) => s"${t(a, 0)} != ${t(b, 0)}"
+      case Not(h) => s"not (${g(h, false)})"
+      case And(a, b) => br(s"${g(a, true)} and ${g(b, true)}", inside)
+      case Or(a, b) => br(s"${g(a, true)} or ${g(b, true)}", inside)
+      case False => "a contradiction"
+      case other => other.toString
+    def br(s: String, inside: Boolean) = if inside then s"($s)" else s
+    g(f, false)

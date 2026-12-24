@@ -1,0 +1,153 @@
+package weft.steps
+
+import okay.effects.json.Json
+
+/** WHAT ASKS A LANGUAGE MODEL: to read a task into conditions (twice, the second time not told of the first), and to
+ * propose the next step. `ask` is the model: the system's words, the user's, the reply's JSON schema => the reply */
+final class Model(ask: (String, String, Json) => String, log: String => Unit = _ => ()):
+  import Model.*
+
+  /** the task read, both readings agreeing; or why not */
+  def read(text: String): Either[String, Task] =
+    first(text).flatMap { a =>
+      log("reading 1:\n" + show(a))
+      settle(a, again(a), 2) }
+
+  private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
+    def go(n: Int, said: String): Either[String, Task] =
+      val reply = ask(system, user + said, taskSchema)
+      val made = scala.util.Try(make(Json.fromText(reply))).toEither.left.map(e => s"not the JSON asked for: ${e.getMessage}")
+      val wrong = made.fold(List(_), Reading.faults)
+      if wrong.isEmpty then made
+      else
+        log(s"reading refused: ${wrong.mkString("; ")}")
+        if n <= 1 then Left(s"the task could not be read: ${wrong.mkString("; ")}")
+        else go(n - 1, s"\n\nYour last reading was:\n$reply\nIt is wrong in this: ${wrong.mkString("; ")}. Write it again.")
+    go(tries, "")
+
+  private def first(text: String): Either[String, Task] = attempt(readingWords, s"TASK:\n$text", 3)(task(text, _))
+
+  /** a second reading over the same unknowns, the first's conditions not shown */
+  private def again(a: Task): Either[String, Task] =
+    attempt(readingWords, s"TASK:\n${a.text}\n\nUse exactly these unknowns:\n${unknowns(a)}", 3)(
+      j => task(a.text, j).copy(unknowns = a.unknowns))
+
+  private def settle(a: Task, b: Either[String, Task], left: Int): Either[String, Task] =
+    b.flatMap(b => Reading.compare(a, b).flatMap { ds =>
+      if ds.isEmpty then { log("reading 2 says the same"); Right(a) }
+      else
+        val differ = ds.map(d => s"- only reading ${if d.byFirst then 1 else 2} says: ${d.says}" +
+          d.example.fold("")(e => s"  (${e} fits the other reading and breaks this)")).mkString("\n")
+        log(s"reading 2 differs:\n${show(b)}\n$differ")
+        if left <= 0 then Left(s"the task's reading is not settled:\n$differ")
+        else
+          val c = attempt(readingWords, s"TASK:\n${a.text}\n\nUse exactly these unknowns:\n${unknowns(a)}\n\nTwo readings " +
+            s"were made and they differ:\nREADING 1\n${show(a)}\nREADING 2\n${show(b)}\nWHERE THEY DIFFER\n$differ\n\n" +
+            "For each difference ask: does the text allow the example? Then write the right conditions.", 2)(
+            j => task(a.text, j).copy(unknowns = a.unknowns))
+          // the third agrees with one of the two: two of three; otherwise it is compared with a fresh one
+          c.flatMap { c =>
+            def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
+            if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c) } else settle(c, again(c), left - 1) } })
+
+  /** the proposer */
+  val propose: Proposer = view =>
+    val j = scala.util.Try(Json.fromText(ask(stepWords, viewed(view), moveSchema))).getOrElse(Json.obj())
+    def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
+    val says = s("says")
+    val move = s("do") match
+      case "claim" => Move.Claim(says)
+      case "cases" => Move.Cases(says)
+      case "suppose" => Move.Suppose(says)
+      case "conclude" => Move.Conclude(says)
+      case "try" => Move.Try(says)
+      case "drop" => Move.Drop
+      case "answer" => Move.Answer(says)
+      case other => Move.Claim(says)
+    (move, s("why"))
+
+object Model:
+  private val language = """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
+divides n); n is even; joined by "and", "or", "not", "->". Only the unknowns' names, numbers, + - * ( ) and division by
+a number. No division by an unknown (multiply it out), no functions, no words."""
+
+  private val readingWords = s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
+- unknowns: every quantity needed to state the task: a short name (one word), its meaning, and whether it is an integer (a count
+  of things is) or a real number.
+- givens: one condition for each thing the text says, with the exact words of the text it comes from (copied, not
+  changed), and the statement. Also what the words imply: a count is not negative, a digit is from 0 to 9, a leading digit is
+  not 0, "different" numbers differ. Say nothing the text does not say or imply.
+- ask: "find" (says: the names asked, separated by commas), "prove" or "decide" (says: the statement; decide: a
+  yes-or-no question), "max" or "min" (says: the expression).
+$language"""
+
+  private val stepWords = s"""You solve a task ONE SMALL STEP at a time. Nobody knows the answer. A judge checks each step: it becomes a
+known fact only if it is proved from what is known.
+Reply with "why" (one or two sentences: what you see and what you try), "do" and "says" (a statement):
+- claim: something that follows from the known facts. Small steps: the judge must find the proof.
+- cases: "a or b or c", which must cover everything. Each case is then its own branch; one that contradicts itself is
+  closed by the judge.
+- suppose: something to see where it leads; a contradiction proves its opposite.
+- conclude: what the open branch comes to (for a branch that does not contradict itself).
+- try: a statement; you are shown small examples that fit it and everything known. They prove nothing and show where to look.
+- drop: leave a supposition.
+- answer: only when it follows from the known facts. It must be ALL the answers: "x = 5", or "x = 1 or x = 4" ("x = 2 and
+  y = 3" for several unknowns). For the largest or smallest: the number. For "prove" and "decide": the statement.
+"does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
+Never repeat a step that was refused.
+$language"""
+
+  private def str(d: String) = Json.obj("type" -> Json.Str("string"), "description" -> Json.Str(d))
+  private def one(xs: String*) = Json.obj("type" -> Json.Str("string"), "enum" -> Json.Arr(xs.map(Json.Str(_)).toVector))
+  private def rec(fs: (String, Json)*) = Json.obj("type" -> Json.Str("object"), "properties" -> Json.obj(fs*),
+    "required" -> Json.Arr(fs.map(f => Json.Str(f._1)).toVector), "additionalProperties" -> Json.Bool(false))
+  private def list(j: Json) = Json.obj("type" -> Json.Str("array"), "items" -> j)
+  val taskSchema: Json = rec(
+    "unknowns" -> list(rec("name" -> str("one word"), "meaning" -> str("what it is"), "kind" -> one("integer", "real"))),
+    "givens" -> list(rec("quote" -> str("the text's exact words"), "says" -> str("the statement"))),
+    "ask" -> rec("kind" -> one("find", "prove", "decide", "max", "min"), "says" -> str("names, statement or expression")))
+  val moveSchema: Json = rec("why" -> str("what you see, what you try"),
+    "do" -> one("claim", "cases", "suppose", "conclude", "try", "drop", "answer"), "says" -> str("the statement"))
+
+  def task(text: String, j: Json): Task =
+    def s(x: Json, k: String): String = x.field(k).collect { case Json.Str(t) => t.trim }.getOrElse(sys.error(s"no \"$k\""))
+    def l(k: String): List[Json] = j.field(k).collect { case Json.Arr(xs) => xs.toList }.getOrElse(sys.error(s"no \"$k\""))
+    val a = j.field("ask").getOrElse(sys.error("no \"ask\""))
+    val says = s(a, "says")
+    Task(text, l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")),
+      l("givens").map(g => Given(s(g, "quote"), s(g, "says"))), s(a, "kind") match
+        case "find" => Ask.Find(says.split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
+        case "prove" => Ask.Prove(says)
+        case "decide" => Ask.Decide(says)
+        case "max" => Ask.Max(says)
+        case _ => Ask.Min(says))
+
+  private def unknowns(t: Task) =
+    t.unknowns.map(u => s"${u.name}: ${u.meaning} (${if u.integer then "integer" else "real"})").mkString("\n")
+  def show(t: Task): String = (t.givens.map(g => s"  ${g.says}   <- \"${g.quote}\"") :+ s"  ${Reading.ask(t.ask)}").mkString("\n")
+
+  def say(m: Move): String = m match
+    case Move.Claim(s) => s"claim $s"
+    case Move.Cases(s) => s"cases $s"
+    case Move.Suppose(s) => s"suppose $s"
+    case Move.Conclude(s) => s"conclude $s"
+    case Move.Try(s) => s"try $s"
+    case Move.Drop => "drop"
+    case Move.Answer(s) => s"answer $s"
+  def say(v: Verdict): String = v match
+    case Verdict.Proved(s) => s"PROVED: $s"
+    case Verdict.NotSo(e) => s"DOES NOT FOLLOW: $e fits everything known and breaks it"
+    case Verdict.Open(w) => s"NOT PROVED: $w"
+    case Verdict.Unfit(w) => s"REFUSED: $w"
+    case Verdict.Seen(o) => s"SEEN: $o"
+    case Verdict.Opened(w) => s"OPENED: $w"
+
+  /** what is known, where we are, what was tried: the whole of what the proposer sees */
+  def viewed(v: View): String =
+    val b = StringBuilder()
+    b ++= s"TASK:\n${v.task.text}\n\nUNKNOWNS\n${unknowns(v.task)}\n\nASKED: ${Reading.ask(v.task.ask)}\n\nKNOWN (g: given, s: proved or " +
+      s"supposed)\n${v.facts.map((i, f) => s"$i: $f").mkString("\n")}\n"
+    if v.branches.nonEmpty then b ++= s"\nYOU ARE INSIDE: ${v.branches.mkString(" / ")}\n"
+    if v.turns.nonEmpty then b ++= s"\nLAST STEPS\n${v.turns.takeRight(12).map(t => s"${say(t.move)}\n  ${say(t.verdict)}").mkString("\n")}\n"
+    b ++= s"\n${v.left} steps left. The next step:"
+    b.toString

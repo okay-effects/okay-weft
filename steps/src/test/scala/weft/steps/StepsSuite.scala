@@ -1,0 +1,138 @@
+package weft.steps
+
+import okay.proof.{Certificate, Formula, Kernel, Sort, Theory}
+
+class StepsSuite extends munit.FunSuite:
+  private def ints(names: String*) = names.toList.map(Unknown(_, "", true))
+  private def task(us: List[Unknown], ask: Ask, givens: String*) = Task("", us, givens.toList.map(g => Given(g, g)), ask)
+  /** a script for a proposer; when it ends, it gives up */
+  private def play(t: Task, moves: Move*): Run =
+    var left = moves.toList
+    val steps = Steps.of(t).fold(sys.error, identity)
+    steps.solve(_ => { val m = left.headOption.getOrElse(Move.Drop); left = left.drop(1); (m, "") }, moves.length)
+  private def verdicts(r: Run) = r.turns.map(_.verdict)
+
+  test("statements: read, shown, and refused with a reason"):
+    val st = Statement(List("x", "y"), Sort.Int)
+    def s(t: String) = st.read(t).map(Statement.show(_, st.definitions))
+    assertEquals(s("2x + 3*(y - 1) = 12"), Right("2*x + 3*(y - 1) = 12"))
+    assertEquals(s("1 <= x < 5"), Right("1 <= x and x < 5"))
+    assertEquals(s("not (x = 1 or y > 2)"), Right("x != 1 and y <= 2"))
+    assertEquals(s("x mod 5 = 2"), Right("(x mod 5) = 2"))
+    assertEquals(s("3 | x"), Right("(x mod 3) = 0"))
+    assertEquals(s("x is even"), Right("(x mod 2) = 0"))
+    assertEquals(s("x/2 + y/3 = 5"), Right("3*x + 2*y = 30"))
+    assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
+    assert(s("1/x = 2").left.exists(_.contains("division by an unknown")))
+    assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
+
+  test("a step that follows is a fact; one that does not is met by an example; the answer is proved and shown possible"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x", "y")), "x + y = 12", "y = 2*x"),
+      Move.Claim("x = 5"), Move.Claim("3*x = 12"), Move.Answer("x = 4 and y = 8"))
+    assert(verdicts(r)(0).isInstanceOf[Verdict.NotSo], verdicts(r)(0))
+    assertEquals(verdicts(r)(1), Verdict.Proved("3*x = 12"))
+    r.outcome match
+      case Outcome.Solved(a, List(e), rests, proof) =>
+        assertEquals(a, "x = 4 and y = 8"); assertEquals(e, "x = 4, y = 8"); assertEquals(rests.length, 2)
+        assert(Certificate.checkAlone(Certificate.of(proof)).isRight, "checked again from its text")
+      case o => fail(o.toString)
+
+  test("an answer that is only one of several is not accepted"):
+    val t = task(ints("x"), Ask.Find(List("x")), "x*x = 9")
+    val r = play(t, Move.Answer("x = 3"), Move.Answer("x = 3 or x = -3"))
+    assertEquals(verdicts(r)(0), Verdict.NotSo("x = -3"))
+    r.outcome match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 3", "x = -3"))
+      case o => fail(o.toString)
+
+  test("an answer that adds an impossible value is not accepted"):
+    val r = play(task(ints("x"), Ask.Find(List("x")), "x + 1 = 4"), Move.Answer("x = 3 or x = 7"))
+    assert(verdicts(r).head.isInstanceOf[Verdict.Open], verdicts(r).head)
+
+  test("cases must cover everything; those that contradict close by themselves; the one left holds outside"):
+    val t = task(ints("n"), Ask.Find(List("n")), "10 <= n <= 14", "n mod 3 = 1", "n is even")
+    val r = play(t, Move.Cases("n = 11 or n = 13"), Move.Cases("n = 10 or n = 11 or n = 12 or n = 13 or n = 14"),
+      Move.Conclude("n = 10"), Move.Answer("n = 10"))
+    assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10"))
+    assert(verdicts(r)(1).isInstanceOf[Verdict.Opened], verdicts(r)(1))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+
+  test("a supposition that contradicts itself proves the opposite; a conclusion under it stays conditional"):
+    val t = task(ints("x", "y"), Ask.Prove("x <= 5"), "x + y = 10", "y >= 5")
+    val r = play(t, Move.Suppose("x > 5"), Move.Answer(""))
+    assert(verdicts(r)(0).toString.contains("so x <= 5"), verdicts(r)(0))
+    assert(r.outcome.isInstanceOf[Outcome.Yes])
+    val c = play(task(ints("x", "y"), Ask.Prove("x > 3 -> y < 7"), "x + y = 10"),
+      Move.Suppose("x > 3"), Move.Answer(""), Move.Conclude("y < 7"), Move.Answer(""))
+    assert(verdicts(c)(1).isInstanceOf[Verdict.Unfit], "no answer from inside a branch")
+    assert(c.outcome.isInstanceOf[Outcome.Yes], c)
+
+  test("what only a branch knows is not known outside it"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"),
+      Move.Suppose("x = 3"), Move.Claim("y = 7"), Move.Drop, Move.Claim("y = 7"))
+    assertEquals(verdicts(r)(1), Verdict.Proved("y = 7"))
+    assert(verdicts(r)(3).isInstanceOf[Verdict.NotSo], verdicts(r)(3))
+
+  test("examples are an observation, not a fact"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"), Move.Try("x = 3"), Move.Claim("x = 3"))
+    assertEquals(verdicts(r)(0), Verdict.Seen("small examples that fit: x = 3, y = 7 (this proves nothing)"))
+    assert(verdicts(r)(1).isInstanceOf[Verdict.NotSo])
+
+  test("the largest value: the bound proved, and reached"):
+    val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
+    val r = play(t, Move.Answer("8"), Move.Answer("10"), Move.Answer("x + y = 9"))
+    assert(verdicts(r)(0).isInstanceOf[Verdict.NotSo], "8 is not the largest")
+    assert(verdicts(r)(1).isInstanceOf[Verdict.Open], "10 is a bound, not reached")
+    r.outcome match
+      case Outcome.Solved(a, es, _, _) => assertEquals(a, "x + y <= 9"); assertEquals(es, List("x = 4, y = 5"))
+      case o => fail(o.toString)
+
+  test("two readings compared: the same said otherwise, and a difference with its example"):
+    val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a - b = 3", "a >= 0", "b >= 0")
+    def other(gs: String*) = t.copy(givens = gs.toList.map(g => Given(g, g)))
+    assertEquals(Reading.compare(t, other("b = a - 3", "b >= 0")), Right(Nil))
+    val Right(List(d)) = Reading.compare(t, other("b = a - 3", "a >= 0")): @unchecked
+    assertEquals((d.says, d.byFirst), ("b >= 0", true)); assertEquals(d.example, Some("a = 0, b = -3"))
+    assert(Reading.compare(t, t.copy(ask = Ask.Find(List("a")))).exists(_.nonEmpty))
+
+  test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
+    val prose = "Ann has 3 more coins than Bob. Together they have 21."
+    val t = Task(prose, ints("a", "b"), List(Given("Ann has 3 more coins than Bob", "a = b + 3"),
+      Given("in total 21", "a + b = 21")), Ask.Find(List("a", "b")))
+    assertEquals(Reading.faults(t).length, 1, Reading.faults(t))
+    assertEquals(Reading.faults(t.copy(givens = t.givens.take(1))).length, 1)
+    assertEquals(Reading.faults(t.copy(givens = List(t.givens.head, Given("Together they have 21", "a + b = 21")))), Nil)
+
+  test("conditions that contradict each other; a yes-or-no question answered by an example"):
+    assert(play(task(ints("n"), Ask.Find(List("n")), "n mod 4 = 1", "n is even"), Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
+    val no = play(task(ints("n"), Ask.Decide("n*n > n"), "n >= 0"), Move.Answer(""))
+    assertEquals(no.outcome, Outcome.No("n = 0"))
+
+  test("rationals: exact, a third is a third"):
+    val r = play(Task("", List(Unknown("x", "", false)), List(Given("", "x/2 + x = 0.5")), Ask.Find(List("x"))), Move.Answer("3*x = 1"))
+    r.outcome match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 1/3"))
+      case o => fail(o.toString)
+
+  test("the judge against brute force: nothing false is ever proved"):
+    val rnd = scala.util.Random(7)
+    var proved, refuted, open = 0
+    for _ <- 1 to 300 do
+      def c = rnd.between(-4, 5); def term = s"$c*x + $c*y"
+      def cmp = Seq("=", "<=", "!=", "<")(rnd.nextInt(4))
+      def atom = s"$term $cmp ${rnd.between(-9, 10)}"
+      val st = Statement(List("x", "y"), Sort.Int)
+      val known = List(s"-4 <= x <= 4", "-4 <= y <= 4", atom, s"$atom or $atom").map(st.read(_).toOption.get)
+      val goal = st.read(if rnd.nextBoolean() then atom else s"$atom or $atom").toOption.get
+      val ex = Examples(st.variables, st.variables.toSet)
+      val truths = for x <- -4 to 4; y <- -4 to 4; m = st.variables.zip(List(Rat(x), Rat(y))).toMap
+        if known.forall(ex.truth(_, m).contains(true)) yield ex.truth(goal, m).contains(true)
+      val follows = truths.forall(identity)
+      val j = Judge(Kernel(Theory.empty))
+      j.prove(goal, known.map(j.assume)) match
+        case Some(t) =>
+          assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
+          assert(t.hyps.subsetOf(known.toSet), t.hyps); proved += 1
+        case None => if follows then open += 1 else refuted += 1
+    println(s"proved $proved, does not follow $refuted, follows and not found $open")
+    assert(proved > 20); assert(open <= 15, open)
