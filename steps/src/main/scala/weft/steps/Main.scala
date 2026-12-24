@@ -13,7 +13,8 @@ object Main:
   def chat(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
       system: String,
       user: String,
-      shape: Ty
+      shape: Ty,
+      temperature: Double
   ): String = send(url, model, tokens)(
     system,
     user,
@@ -23,19 +24,21 @@ object Main:
       "type" -> Json.Str("weft_grammar"),
       "name" -> Json.Str("schema"),
       "kind" -> Json.Str(TyJson.kind(List(shape)))
-    ))
+    )),
+    temperature
   )
 
   def send(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
       system: String,
       user: String,
       most: Int,
-      more: List[(String, Json)] = Nil
+      more: List[(String, Json)] = Nil,
+      temperature: Double = 0
   ): String =
     def msg(r: String, c: String) = Json.obj("role" -> Json.Str(r), "content" -> Json.Str(c))
     val body = Json.obj(List(
       "model" -> Json.Str(model),
-      "temperature" -> Json.Num(0),
+      "temperature" -> Json.Num(temperature),
       "max_tokens" -> Json.Num(most),
       "messages" -> Json.Arr(Vector(msg("system", system), msg("user", user)))
     ) ++ more*)
@@ -78,6 +81,9 @@ object Main:
     case Outcome.No(e) => s"NO: $e fits every condition"
     case Outcome.Impossible(rests, _) =>
       s"THE CONDITIONS CONTRADICT EACH OTHER:\n${rests.map("    " + _).mkString("\n")}"
+    case Outcome.Unsettled(c, end) =>
+      s"NOT SETTLED: the text may or may not say \"$c\", and the answer hangs on it. Read as it was:\n" +
+        told(Run(end, r.turns))
     case Outcome.GaveUp(known) => s"NOT SOLVED. Known so far:\n${known.map("    " + _).mkString("\n")}"
 
   def main(args: Array[String]): Unit =

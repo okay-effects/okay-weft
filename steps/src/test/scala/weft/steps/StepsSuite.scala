@@ -189,6 +189,25 @@ class StepsSuite extends munit.FunSuite:
     assertEquals((d.says, d.byFirst), ("b >= 0", true)); assertEquals(d.example, Some("a = 0, b = -3"))
     assert(Reading.compare(t, t.copy(ask = Ask.Find(List("a")))).exists(_.nonEmpty))
 
+  test("readings in dispute: an answer that hangs on the disputed condition is not given as the answer"):
+    val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 5", "a*b = 6")
+    val both = Move.Answer("(a = 2 and b = 3) or (a = 3 and b = 2)")
+    assert(play(t, both).outcome.isInstanceOf[Outcome.Solved])
+    assert(play(t.copy(disputed = List("a < b")), both).outcome.isInstanceOf[Outcome.Unsettled], "breaks an example")
+    assert(play(t.copy(disputed = List("a >= 0")), both).outcome.isInstanceOf[Outcome.Solved], "changes nothing")
+    val s = t.copy(givens = t.givens :+ Given("", "a < b"), disputed = List("a < b"))
+    assert(play(s, Move.Answer("a = 2 and b = 3")).outcome.isInstanceOf[Outcome.Unsettled], "the proof uses it")
+
+  test("the best example so far is shown to the proposer"):
+    val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
+    var best = List.empty[Option[String]]
+    val moves = Iterator(Move.Try("x = 1 and y = 1. Fine"), Move.Claim("x + y <= 7"), Move.Try("x = 0 and y = 0"),
+      Move.Answer("9"))
+    Steps.of(t).toOption.get.solve(v => { best ::= v.best; (moves.next(), "") }, 4)
+    assertEquals(best.head, best(1))
+    assert(best(2).exists(_.contains("(x + y = 2)")), best)
+    assert(best.head.exists(e => e.contains("= 8)") || e.contains("= 9)")), best)
+
   test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
     val prose = "Ann has 3 more coins than Bob. Together they have 21."
     val t = Task(

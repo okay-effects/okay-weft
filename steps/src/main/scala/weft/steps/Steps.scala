@@ -20,8 +20,15 @@ final case class Unknown(name: String, meaning: String, integer: Boolean)
 /** a condition: the prose's own words, and what they say */
 final case class Given(quote: String, says: String)
 
-/** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it */
-final case class Task(text: String, unknowns: List[Unknown], givens: List[Given], ask: Ask)
+/** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it. `disputed`: conditions one
+ * reading of the text had and another had not; an answer that hangs on one of them is not given as the answer */
+final case class Task(
+    text: String,
+    unknowns: List[Unknown],
+    givens: List[Given],
+    ask: Ask,
+    disputed: List[String] = Nil
+)
 
 enum Move:
   case Claim(says: String)
@@ -52,7 +59,8 @@ enum Verdict:
 final case class Turn(move: Move, why: String, verdict: Verdict)
 
 /** what the proposer sees */
-final case class View(task: Task, facts: List[(String, String)], branches: List[String], turns: List[Turn], left: Int)
+final case class View(task: Task, facts: List[(String, String)], branches: List[String], turns: List[Turn], left: Int,
+    best: Option[String] = None)
 
 /** THE PROPOSER: the next step from what is known, and why. A model, a person, a script — it is trusted for nothing.
  * (A function, not an effect: the judge runs a program of its own for each proof, and one program is not run inside
@@ -69,6 +77,9 @@ enum Outcome:
 
   /** the conditions contradict each other */
   case Impossible(rests: List[String], proof: Thm)
+
+  /** `end` was reached, and it is another one where the text is read with (or without) `condition` */
+  case Unsettled(condition: String, end: Outcome)
   case GaveUp(known: List[String])
 
 final case class Run(outcome: Outcome, turns: List[Turn])
@@ -91,6 +102,48 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def show(f: Formula): String = Statement.show(f, st.definitions)
   private def show(m: Map[V, Rat]): String = st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")
 
+  private lazy val disputed: List[(String, Formula)] =
+    task.disputed.flatMap(s => st.read(s).toOption.toList.flatMap(Statement.parts).map(s -> _))
+
+  /** the end holds however the disputed conditions are read: the proof uses none of them, and every example fits them.
+   * (One more condition takes no proof away; one fewer takes no example away.) */
+  private def settled(end: Outcome): Outcome =
+    def hangs(proof: Option[Thm]): Option[String] =
+      disputed.collectFirst {
+        case (s, f) if proof.exists(_.hyps.exists(h => Statement.parts(h).contains(f))) => s
+      }.orElse(disputed.collectFirst {
+        case (s, f) if shown.exists(m => examples(f :: pinned(m) ++ definitions).isEmpty) => s
+      })
+    (end match
+      case Outcome.Solved(_, _, _, t) => hangs(Some(t))
+      case Outcome.Yes(t) => hangs(Some(t))
+      case Outcome.Impossible(_, t) => shown = Nil; hangs(Some(t))
+      case Outcome.No(_) => hangs(None)
+      case _ => None
+    ).fold(end)(Outcome.Unsettled(_, end))
+  private def pinned(m: Map[V, Rat]): List[Formula] =
+    st.variables.filter(m(_).whole).map(v => Eq(v, literal(v, m(v).n)))
+
+  /** the examples an end was reached with */
+  private var shown: List[Map[V, Rat]] = Nil
+
+  /** the best value met where the largest or smallest is asked: of examples that fit every condition */
+  private def better(old: Option[(Rat, String)], move: Move): Option[(Rat, String)] = asked match
+    case Right(Goal.Bound(e, most)) =>
+      val fs = move match
+        case Move.Try(t) => st.read(tried(t)).toOption.toList
+        case Move.Claim(t) => st.read(t).toOption.map(Statement.not).toList
+        case Move.Answer(t) => bound(Goal.Bound(e, most), t).toOption.map(Statement.not).toList
+        case _ => Nil
+      val met = fs.flatMap(f => examples(f :: conditions.map(_._2) ++ definitions)).flatMap(m =>
+        Examples(st.variables, integers, st.definitions).value(e, m).map(_ -> seen(m)))
+      (old.toList ++ met).reduceOption((a, b) => if (b._1.compare(a._1) > 0) == most && b._1 != a._1 then b else a)
+    case _ => None
+
+  /** a try proves nothing: remarks after the statement are let be */
+  private def tried(t: String): String =
+    if st.read(t).isRight then t else t.split(raw"\.\s| satisf| gives").head
+
   /** an example met on the way: where the largest or smallest is asked, with what it comes to */
   private def seen(m: Map[V, Rat]): String = show(m) + (asked match
     case Right(Goal.Bound(e, _)) => Examples(st.variables, integers, st.definitions).value(e, m).fold("")(n =>
@@ -106,7 +159,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     s.frames.reverse.flatMap(_.facts.reverse).map(f => f.id -> show(f.thm.concl)),
     s.frames.reverse.collect { case f if f.about.nonEmpty => f.about },
     s.turns.reverse,
-    left
+    left,
+    s.best.map((_, e) => e)
   )
   private def rests(t: Thm): List[String] =
     conditions.collect { case (q, f) if t.hyps.contains(f) => s"${show(f)}  (\"$q\")" }
@@ -119,15 +173,15 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val (move, why) = next(view(s, left))
         val (after1, verdict) =
           if refused(s, move) then
-            (Right(s), Verdict.Unfit("this very step was refused already and nothing new is known: take another way"))
+            (Right(s), Again)
           else step(s, move)
         val turn = Turn(move, why, verdict)
         heard(turn)
         after1 match
-          case Left(end) => Run(end, (turn :: s.turns).reverse)
-          case Right(n) => go(n.copy(turns = turn :: s.turns), left - 1)
+          case Left(end) => Run(settled(end), (turn :: s.turns).reverse)
+          case Right(n) => go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), left - 1)
     closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1)) match
-      case Left(end) => Run(end, Nil)
+      case Left(end) => Run(settled(end), Nil)
       case Right(s) => go(s, budget)
 
   /** the move was made since the last thing learnt, and came to nothing */
@@ -177,8 +231,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Move.Drop => s.frames.head.kind match
           case Kind.Supposed(_) => (Right(s.copy(frames = s.frames.tail)), Verdict.Opened("the supposition is left"))
           case _ => (Right(s), Verdict.Unfit("only a supposition can be dropped: a case must be closed or concluded"))
-      // a try proves nothing: remarks after the statement are let be
-      case Move.Try(t) => read(if st.read(t).isRight then t else t.split(raw"\.\s| satisf| gives").head) { f =>
+      case Move.Try(t) => read(tried(t)) { f =>
           examples(f :: known(s).map(_.concl), 6) match
             case Nil => (Right(s), Verdict.Seen("no small example fits (this proves nothing)"))
             case es => (
@@ -285,13 +338,16 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     val givens = conditions.map(_._2)
     def bad(why: String): Next = (Right(s), Verdict.Unfit(why))
     def solved(t: Thm, es: List[Map[V, Rat]]): Next =
+      shown = es
       (Left(Outcome.Solved(show(t.concl), es.map(show), rests(t), t)), Verdict.Proved(show(t.concl)))
     asked match
       case Left(why) => bad(why)
       case Right(Goal.Statement(g, open)) => judge.prove(g, known(s)) match
           case Some(t) => (Left(Outcome.Yes(t)), Verdict.Proved(show(g)))
           case None => examples(Statement.not(g) :: givens ++ definitions).headOption match
-              case Some(e) if open => (Left(Outcome.No(show(e))), Verdict.NotSo(show(e)))
+              case Some(e) if open =>
+                shown = List(e)
+                (Left(Outcome.No(show(e))), Verdict.NotSo(show(e)))
               case Some(e) => bad(s"what is to be proved is false: ${show(e)} fits every condition and breaks it")
               case None =>
                 (Right(s), Verdict.Open("it does not follow yet from what is known: claim more on the way to it"))
@@ -344,6 +400,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     )
 
 object Steps:
+  val Again: Verdict =
+    Verdict.Unfit("this very step was refused already and nothing new is known: take another way")
+
   /** the task made ready, or why it cannot be read */
   def of(task: Task, judge: Judge = Judge()): Either[String, Steps] =
     val sort = if task.unknowns.forall(_.integer) then Sort.Int else Sort.Dec
@@ -371,7 +430,12 @@ object Steps:
     /** the cases, all of them proved to cover everything; the ends of those gone through */
     case Case(all: Thm, ends: List[Thm])
   private final case class Frame(about: String, facts: List[Fact], kind: Kind)
-  private final case class State(frames: List[Frame], turns: List[Turn], count: Int):
+  private final case class State(
+      frames: List[Frame],
+      turns: List[Turn],
+      count: Int,
+      best: Option[(Rat, String)] = None
+  ):
     def learn(t: Thm): State =
       if frames.exists(_.facts.exists(_.thm.concl == t.concl)) then this
       else

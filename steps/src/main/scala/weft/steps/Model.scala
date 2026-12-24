@@ -5,20 +5,20 @@ import weft.graph.loop.Ty
 
 /** WHAT ASKS A LANGUAGE MODEL: to read a task into conditions (twice, the second time not told of the first), and to
  * propose the next step. `ask` is the model: the system's words, the user's, the type its reply is a value of
- * (as JSON) => the reply */
-final class Model(ask: (String, String, Ty) => String, log: String => Unit = _ => ()):
+ * (as JSON), how freely it is to choose (its temperature) => the reply */
+final class Model(ask: (String, String, Ty, Double) => String, log: String => Unit = _ => ()):
   import Model.*
 
   /** the task read, both readings agreeing; or why not */
   def read(text: String): Either[String, Task] =
     first(text).flatMap { a =>
       log("reading 1:\n" + show(a))
-      settle(a, again(a), 2)
+      settle(a, again(a), 2, Nil)
     }
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
     def go(n: Int, said: String): Either[String, Task] =
-      val reply = ask(system, user + said, taskShape)
+      val reply = ask(system, user + said, taskShape, 0)
       val made =
         scala.util.Try(make(Json.fromText(reply))).toEither.left.map(e => s"not the JSON asked for: ${e.getMessage}")
       val wrong = made.fold(List(_), Reading.faults)
@@ -41,10 +41,10 @@ final class Model(ask: (String, String, Ty) => String, log: String => Unit = _ =
       task(a.text, j).copy(unknowns = a.unknowns)
     )
 
-  private def settle(a: Task, b: Either[String, Task], left: Int): Either[String, Task] =
+  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[String]): Either[String, Task] =
     b.flatMap(b =>
       Reading.compare(a, b).flatMap { ds =>
-        if ds.isEmpty then { log("reading 2 says the same"); Right(a) }
+        if ds.isEmpty then { log("reading 2 says the same"); Right(a.copy(disputed = before)) }
         else
           val differ = ds.map(d =>
             s"- only reading ${if d.byFirst then 1 else 2} says: ${d.says}" +
@@ -62,17 +62,21 @@ final class Model(ask: (String, String, Ty) => String, log: String => Unit = _ =
               2
             )(j => task(a.text, j).copy(unknowns = a.unknowns))
             // the third agrees with one of the two: two of three; otherwise it is compared with a fresh one
+            val disputed = (before ++ ds.map(_.says)).distinct
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
-              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c) }
-              else settle(c, again(c), left - 1)
+              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c.copy(disputed = disputed)) }
+              else settle(c, again(c), left - 1, disputed)
             }
       }
     )
 
   /** the proposer */
   val propose: Proposer = view =>
-    val j = scala.util.Try(Json.fromText(ask(stepWords, viewed(view), moveShape))).getOrElse(Json.obj())
+    // the same step proposed again and again: the likeliest reply is the one already refused
+    val stuck = view.turns.reverse.takeWhile(t => t.verdict == Steps.Again).length
+    val freely = math.min(1.0, 0.5 * stuck)
+    val j = scala.util.Try(Json.fromText(ask(stepWords, viewed(view), moveShape, freely))).getOrElse(Json.obj())
     def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
     val says = s("says")
     val move = s("do") match
@@ -193,5 +197,6 @@ $language"""
     if v.branches.nonEmpty then b ++= s"\nYOU ARE INSIDE: ${v.branches.mkString(" / ")}\n"
     if v.turns.nonEmpty then
       b ++= s"\nLAST STEPS\n${v.turns.takeRight(12).map(t => s"${say(t.move)}\n  ${say(t.verdict)}").mkString("\n")}\n"
+    v.best.foreach(e => b ++= s"\nBEST EXAMPLE SO FAR: $e. Claim that nothing is better, or find a better one.\n")
     b ++= s"\n${v.left} steps left. The next step:"
     b.toString
