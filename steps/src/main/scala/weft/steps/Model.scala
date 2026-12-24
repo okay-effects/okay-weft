@@ -99,10 +99,11 @@ k" but n mod 7 = 2."""
   (a count of things is) or a real number.
 - givens: one condition for each thing the text says, with the exact words of the text it comes from (copied, not
   changed), and the statement. Also what the words imply: a count is not negative, a digit is from 0 to 9, a leading
-  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply. A quote with no condition of
-  its own is left out; no remarks in a statement.
-- ask: "find" (says: only the names asked, separated by commas: a, b), "prove" or "decide" (says: the statement; decide: a
-  yes-or-no question), "max" or "min" (says: the expression).
+  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply. A quote whose
+  condition another one already has gets an empty statement. No remarks in a statement. An order the words give (the
+  largest, the middle one, the smallest) is a condition: a < b and b < c.
+- ask: "find" (says: only the names asked, separated by commas: a, b), "prove" or "decide" (says: the
+  statement; decide: a yes-or-no question), "max" or "min" (says: the expression).
 $language"""
 
   private val stepWords =
@@ -113,7 +114,8 @@ Reply with "why" (one or two sentences: what you see and what you try), "do" and
 - cases: "a or b or c", which must cover everything. Each case is then its own branch; one that contradicts itself is
   closed by the judge.
 - suppose: something to see where it leads; a contradiction proves its opposite.
-- conclude: what the open branch comes to (for a branch that does not contradict itself).
+- conclude: what the open branch comes to; "a contradiction" if it is impossible. A case that leaves one value for
+  everything asked closes by itself.
 - try: a statement; you are shown small examples that fit it and everything known. They prove nothing and show
   where to look.
 - drop: leave a supposition.
@@ -149,7 +151,8 @@ $language"""
     Task(
       text,
       l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")),
-      l("givens").map(g => Given(s(g, "quote"), s(g, "says"))),
+      // an empty statement: the quote's condition is in another one
+      l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty),
       s(a, "kind") match
         case "find" => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
         case "prove" => Ask.Prove(says)

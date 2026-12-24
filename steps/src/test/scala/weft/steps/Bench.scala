@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import okay.effects.json.Json
 
 /** A MEASURE, not a test: prose tasks made for this file, the answer of each by brute force here, never shown to the
- * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from "nineteen" on; plain: the model alone, asked for the
+ * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from
+ * "nineteen" on; plain: the model alone, asked for the
  * numbers */
 object Bench:
   /** `answers`: every answer, each its numbers in the order asked */
@@ -130,29 +131,29 @@ object Bench:
     ),
     Case(
       "stamps",
-      "Stamps are sold at 7, 12 and 17 cents. A letter needs exactly 163 cents of stamps. What is the smallest number " +
-        "of stamps that can be put on it?",
+      "Stamps are sold at 7, 12 and 17 cents. A letter needs exactly 163 cents of stamps. What is the smallest " +
+        "number of stamps that can be put on it?",
       () =>
         val n = for a <- r(0, 23); b <- r(0, 13); c <- r(0, 9) if 7 * a + 12 * b + 17 * c == 163 yield a + b + c
         List(List(n.min))
     ),
     Case(
       "products",
-      "Two positive integers, the first smaller than the second: their product added to their sum gives 71, and their " +
-        "product multiplied by their sum gives 880. What are they?",
+      "Two positive integers, the first smaller than the second: their product added to their sum gives 71, and " +
+        "their product multiplied by their sum gives 880. What are they?",
       () => for a <- r(1, 80); b <- r(a + 1, 80) if a * b + a + b == 71 && a * b * (a + b) == 880 yield List(a, b)
     ),
     Case(
       "sumsquares",
-      "The squares of two positive integers add up to 325, and the first is smaller than the second. What are the two " +
-        "numbers? Give every possibility.",
+      "The squares of two positive integers add up to 325, and the first is smaller than the second. What are the " +
+        "two numbers? Give every possibility.",
       () => for a <- r(1, 18); b <- r(a + 1, 18) if a * a + b * b == 325 yield List(a, b)
     ),
     Case(
       "workshop",
-      "A workshop makes chairs, desks and lamps. A chair takes 3 hours, 4 boards and 1 bolt; a desk 7 hours, 9 boards " +
-        "and 5 bolts; a lamp 2 hours, 1 board and 4 bolts. There are 40 hours, 47 boards and 31 bolts. A chair brings " +
-        "11 euro, a desk 27 and a lamp 8. What is the largest number of euro it can earn?",
+      "A workshop makes chairs, desks and lamps. A chair takes 3 hours, 4 boards and 1 bolt; a desk 7 hours, 9 " +
+        "boards and 5 bolts; a lamp 2 hours, 1 board and 4 bolts. There are 40 hours, 47 boards and 31 bolts. A " +
+        "chair brings 11 euro, a desk 27 and a lamp 8. What is the largest number of euro it can earn?",
       () =>
         val earned =
           for
@@ -163,8 +164,8 @@ object Bench:
     ),
     Case(
       "parity",
-      "Fifteen boxes hold 3, 5 or 7 balls each, and there are 60 balls in all. How many boxes of 3, of 5 and of 7 are " +
-        "there? Give every possibility.",
+      "Fifteen boxes hold 3, 5 or 7 balls each, and there are 60 balls in all. How many boxes of 3, of 5 and of 7 " +
+        "are there? Give every possibility.",
       () =>
         for a <- r(0, 15); b <- r(0, 15); c <- r(0, 15) if a + b + c == 15 && 3 * a + 5 * b + 7 * c == 60
         yield List(a, b, c)

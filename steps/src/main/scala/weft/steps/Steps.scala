@@ -165,6 +165,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         }
       case Move.Conclude(t) => s.frames.head.kind match
           case Kind.Root => (Right(s), Verdict.Unfit("no branch is open: claim it, or answer"))
+          case _ if st.read(t).isLeft && t.toLowerCase.matches("(?s).*(impossible|contradict).*") =>
+            proved(s, False)(ended(s, _, Verdict.Proved("a contradiction")))
           case _ => read(t)(f => proved(s, f)(t => ended(s, t, Verdict.Proved(show(f)))))
       case Move.Drop => s.frames.head.kind match
           case Kind.Supposed(_) => (Right(s.copy(frames = s.frames.tail)), Verdict.Opened("the supposition is left"))
@@ -182,7 +184,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               )
         }
       case Move.Answer(t) =>
-        if s.frames.length == 1 then answer(s, t)
+        // the whole answer may be found from inside a branch: judged first by what is known outside it
+        val whole = answer(s.copy(frames = s.frames.takeRight(1)), t)
+        if s.frames.length == 1 || whole._1.isLeft then whole
         else
           // an answer given inside a branch is what that branch comes to: the others are still to be gone through
           asked match
@@ -195,23 +199,36 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
-    judge.prove(f, known(s)) match
-      case Some(t) => next(t)
-      case None => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
-          case Some(e) => (Right(s), Verdict.NotSo(show(e)))
+    examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
+      case Some(e) => (Right(s), Verdict.NotSo(show(e)))
+      case None => judge.prove(f, known(s)) match
+          case Some(t) => next(t)
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   private def claim(s: State, f: Formula): Next =
     if known(s).exists(_.concl == f) then (Right(s), Verdict.Unfit("known already"))
     else proved(s, f)(t => after(s.learn(t), Verdict.Proved(show(f))))
 
-  /** the state after a move, its innermost branch closed if it contradicts itself */
-  private def after(s: State, v: Verdict): Next = judge.contradiction(known(s)) match
-    case None => (Right(s), v)
-    case Some(no) => s.frames.head.kind match
-        case Kind.Root =>
-          (Left(Outcome.Impossible(rests(no), no)), Verdict.Proved("the conditions contradict each other"))
-        case _ => ended(s, no, v)
+  /** the state after a move, its innermost branch closed if it contradicts itself, or if it is a case that leaves one
+   * value for everything asked: such a case is done, and saying so is no step of the task */
+  private def after(s: State, v: Verdict): Next =
+    val known_ = known(s)
+    examples(known_.map(_.concl), 2) match
+      case Nil => judge.contradiction(known_) match
+          case None => (Right(s), v)
+          case Some(no) => contradicted(s, no, v)
+      case List(m) => (s.frames.head.kind, asked) match
+          case (_: Kind.Case, Right(Goal.Values(vs))) if vs.forall(m(_).whole) =>
+            val f = vs.map(x => Eq(x, literal(x, m(x).n))).reduceRight[Formula](And(_, _))
+            judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+          case _ => (Right(s), v)
+      case _ => (Right(s), v)
+  private def literal(x: V, n: BigInt): Term = if x.sort == Sort.Int then Term.I(n) else Term.D(BigDecimal(n))
+  private def contradicted(s: State, no: Thm, v: Verdict): Next =
+    s.frames.head.kind match
+      case Kind.Root =>
+        (Left(Outcome.Impossible(rests(no), no)), Verdict.Proved("the conditions contradict each other"))
+      case _ => ended(s, no, v)
   private def closed(s: State): Either[Outcome, State] = after(s, Verdict.Opened(""))._1
 
   private def enter(s: State, k: Kind.Case): State =
@@ -233,7 +250,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     ).filter(_.nonEmpty).mkString("; "))
     // where that leaves the proposer: a branch closed is easily taken for all of them
     def out(o: String) = told(s.frames(1).kind match
-      case Kind.Root => s"$o; no branch is open now"
+      case Kind.Root => s"$o; no branch is open now: if this is all that is asked, answer"
       case _ => s"$o; you are still inside \"${s.frames(1).about}\"")
     frame.kind match
       case Kind.Root => sys.error("the root does not end")

@@ -8,7 +8,7 @@ import okay.proof.Term.{D, I, V}
 /** THE JUDGE: whether a statement FOLLOWS from theorems already had. It looks for a proof — the arithmetic by
  * okay-proof's procedures, round them cases on `or` and `≠`, and known equalities put in — and every step of what it
  * finds is made by the kernel. So this code can miss a proof; it cannot accept a claim that does not follow. */
-final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8, splits: Int = 200):
+final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8, splits: Int = 3000):
   import Judge.*
   private val lemmas = Lemmas(kernel)
 
@@ -16,13 +16,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
   def assume(f: Formula): Thm = get(Rule.Assume(f))
 
   /** a proof of `goal` from `known` found in the time given, or none */
-  def prove(goal: Formula, known: List[Thm]): Option[Thm] =
-    val search = Search(System.nanoTime() + (seconds * 1e9).toLong)
+  def prove(goal: Formula, known: List[Thm], within: Double = seconds): Option[Thm] =
+    val search = Search(System.nanoTime() + (within * 1e9).toLong)
     try search.goal(goal, known)
     catch case _: Late => None
 
   /** `known` contradict each other: the proof */
-  def contradiction(known: List[Thm]): Option[Thm] = prove(False, known)
+  def contradiction(known: List[Thm]): Option[Thm] = prove(False, known, math.min(seconds, 2))
 
   /** from `cases` (`a ∨ (b ∨ c)`) and each case's end — its contradiction, or its conclusion proved under it — the
    * disjunction of the conclusions */
@@ -217,7 +217,38 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
             case (t, Not(Eq(a, b))) if Linear.comparison(Eq(a, b)).isDefined =>
               unequal(t, a, b, known.filterNot(_ eq t))
             case (t, Not(And(a, b))) => notBoth(t, a, b, known.filterNot(_ eq t))
-          }.getOrElse(together(known))
+          }.getOrElse(narrowed(known).orElse(together(known)))
+
+    /** products of integers, and no cases left: an integer unknown with proved bounds is halved between them until
+     * each part contradicts itself — down to its single values, each put in */
+    private def narrowed(known: List[Thm]): Option[Thm] =
+      val vs = known.filter(nonlinear).flatMap(_.concl.free).distinct.filter(_.sort == Sort.Int)
+      def bound(out: BigInt => Formula, ns: List[BigInt]): Option[(BigInt, Thm)] =
+        ns.iterator.flatMap(n => numbers(assume(out(n)) :: known).map(n -> _)).nextOption()
+      def turned(out: Formula, no: Thm) = direct(Statement.not(out), List(get(Rule.NotI(out, no))))
+      val ranges = vs.flatMap { v =>
+        for
+          (hi, up) <- bound(n => Lt(I(n), v), Powers)
+          (lo, down) <- bound(n => Lt(v, I(n)), List(BigInt(1), BigInt(0)) ++ Powers.map(-_))
+          below <- turned(Lt(v, I(lo)), down)
+          above <- turned(Lt(I(hi), v), up)
+        yield (v, lo, hi, below, above)
+      }
+      ranges.minByOption((_, lo, hi, _, _) => hi - lo).flatMap { (v, lo, hi, down, up) =>
+        def halve(lo: BigInt, hi: BigInt, down: Thm, up: Thm): Option[Thm] =
+          left -= 1
+          tick()
+          if lo == hi then falsum(direct(Eq(v, I(lo)), List(down, up)).toList ++ known)
+          else numbers(down :: up :: known).orElse {
+              val m = (lo + hi).bigInteger.shiftRight(1)
+              either(
+                Le(v, I(m)),
+                le => halve(lo, m, down, le),
+                gt => direct(Le(I(BigInt(m) + 1), v), List(gt)).flatMap(halve(BigInt(m) + 1, hi, _, up))
+              )
+            }
+        halve(lo, hi, down, up)
+      }
 
     private def nonlinear(t: Thm): Boolean = Judge.nonlinear(t.concl)
     private def nonlinear(f: Formula): Boolean = Judge.nonlinear(f)
@@ -246,6 +277,7 @@ object Judge:
   private def nonlinear(f: Formula): Boolean =
     Linear.comparison(f).exists(_._1.coeffs.keysIterator.exists(m => Linear.factors(m).length > 1))
 
+  private val Powers = List(1, 4, 16, 64, 256, 1024).map(BigInt(_))
   private val One = java.math.BigDecimal.ONE
   private final class Late extends RuntimeException(null, null, false, false)
 

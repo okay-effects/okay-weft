@@ -25,7 +25,10 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x is even"), Right("(x mod 2) = 0"))
     assertEquals(s("x/2 + y/3 = 5"), Right("3*x + 2*y = 30"))
     assertEquals(s("x is an integer and x > 1"), Right("0 = 0 and 1 < x"))
-    assertEquals(s("x >= 1; x, y are non-negative integers"), Right("1 <= x and (0 <= x and (0 <= y and (0 = 0 and 0 = 0)))"))
+    assertEquals(
+      s("x >= 1; x, y are non-negative integers"),
+      Right("1 <= x and (0 <= x and (0 <= y and (0 = 0 and 0 = 0)))")
+    )
     assertEquals(s("x and y are different"), Right("x != y"))
     assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
@@ -67,11 +70,10 @@ class StepsSuite extends munit.FunSuite:
       t,
       Move.Cases("n = 11 or n = 13"),
       Move.Cases("n = 10 or n = 11 or n = 12 or n = 13 or n = 14"),
-      Move.Conclude("n = 10"),
       Move.Answer("n = 10")
     )
     assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10"))
-    assert(verdicts(r)(1).isInstanceOf[Verdict.Opened], verdicts(r)(1))
+    assert(verdicts(r)(1).toString.contains("so n = 10"), verdicts(r)(1)) // the one that fits is decided too
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
   test("an answer inside a branch is what the branch comes to; the judge says where that leaves one"):
@@ -105,6 +107,26 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(5).isInstanceOf[Verdict.Unfit], verdicts(r)(5))
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
+  test("integers between bounds: a square that is none, and all the squares there are"):
+    val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a^2 + b^2 = 325", "a >= 1 and b >= 1", "a < b")
+    val r = play(t, Move.Suppose("a = 2"), Move.Claim("a = 1 or a = 6 or a = 10"),
+      Move.Answer("(a = 1 and b = 18) or (a = 6 and b = 17) or (a = 10 and b = 15)"))
+    assert(verdicts(r)(0).toString.contains("so a != 2"), verdicts(r)(0))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    val d = task(ints("a", "b"), Ask.Find(List("a", "b")), "a^2 - b^2 = 45", "a >= 1 and b >= 1")
+    val q = play(d, Move.Claim("a - b >= 1"), Move.Answer("(a = 23 and b = 22) or (a = 9 and b = 6)"),
+      Move.Answer("(a = 23 and b = 22) or (a = 9 and b = 6) or (a = 7 and b = 2)"))
+    assertEquals(verdicts(q)(1), Verdict.NotSo("a = 7, b = 2"))
+    assert(q.outcome.isInstanceOf[Outcome.Solved], q)
+
+  test("a case that leaves one value closes by itself; 'impossible' in words is met by an example"):
+    val t = task(ints("a", "b", "c"), Ask.Find(List("a", "b", "c")), "a + b + c = 12", "3*a + 5*b + 9*c = 60",
+      "a >= 1 and b >= 1 and c >= 1")
+    val r = play(t, Move.Cases("c = 1 or c = 2 or c = 3"))
+    assert(verdicts(r)(0).toString.contains("(a = 6 and (b = 3 and c = 3))"), verdicts(r)(0))
+    val u = play(t, Move.Suppose("c < 3"), Move.Conclude("This case is impossible."))
+    assert(verdicts(u)(1).isInstanceOf[Verdict.NotSo], verdicts(u)(1))
+
   test("disjunctions nested to the left: claimed, and gone through as cases"):
     val t = task(ints("x", "y"), Ask.Find(List("x")), "0 <= x <= 2", "x != 0", "y = x")
     val r = play(t, Move.Claim("(x <= 1 and y = 0) -> x = 0"), Move.Cases("(x = 0 or x = 1) or x = 2"),
@@ -128,11 +150,10 @@ class StepsSuite extends munit.FunSuite:
     val c = play(
       task(ints("x", "y"), Ask.Prove("x > 3 -> y < 7"), "x + y = 10"),
       Move.Suppose("x > 3"),
-      Move.Answer(""),
       Move.Conclude("y < 7"),
       Move.Answer("")
     )
-    assert(verdicts(c)(1).isInstanceOf[Verdict.Unfit], "no answer from inside a branch")
+    assert(verdicts(c)(1).toString.contains("so x <= 3 or y < 7"), verdicts(c)(1))
     assert(c.outcome.isInstanceOf[Outcome.Yes], c)
 
   test("what only a branch knows is not known outside it"):
