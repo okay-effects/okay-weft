@@ -9,14 +9,17 @@ import okay.proof.Term.V
 enum Ask:
   case Find(names: List[String])
   case Prove(says: String)
+
   /** is it so? */
   case Decide(says: String)
   case Max(of: String)
   case Min(of: String)
 
 final case class Unknown(name: String, meaning: String, integer: Boolean)
+
 /** a condition: the prose's own words, and what they say */
 final case class Given(quote: String, says: String)
+
 /** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it */
 final case class Task(text: String, unknowns: List[Unknown], givens: List[Given], ask: Ask)
 
@@ -33,10 +36,13 @@ enum Move:
 enum Verdict:
   /** a fact now */
   case Proved(what: String)
+
   /** an example fits everything known and breaks the claim */
   case NotSo(example: String)
+
   /** neither proved nor broken: not accepted */
   case Open(why: String)
+
   /** the move cannot be made here, or its text is no statement */
   case Unfit(why: String)
   case Seen(observation: String)
@@ -57,8 +63,10 @@ enum Outcome:
   /** proved, and each value it gives shown possible by an example; `rests`: the conditions the proof used */
   case Solved(answer: String, examples: List[String], rests: List[String], proof: Thm)
   case Yes(proof: Thm)
+
   /** an example fits the conditions and breaks what was asked */
   case No(example: String)
+
   /** the conditions contradict each other */
   case Impossible(rests: List[String], proof: Thm)
   case GaveUp(known: List[String])
@@ -87,14 +95,19 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** the known in scope: the outer branches' and this one's, and the definitions of remainders spoken of */
   private def known(s: State): List[Thm] = s.frames.flatMap(_.facts).map(_.thm) ++ definitions.map(judge.assume)
-  private def view(s: State, left: Int): View = View(task,
+  private def view(s: State, left: Int): View = View(
+    task,
     s.frames.reverse.flatMap(_.facts.reverse).map(f => f.id -> show(f.thm.concl)),
-    s.frames.reverse.collect { case f if f.about.nonEmpty => f.about }, s.turns.reverse, left)
+    s.frames.reverse.collect { case f if f.about.nonEmpty => f.about },
+    s.turns.reverse,
+    left
+  )
   private def rests(t: Thm): List[String] =
     conditions.collect { case (q, f) if t.hyps.contains(f) => s"${show(f)}  (\"$q\")" }
 
   def solve(next: Proposer, budget: Int = 40, heard: Turn => Unit = _ => ()): Run =
-    @annotation.tailrec def go(s: State, left: Int): Run =
+    @annotation.tailrec
+    def go(s: State, left: Int): Run =
       if left <= 0 then Run(Outcome.GaveUp(s.frames.last.facts.reverse.map(f => show(f.thm.concl))), s.turns.reverse)
       else
         val (move, why) = next(view(s, left))
@@ -117,24 +130,48 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     move match
       case Move.Claim(t) => read(t)(claim(s, _))
       case Move.Cases(t) => read(t) { f =>
-        if Statement.options(f).length < 2 then (Right(s), Verdict.Unfit("cases are written with 'or': x = 1 or x = 2"))
-        else proved(s, f) { t =>
-          val frame: Kind.Case = new Kind.Case(t, Nil)
-          after(enter(s, frame), Verdict.Opened(s"the cases cover everything; the first: ${show(Statement.options(f).head)}")) } }
+          if Statement.options(f).length < 2 then
+            (Right(s), Verdict.Unfit("cases are written with 'or': x = 1 or x = 2"))
+          else
+            proved(s, f) { t =>
+              val frame: Kind.Case = new Kind.Case(t, Nil)
+              after(
+                enter(s, frame),
+                Verdict.Opened(s"the cases cover everything; the first: ${show(Statement.options(f).head)}")
+              )
+            }
+        }
       case Move.Suppose(t) => read(t) { f =>
-        after(s.copy(frames = Frame(s"supposing ${show(f)}", List(Fact(s"s${s.count}", judge.assume(f))), Kind.Supposed(f)) :: s.frames,
-          count = s.count + 1), Verdict.Opened(s"supposing ${show(f)}")) }
+          after(
+            s.copy(
+              frames = Frame(
+                s"supposing ${show(f)}",
+                List(Fact(s"s${s.count}", judge.assume(f))),
+                Kind.Supposed(f)
+              ) :: s.frames,
+              count = s.count + 1
+            ),
+            Verdict.Opened(s"supposing ${show(f)}")
+          )
+        }
       case Move.Conclude(t) => s.frames.head.kind match
-        case Kind.Root => (Right(s), Verdict.Unfit("no branch is open: claim it, or answer"))
-        case _ => read(t)(f => proved(s, f)(t => ended(s, t, Verdict.Proved(show(f)))))
+          case Kind.Root => (Right(s), Verdict.Unfit("no branch is open: claim it, or answer"))
+          case _ => read(t)(f => proved(s, f)(t => ended(s, t, Verdict.Proved(show(f)))))
       case Move.Drop => s.frames.head.kind match
-        case Kind.Supposed(_) => (Right(s.copy(frames = s.frames.tail)), Verdict.Opened("the supposition is left"))
-        case _ => (Right(s), Verdict.Unfit("only a supposition can be dropped: a case must be closed or concluded"))
+          case Kind.Supposed(_) => (Right(s.copy(frames = s.frames.tail)), Verdict.Opened("the supposition is left"))
+          case _ => (Right(s), Verdict.Unfit("only a supposition can be dropped: a case must be closed or concluded"))
       case Move.Try(t) => read(t) { f =>
-        examples(f :: known(s).map(_.concl), 6) match
-          case Nil => (Right(s), Verdict.Seen("no small example fits (this proves nothing)"))
-          case es => (Right(s), Verdict.Seen(s"${if es.length < 6 then "small examples that fit" else "the first small examples that fit"}: ${
-            es.map(show).mkString("; ")} (this proves nothing)")) }
+          examples(f :: known(s).map(_.concl), 6) match
+            case Nil => (Right(s), Verdict.Seen("no small example fits (this proves nothing)"))
+            case es => (
+                Right(s),
+                Verdict.Seen(
+                  s"${if es.length < 6 then "small examples that fit" else "the first small examples that fit"}: ${
+                      es.map(show).mkString("; ")
+                    } (this proves nothing)"
+                )
+              )
+        }
       case Move.Answer(t) =>
         if s.frames.length > 1 then (Right(s), Verdict.Unfit("a branch is open: conclude it or drop it first"))
         else answer(s, t)
@@ -144,8 +181,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     judge.prove(f, known(s)) match
       case Some(t) => next(t)
       case None => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
-        case Some(e) => (Right(s), Verdict.NotSo(show(e)))
-        case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
+          case Some(e) => (Right(s), Verdict.NotSo(show(e)))
+          case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   private def claim(s: State, f: Formula): Next =
     if known(s).exists(_.concl == f) then (Right(s), Verdict.Unfit("known already"))
@@ -155,20 +192,28 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def after(s: State, v: Verdict): Next = judge.contradiction(known(s)) match
     case None => (Right(s), v)
     case Some(no) => s.frames.head.kind match
-      case Kind.Root => (Left(Outcome.Impossible(rests(no), no)), Verdict.Proved("the conditions contradict each other"))
-      case _ => ended(s, no, v)
+        case Kind.Root =>
+          (Left(Outcome.Impossible(rests(no), no)), Verdict.Proved("the conditions contradict each other"))
+        case _ => ended(s, no, v)
   private def closed(s: State): Either[Outcome, State] = after(s, Verdict.Opened(""))._1
 
   private def enter(s: State, k: Kind.Case): State =
     val f = Statement.options(k.all.concl)(k.ends.length)
-    s.copy(frames = Frame(s"case ${show(f)}", List(Fact(s"s${s.count}", judge.assume(f))), k) :: s.frames, count = s.count + 1)
+    s.copy(
+      frames = Frame(s"case ${show(f)}", List(Fact(s"s${s.count}", judge.assume(f))), k) :: s.frames,
+      count = s.count + 1
+    )
 
   /** the innermost branch came to `end` (a contradiction, or a conclusion): what it leaves to the one round it */
   private def ended(s: State, end: Thm, v: Verdict): Next =
     val frame = s.frames.head
     val outer = s.copy(frames = s.frames.tail)
     val said = if end.concl == False then s"${frame.about}: a contradiction" else s"${frame.about}: ${show(end.concl)}"
-    def told(o: String) = Verdict.Proved(List(v match { case Verdict.Proved(w) => w; case _ => "" }, said, o).filter(_.nonEmpty).mkString("; "))
+    def told(o: String) = Verdict.Proved(List(
+      v match { case Verdict.Proved(w) => w; case _ => "" },
+      said,
+      o
+    ).filter(_.nonEmpty).mkString("; "))
     frame.kind match
       case Kind.Root => sys.error("the root does not end")
       case Kind.Supposed(f) =>
@@ -182,9 +227,14 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         else
           val survivors = ends.indices.filter(ends(_).concl != False)
           val merged = judge.merge(k.all, ends)
-          val all = if survivors.length == 1 then List(judge.onlyLeft(k.all, ends, survivors.head), merged) else List(merged)
+          val all =
+            if survivors.length == 1 then List(judge.onlyLeft(k.all, ends, survivors.head), merged) else List(merged)
           if merged.concl == False then after(outer.learn(merged), told("no case is left"))
-          else after(all.distinctBy(_.concl).foldLeft(outer)(_.learn(_)), told(s"so ${all.map(t => show(t.concl)).distinct.mkString(", ")}"))
+          else
+            after(
+              all.distinctBy(_.concl).foldLeft(outer)(_.learn(_)),
+              told(s"so ${all.map(t => show(t.concl)).distinct.mkString(", ")}")
+            )
 
   private def answer(s: State, text: String): Next =
     val givens = conditions.map(_._2)
@@ -194,38 +244,58 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     asked match
       case Left(why) => bad(why)
       case Right(Goal.Statement(g, open)) => judge.prove(g, known(s)) match
-        case Some(t) => (Left(Outcome.Yes(t)), Verdict.Proved(show(g)))
-        case None => examples(Statement.not(g) :: givens ++ definitions).headOption match
-          case Some(e) if open => (Left(Outcome.No(show(e))), Verdict.NotSo(show(e)))
-          case Some(e) => bad(s"what is to be proved is false: ${show(e)} fits every condition and breaks it")
-          case None => (Right(s), Verdict.Open("it does not follow yet from what is known: claim more on the way to it"))
+          case Some(t) => (Left(Outcome.Yes(t)), Verdict.Proved(show(g)))
+          case None => examples(Statement.not(g) :: givens ++ definitions).headOption match
+              case Some(e) if open => (Left(Outcome.No(show(e))), Verdict.NotSo(show(e)))
+              case Some(e) => bad(s"what is to be proved is false: ${show(e)} fits every condition and breaks it")
+              case None =>
+                (Right(s), Verdict.Open("it does not follow yet from what is known: claim more on the way to it"))
       case Right(Goal.Values(vs)) => st.read(text) match
-        case Left(why) => bad(why)
-        case Right(f) =>
-          val options = Statement.options(f)
-          val gives = options.map(o => vs.forall(v => Statement.parts(o).exists {
-            case Eq(a, b) => Set(a, b).exists(_ == v) && Set(a, b).exists(_.free.isEmpty) || (a.free ++ b.free) == Set(v)
-            case _ => false }))
-          if gives.contains(false) then
-            bad(s"an answer gives a number for each of ${vs.map(_.name).mkString(", ")} (several answers: joined by 'or')")
-          else proved(s, f) { t =>
-            val es = options.map(o => o -> examples(o :: givens ++ definitions).headOption)
-            es.collectFirst { case (o, None) => o } match
-              case Some(o) => (Right(s), Verdict.Open(s"nothing else is possible, but no example with ${show(o)} was found " +
-                "that satisfies every condition: say every unknown's value there (claim them), or show that case impossible"))
-              case None => solved(t, es.flatMap(_._2)) }
+          case Left(why) => bad(why)
+          case Right(f) =>
+            val options = Statement.options(f)
+            val gives = options.map(o =>
+              vs.forall(v =>
+                Statement.parts(o).exists {
+                  case Eq(a, b) =>
+                    Set(a, b).exists(_ == v) && Set(a, b).exists(_.free.isEmpty) || (a.free ++ b.free) == Set(v)
+                  case _ => false
+                }
+              )
+            )
+            if gives.contains(false) then
+              bad(
+                s"an answer gives a number for each of ${vs.map(_.name).mkString(", ")} " +
+                  s"(several answers: joined by 'or')"
+              )
+            else
+              proved(s, f) { t =>
+                val es = options.map(o => o -> examples(o :: givens ++ definitions).headOption)
+                es.collectFirst { case (o, None) => o } match
+                  case Some(o) => (
+                      Right(s),
+                      Verdict.Open(
+                        s"nothing else is possible, but no example with ${show(o)} was found " +
+                          "that satisfies every condition: say every unknown's value there (claim them), " +
+                            "or show that case impossible"
+                      )
+                    )
+                  case None => solved(t, es.flatMap(_._2))
+              }
       case Right(Goal.Bound(e, most)) =>
         // the answer's number, however it is written: "14", "x + y = 14"
         val number = raw"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?\s*$$".r.findFirstIn(text.trim)
         number.map(n => s"(${show(Eq(e, e)).split(" = ").head}) ${if most then "<=" else ">="} $n") match
           case None => bad("the answer is a number")
           case Some(bound) => st.read(bound) match
-            case Left(why) => bad(why)
-            case Right(f) => proved(s, f) { t =>
-              val reached = f match { case Le(a, b) => Eq(a, b); case g => g }
-              examples(reached :: givens ++ definitions).headOption match
-                case Some(m) => solved(t, List(m))
-                case None => (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?")) }
+              case Left(why) => bad(why)
+              case Right(f) => proved(s, f) { t =>
+                  val reached = f match { case Le(a, b) => Eq(a, b); case g => g }
+                  examples(reached :: givens ++ definitions).headOption match
+                    case Some(m) => solved(t, List(m))
+                    case None =>
+                      (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?"))
+                }
 
 object Steps:
   /** the task made ready, or why it cannot be read */
@@ -251,10 +321,15 @@ object Steps:
   private enum Kind:
     case Root
     case Supposed(f: Formula)
+
     /** the cases, all of them proved to cover everything; the ends of those gone through */
     case Case(all: Thm, ends: List[Thm])
   private final case class Frame(about: String, facts: List[Fact], kind: Kind)
   private final case class State(frames: List[Frame], turns: List[Turn], count: Int):
     def learn(t: Thm): State =
       if frames.exists(_.facts.exists(_.thm.concl == t.concl)) then this
-      else copy(frames = frames.head.copy(facts = Fact(s"s$count", t) :: frames.head.facts) :: frames.tail, count = count + 1)
+      else
+        copy(
+          frames = frames.head.copy(facts = Fact(s"s$count", t) :: frames.head.facts) :: frames.tail,
+          count = count + 1
+        )

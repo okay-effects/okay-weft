@@ -4,7 +4,9 @@ import okay.proof.{Certificate, Formula, Kernel, Sort, Theory}
 
 class StepsSuite extends munit.FunSuite:
   private def ints(names: String*) = names.toList.map(Unknown(_, "", true))
-  private def task(us: List[Unknown], ask: Ask, givens: String*) = Task("", us, givens.toList.map(g => Given(g, g)), ask)
+  private def task(us: List[Unknown], ask: Ask, givens: String*) =
+    Task("", us, givens.toList.map(g => Given(g, g)), ask)
+
   /** a script for a proposer; when it ends, it gives up */
   private def play(t: Task, moves: Move*): Run =
     var left = moves.toList
@@ -22,13 +24,20 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("3 | x"), Right("(x mod 3) = 0"))
     assertEquals(s("x is even"), Right("(x mod 2) = 0"))
     assertEquals(s("x/2 + y/3 = 5"), Right("3*x + 2*y = 30"))
+    assertEquals(s("x is an integer and x > 1"), Right("0 = 0 and 1 < x"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
     assert(s("1/x = 2").left.exists(_.contains("division by an unknown")))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
 
-  test("a step that follows is a fact; one that does not is met by an example; the answer is proved and shown possible"):
-    val r = play(task(ints("x", "y"), Ask.Find(List("x", "y")), "x + y = 12", "y = 2*x"),
-      Move.Claim("x = 5"), Move.Claim("3*x = 12"), Move.Answer("x = 4 and y = 8"))
+  test(
+    "a step that follows is a fact; one that does not is met by an example; the answer is proved and shown possible"
+  ):
+    val r = play(
+      task(ints("x", "y"), Ask.Find(List("x", "y")), "x + y = 12", "y = 2*x"),
+      Move.Claim("x = 5"),
+      Move.Claim("3*x = 12"),
+      Move.Answer("x = 4 and y = 8")
+    )
     assert(verdicts(r)(0).isInstanceOf[Verdict.NotSo], verdicts(r)(0))
     assertEquals(verdicts(r)(1), Verdict.Proved("3*x = 12"))
     r.outcome match
@@ -51,8 +60,13 @@ class StepsSuite extends munit.FunSuite:
 
   test("cases must cover everything; those that contradict close by themselves; the one left holds outside"):
     val t = task(ints("n"), Ask.Find(List("n")), "10 <= n <= 14", "n mod 3 = 1", "n is even")
-    val r = play(t, Move.Cases("n = 11 or n = 13"), Move.Cases("n = 10 or n = 11 or n = 12 or n = 13 or n = 14"),
-      Move.Conclude("n = 10"), Move.Answer("n = 10"))
+    val r = play(
+      t,
+      Move.Cases("n = 11 or n = 13"),
+      Move.Cases("n = 10 or n = 11 or n = 12 or n = 13 or n = 14"),
+      Move.Conclude("n = 10"),
+      Move.Answer("n = 10")
+    )
     assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10"))
     assert(verdicts(r)(1).isInstanceOf[Verdict.Opened], verdicts(r)(1))
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
@@ -62,14 +76,24 @@ class StepsSuite extends munit.FunSuite:
     val r = play(t, Move.Suppose("x > 5"), Move.Answer(""))
     assert(verdicts(r)(0).toString.contains("so x <= 5"), verdicts(r)(0))
     assert(r.outcome.isInstanceOf[Outcome.Yes])
-    val c = play(task(ints("x", "y"), Ask.Prove("x > 3 -> y < 7"), "x + y = 10"),
-      Move.Suppose("x > 3"), Move.Answer(""), Move.Conclude("y < 7"), Move.Answer(""))
+    val c = play(
+      task(ints("x", "y"), Ask.Prove("x > 3 -> y < 7"), "x + y = 10"),
+      Move.Suppose("x > 3"),
+      Move.Answer(""),
+      Move.Conclude("y < 7"),
+      Move.Answer("")
+    )
     assert(verdicts(c)(1).isInstanceOf[Verdict.Unfit], "no answer from inside a branch")
     assert(c.outcome.isInstanceOf[Outcome.Yes], c)
 
   test("what only a branch knows is not known outside it"):
-    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"),
-      Move.Suppose("x = 3"), Move.Claim("y = 7"), Move.Drop, Move.Claim("y = 7"))
+    val r = play(
+      task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"),
+      Move.Suppose("x = 3"),
+      Move.Claim("y = 7"),
+      Move.Drop,
+      Move.Claim("y = 7")
+    )
     assertEquals(verdicts(r)(1), Verdict.Proved("y = 7"))
     assert(verdicts(r)(3).isInstanceOf[Verdict.NotSo], verdicts(r)(3))
 
@@ -97,19 +121,35 @@ class StepsSuite extends munit.FunSuite:
 
   test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
     val prose = "Ann has 3 more coins than Bob. Together they have 21."
-    val t = Task(prose, ints("a", "b"), List(Given("Ann has 3 more coins than Bob", "a = b + 3"),
-      Given("in total 21", "a + b = 21")), Ask.Find(List("a", "b")))
+    val t = Task(
+      prose,
+      ints("a", "b"),
+      List(
+        Given("Ann has 3 more coins than Bob", "a = b + 3"),
+        Given("in total 21", "a + b = 21")
+      ),
+      Ask.Find(List("a", "b"))
+    )
     assertEquals(Reading.faults(t).length, 1, Reading.faults(t))
     assertEquals(Reading.faults(t.copy(givens = t.givens.take(1))).length, 1)
-    assertEquals(Reading.faults(t.copy(givens = List(t.givens.head, Given("Together they have 21", "a + b = 21")))), Nil)
+    assertEquals(
+      Reading.faults(t.copy(givens = List(t.givens.head, Given("Together they have 21", "a + b = 21")))),
+      Nil
+    )
 
   test("conditions that contradict each other; a yes-or-no question answered by an example"):
-    assert(play(task(ints("n"), Ask.Find(List("n")), "n mod 4 = 1", "n is even"), Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
+    assert(play(
+      task(ints("n"), Ask.Find(List("n")), "n mod 4 = 1", "n is even"),
+      Move.Drop
+    ).outcome.isInstanceOf[Outcome.Impossible])
     val no = play(task(ints("n"), Ask.Decide("n*n > n"), "n >= 0"), Move.Answer(""))
     assertEquals(no.outcome, Outcome.No("n = 0"))
 
   test("rationals: exact, a third is a third"):
-    val r = play(Task("", List(Unknown("x", "", false)), List(Given("", "x/2 + x = 0.5")), Ask.Find(List("x"))), Move.Answer("3*x = 1"))
+    val r = play(
+      Task("", List(Unknown("x", "", false)), List(Given("", "x/2 + x = 0.5")), Ask.Find(List("x"))),
+      Move.Answer("3*x = 1")
+    )
     r.outcome match
       case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 1/3"))
       case o => fail(o.toString)
@@ -125,8 +165,11 @@ class StepsSuite extends munit.FunSuite:
       val known = List(s"-4 <= x <= 4", "-4 <= y <= 4", atom, s"$atom or $atom").map(st.read(_).toOption.get)
       val goal = st.read(if rnd.nextBoolean() then atom else s"$atom or $atom").toOption.get
       val ex = Examples(st.variables, st.variables.toSet)
-      val truths = for x <- -4 to 4; y <- -4 to 4; m = st.variables.zip(List(Rat(x), Rat(y))).toMap
-        if known.forall(ex.truth(_, m).contains(true)) yield ex.truth(goal, m).contains(true)
+      val truths =
+        for
+          x <- -4 to 4; y <- -4 to 4; m = st.variables.zip(List(Rat(x), Rat(y))).toMap
+          if known.forall(ex.truth(_, m).contains(true))
+        yield ex.truth(goal, m).contains(true)
       val follows = truths.forall(identity)
       val j = Judge(Kernel(Theory.empty))
       j.prove(goal, known.map(j.assume)) match

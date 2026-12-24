@@ -58,10 +58,11 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
   private def into(t: Thm, target: Formula): Thm =
     if t.concl == target then t
     else if t.concl == False then get(Rule.FalseE(t, target))
-    else target match
-      case Or(a, b) if t.concl == a => get(Rule.OrI1(t, b))
-      case Or(a, b) => get(Rule.OrI2(a, into(t, b)))
-      case _ => throw Refused(s"${t.concl} is not of $target")
+    else
+      target match
+        case Or(a, b) if t.concl == a => get(Rule.OrI1(t, b))
+        case Or(a, b) => get(Rule.OrI2(a, into(t, b)))
+        case _ => throw Refused(s"${t.concl} is not of $target")
 
   private final class Search(until: Long):
     private var left = splits
@@ -76,15 +77,17 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
         case _: Or => cover(g, Statement.options(g), known)
         case Not(f) => falsum(assume(f) :: known).map(e => get(Rule.NotI(f, e)))
         case _ => direct(g, known).orElse(
-          falsum(assume(Not(g)) :: known).map(e => get(Rule.Classic(get(Rule.NotI(Not(g), e)))))))
+            falsum(assume(Not(g)) :: known).map(e => get(Rule.Classic(get(Rule.NotI(Not(g), e)))))
+          ))
 
     /** one of the options holds: each in turn supposed false, and all false is a contradiction */
     private def cover(g: Formula, options: List[Formula], known: List[Thm]): Option[Thm] =
       def go(os: List[Formula], ctx: List[Thm]): Option[Thm] = os match
         case Nil => falsum(ctx).map(e => get(Rule.FalseE(e, g)))
         case o :: rest => go(rest, assume(Not(o)) :: ctx).map { no =>
-          if !no.hyps.contains(Not(o)) then no
-          else get(Rule.OrE(lemmas.excludedMiddle(o), into(assume(o), g), no)) }
+            if !no.hyps.contains(Not(o)) then no
+            else get(Rule.OrE(lemmas.excludedMiddle(o), into(assume(o), g), no))
+          }
       go(options, known)
 
     private def direct(g: Formula, known: List[Thm]): Option[Thm] =
@@ -94,16 +97,19 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     private def numbers(known: List[Thm]): Option[Thm] =
       val cs = known.filter(t => Linear.comparison(t.concl).isDefined)
       cs.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap { s =>
-        direct(absurd(s), cs).map(t => get(Rule.NotE(get(Rule.Compute(Not(absurd(s)))), t))) }
+        direct(absurd(s), cs).map(t => get(Rule.NotE(get(Rule.Compute(Not(absurd(s)))), t)))
+      }
 
     /** a contradiction in `known`: opened up, the arithmetic asked, equalities put in, then cases */
     def falsum(known: List[Thm]): Option[Thm] =
       tick()
       val open = known.flatMap(opened).distinctBy(_.concl)
       open.find(_.concl == False)
-        .orElse(open.collectFirst(Function.unlift(t => t.concl match
-          case Not(f) => open.find(_.concl == f).map(p => get(Rule.NotE(t, p)))
-          case _ => None)))
+        .orElse(open.collectFirst(Function.unlift(t =>
+          t.concl match
+            case Not(f) => open.find(_.concl == f).map(p => get(Rule.NotE(t, p)))
+            case _ => None
+        )))
         .orElse(numbers(open))
         .orElse { val put = substituted(open); (if put eq open then None else numbers(put)).orElse(split(put)) }
 
@@ -126,8 +132,12 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       var going = true
       while going do
         tick()
-        ts.iterator.flatMap(t => solved(t).map(t -> _)).find((_, e) => !done(variable(e)) && {
-          val v = variable(e); ts.exists(o => o.concl.free.contains(v) && o.concl != e.concl && !same(o.concl, e.concl)) }) match
+        ts.iterator.flatMap(t => solved(t).map(t -> _)).find((_, e) =>
+          !done(variable(e)) && {
+            val v = variable(e);
+            ts.exists(o => o.concl.free.contains(v) && o.concl != e.concl && !same(o.concl, e.concl))
+          }
+        ) match
           case Some((from, e)) =>
             val v = variable(e)
             done += v
@@ -140,6 +150,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     private def same(a: Formula, b: Formula): Boolean = (a, b) match
       case (Eq(x, y), Eq(p, q)) => (x == p && y == q) || (x == q && y == p)
       case _ => false
+
     /** the theorem read as `v = t`, `v` not in `t`; one of the form `t = v` turned round */
     private def solved(t: Thm): Option[Thm] = t.concl match
       case Eq(v: V, u) if !u.free.contains(v) => Some(t)
@@ -158,22 +169,33 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
             y <- if x.hyps.contains(a) then falsum(assume(b) :: rest) else Some(x)
           yield if y eq x then x else get(Rule.OrE(t, x, y))
         case None => known.map(t => (t, t.concl)).collectFirst {
-          case (t, Not(Eq(a, b))) if Linear.comparison(Eq(a, b)).isDefined => unequal(t, a, b, known.filterNot(_ eq t))
-          case (t, Not(And(a, b))) => notBoth(t, a, b, known.filterNot(_ eq t)) }.flatten
+            case (t, Not(Eq(a, b))) if Linear.comparison(Eq(a, b)).isDefined =>
+              unequal(t, a, b, known.filterNot(_ eq t))
+            case (t, Not(And(a, b))) => notBoth(t, a, b, known.filterNot(_ eq t))
+          }.flatten
 
     private def either(f: Formula, yes: Thm => Option[Thm], no: Thm => Option[Thm]): Option[Thm] =
-      for a <- yes(assume(f)); b <- no(assume(Not(f))) yield
-        if !a.hyps.contains(f) then a else if !b.hyps.contains(Not(f)) then b
+      for a <- yes(assume(f)); b <- no(assume(Not(f)))
+      yield
+        if !a.hyps.contains(f) then a
+        else if !b.hyps.contains(Not(f)) then b
         else get(Rule.OrE(lemmas.excludedMiddle(f), a, b))
     private def unequal(t: Thm, a: Term, b: Term, rest: List[Thm]): Option[Thm] =
-      either(Le(a, b),
-        le => either(Le(b, a), ge => Some(get(Rule.NotE(t, get(Rule.Antisym(le, ge))))), lt => falsum(lt :: le :: rest)),
-        gt => falsum(gt :: rest))
+      either(
+        Le(a, b),
+        le =>
+          either(Le(b, a), ge => Some(get(Rule.NotE(t, get(Rule.Antisym(le, ge))))), lt => falsum(lt :: le :: rest)),
+        gt => falsum(gt :: rest)
+      )
     private def notBoth(t: Thm, a: Formula, b: Formula, rest: List[Thm]): Option[Thm] =
-      either(a, x => falsum(get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.AndI(x, assume(b))))))) :: x :: rest),
-        n => falsum(n :: rest))
+      either(
+        a,
+        x => falsum(get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.AndI(x, assume(b))))))) :: x :: rest),
+        n => falsum(n :: rest)
+      )
 
 object Judge:
   private final class Late extends RuntimeException(null, null, false, false)
+
   /** the kernel refused a step this code thought sound: a bug here, never a wrong theorem */
   final class Refused(why: String) extends RuntimeException(why)

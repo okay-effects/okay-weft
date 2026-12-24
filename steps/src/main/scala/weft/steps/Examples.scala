@@ -19,7 +19,8 @@ object Rat:
     new Rat(n / g, d / g)
   val zero: Rat = Rat(0)
   val one: Rat = Rat(1)
-  def of(d: BigDecimal): Rat = if d.scale <= 0 then Rat(d.toBigInt) else Rat(BigInt(d.bigDecimal.unscaledValue), BigInt(10).pow(d.scale))
+  def of(d: BigDecimal): Rat =
+    if d.scale <= 0 then Rat(d.toBigInt) else Rat(BigInt(d.bigDecimal.unscaledValue), BigInt(10).pow(d.scale))
 
 /** EXAMPLES: numbers that make every formula true, looked for among small ones; an equation with one unknown left gives
  * it. An example found is exact (each formula computed on it). None found says only that none was found. */
@@ -30,12 +31,14 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
     case v: V => m.get(v)
     case I(n) => Some(Rat(n))
     case D(n) => Some(Rat.of(n))
-    case Ap(fn, List(a, b)) => for x <- value(a, m); y <- value(b, m) yield fn.name match
-      case "+" | "d+" => x + y
-      case "-" | "d-" => x - y
-      case "*" | "d*" => x * y
-      case other => sys.error(s"no function $other")
+    case Ap(fn, List(a, b)) =>
+      for x <- value(a, m); y <- value(b, m) yield fn.name match
+        case "+" | "d+" => x + y
+        case "-" | "d-" => x - y
+        case "*" | "d*" => x * y
+        case other => sys.error(s"no function $other")
     case _ => None
+
   /** true, false, or not known yet */
   def truth(f: Formula, m: Values): Option[Boolean] =
     def two(a: Term, b: Term)(p: Int => Boolean) = for x <- value(a, m); y <- value(b, m) yield p(x.compare(y))
@@ -47,13 +50,13 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
       case Le(a, b) => two(a, b)(_ <= 0)
       case Not(g) => truth(g, m).map(!_)
       case And(a, b) => (truth(a, m), truth(b, m)) match
-        case (Some(false), _) | (_, Some(false)) => Some(false)
-        case (Some(true), Some(true)) => Some(true)
-        case _ => None
+          case (Some(false), _) | (_, Some(false)) => Some(false)
+          case (Some(true), Some(true)) => Some(true)
+          case _ => None
       case Or(a, b) => (truth(a, m), truth(b, m)) match
-        case (Some(true), _) | (_, Some(true)) => Some(true)
-        case (Some(false), Some(false)) => Some(false)
-        case _ => None
+          case (Some(true), _) | (_, Some(true)) => Some(true)
+          case (Some(false), Some(false)) => Some(false)
+          case _ => None
       case _ => None
 
   /** up to `most` examples of `fs`, different in the task's own unknowns */
@@ -75,11 +78,14 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
               all.find(!m.contains(_)) match
                 case None =>
                   val e = remainders(m)
-                  if parts.forall(truth(_, e).contains(true)) && !out.exists(o => all.forall(v => o(v) == e(v))) then out :+= e
+                  if parts.forall(truth(_, e).contains(true)) && !out.exists(o => all.forall(v => o(v) == e(v))) then
+                    out :+= e
                 case Some(_) =>
                   // the unknown in the most formulas next
                   val v = all.filterNot(m.contains).maxBy(v => parts.count(_.free.contains(v)))
-                  values(size, integers(v)).takeWhile(_ => left > stop && out.length < most).foreach(x => go(m.updated(v, x)))
+                  values(size, integers(v)).takeWhile(_ => left > stop && out.length < most).foreach(x =>
+                    go(m.updated(v, x))
+                  )
           }
       go(Map.empty)
     out
@@ -87,7 +93,10 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
   private def values(size: Int, integer: Boolean): Iterator[Rat] =
     val whole = Iterator(0) ++ Iterator.from(1).takeWhile(_ <= size).flatMap(i => Iterator(i, -i))
     if integer then whole.map(i => Rat(i))
-    else whole.map(i => Rat(i)) ++ Iterator.from(1).takeWhile(_ <= size).flatMap(i => Iterator(Rat(2 * i - 1, 2), Rat(1 - 2 * i, 2)))
+    else
+      whole.map(i => Rat(i)) ++ Iterator.from(1).takeWhile(_ <= size).flatMap(i =>
+        Iterator(Rat(2 * i - 1, 2), Rat(1 - 2 * i, 2))
+      )
 
   /** the remainders' own unknowns computed, once what they are of is known */
   private def remainders(m: Values): Values = mods.foldLeft(m) { (m, x) =>
@@ -95,7 +104,8 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
       case Some(v) if v.whole =>
         val r = v.n.mod(x.by)
         m.updated(x.rest, Rat(r)).updated(x.times, Rat((v.n - r) / x.by))
-      case _ => m }
+      case _ => m
+  }
 
   /** what the equations give, one unknown at a time; none: an equation cannot hold (no integer) */
   private def forced(parts: List[Formula], start: Values): Option[Values] =
@@ -104,18 +114,19 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
     while going do
       going = false
       val it = parts.iterator
-      while !going && it.hasNext do it.next() match
-        case Eq(a, b) =>
-          val open = (a.free ++ b.free).filterNot(m.contains)
-          if open.size == 1 then
-            val v = open.head
-            def at(x: Rat) = { val n = m.updated(v, x); for p <- value(a, n); q <- value(b, n) yield p - q }
-            (at(Rat.zero), at(Rat.one), at(Rat(2))) match
-              case (Some(f0), Some(f1), Some(f2)) if f2 - f1 == f1 - f0 && f1 != f0 =>
-                val x = Rat.zero - f0 / (f1 - f0)
-                if integers(v) && !x.whole then return None
-                m = remainders(m.updated(v, x))
-                going = true
-              case _ => ()
-        case _ => ()
+      while !going && it.hasNext do
+        it.next() match
+          case Eq(a, b) =>
+            val open = (a.free ++ b.free).filterNot(m.contains)
+            if open.size == 1 then
+              val v = open.head
+              def at(x: Rat) = { val n = m.updated(v, x); for p <- value(a, n); q <- value(b, n) yield p - q }
+              (at(Rat.zero), at(Rat.one), at(Rat(2))) match
+                case (Some(f0), Some(f1), Some(f2)) if f2 - f1 == f1 - f0 && f1 != f0 =>
+                  val x = Rat.zero - f0 / (f1 - f0)
+                  if integers(v) && !x.whole then return None
+                  m = remainders(m.updated(v, x))
+                  going = true
+                case _ => ()
+          case _ => ()
     Some(m)

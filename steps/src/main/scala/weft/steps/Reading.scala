@@ -41,15 +41,17 @@ object Reading:
       def missing(from: List[(String, Formula)], of: List[(String, Formula)], byFirst: Boolean) =
         val known = (from.map(_._2) ++ defs).map(judge.assume)
         of.filter((_, f) => judge.prove(f, known).isEmpty).map { (s, f) =>
-          val e = Examples(st.variables, ints, st.definitions).find(Statement.not(f) :: from.map(_._2) ++ defs).headOption
-          Difference(s, byFirst, e.map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", "))) }
+          val e =
+            Examples(st.variables, ints, st.definitions).find(Statement.not(f) :: from.map(_._2) ++ defs).headOption
+          Difference(s, byFirst, e.map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")))
+        }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)
 
   private def sameAsk(a: Ask, b: Ask, st: Statement, judge: Judge): Either[String, List[Difference]] =
     def differ = List(Difference(s"the question is ${ask(a)}, not ${ask(b)}", byFirst = true, None))
     def eq(x: Either[String, Formula]) = x.map(f => if judge.prove(f, Nil).isDefined then Nil else differ)
-    def both(p: String, q: String) = for x <- st.read(p); y <- st.read(q) yield
-      And(Or(Statement.not(x), y), Or(Statement.not(y), x))
+    def both(p: String, q: String) =
+      for x <- st.read(p); y <- st.read(q) yield And(Or(Statement.not(x), y), Or(Statement.not(y), x))
     (a, b) match
       case (Ask.Find(x), Ask.Find(y)) => Right(if x.toSet == y.toSet then Nil else differ)
       case (Ask.Prove(x), Ask.Prove(y)) => eq(both(x, y))

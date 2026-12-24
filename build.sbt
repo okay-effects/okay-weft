@@ -167,12 +167,12 @@ lazy val abilities = crossProject(JVMPlatform, NativePlatform).crossType(CrossTy
 
 /** STEPS (specs/steps.md): a solver for tasks with no known answer — the model proposes a step, okay-proof's kernel
  * judges it. JVM: okay-proof has no Scala Native build yet */
-lazy val steps = project.in(file("steps"))
+lazy val steps = project.in(file("steps")).dependsOn(graph.jvm)
   .settings(name := "okay-weft-steps",
-    resolvers ++= Seq("okay-proof" at "https://okay-effects.github.io/okay-proof/maven",
-      "okay-simple" at "https://okay-effects.github.io/okay-simple/maven"),
+    resolvers += "okay-proof" at "https://okay-effects.github.io/okay-proof/maven",
+    resolvers ++= (graph.jvm / resolvers).value,
     libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-proof" % "0.1.0",
-      "io.github.okay-effects" %% "okay-effects-json-value" % "0.1.1", "org.scalameta" %% "munit" % "1.2.3" % Test))
+      "org.scalameta" %% "munit" % "1.2.3" % Test))
 
 /** THE `Weigh` EFFECT ON A MODEL: an organ read by any `Lm` on any backend */
 lazy val organsModel = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-model"))

@@ -62,14 +62,17 @@ final class Statement(val names: List[String], val sort: Sort):
       val k = mods.length + 1
       val made = Mod(of.num, m, V(s"q$k'", sort), V(s"r$k'", sort))
       mods ::= made
-      made }
+      made
+    }
 
   private final class Parser(ts: Vector[String]):
     private var i = 0
     private def peek: String = if i < ts.length then ts(i) else ""
     private def take(): String = { val t = peek; i += 1; t }
-    private def skip(t: String): Boolean = if peek == t then { i += 1; true } else false
-    private def need(t: String): Unit = if !skip(t) then fail(s"'$t' expected" + (if peek == "" then " at the end" else s" before '$peek'"))
+    private def skip(t: String): Boolean = if peek == t then { i += 1; true }
+    else false
+    private def need(t: String): Unit =
+      if !skip(t) then fail(s"'$t' expected" + (if peek == "" then " at the end" else s" before '$peek'"))
     def end(): Unit = if i < ts.length then fail(s"not understood from '$peek' on")
 
     def implication(): Formula =
@@ -96,6 +99,10 @@ final class Statement(val names: List[String], val sort: Sort):
       if skip("|") then
         val m = mod(sum(), first)
         return Eq(m.rest, lit(0))
+      if skip("integer") then
+        // "n is an integer": nothing new where the unknowns are integers; elsewhere it cannot be said
+        return if sort == Sort.Int then Eq(lit(0), lit(0))
+        else fail("'is an integer' cannot be said of a real number here")
       if Set("even", "odd")(peek) then
         val m = mod(first, E(lit(2)))
         return Eq(m.rest, lit(if take() == "even" then 0 else 1))
@@ -131,14 +138,15 @@ final class Statement(val names: List[String], val sort: Sort):
           val n = number(b).filter(_ != 0).getOrElse(fail("a division by an unknown: multiply it out"))
           a = E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs)
         else if skip("mod") || skip("%") then a = E(mod(a, power()).rest)
-        else if startsFactor(peek) then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) }   // 2x, 3(a + b)
+        else if startsFactor(peek) then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) } // 2x, 3(a + b)
         else return a
       a
     private def startsFactor(t: String): Boolean = t == "(" || names.contains(t)
     private def power(): E =
       val a = unary()
       if skip("^") then
-        val n = number(unary()).filter(n => n >= 1 && n <= 8).getOrElse(fail("a power that is not a number from 1 to 8"))
+        val n =
+          number(unary()).filter(n => n >= 1 && n <= 8).getOrElse(fail("a power that is not a number from 1 to 8"))
         (1 until n.toInt).foldLeft(a)((x, _) => E(mul(x.num, a.num), x.den * a.den))
       else a
     private def unary(): E =
@@ -164,15 +172,35 @@ object Statement:
   /** `of = by * times + rest`, `0 ≤ rest < by`: the names a remainder is written with */
   final case class Mod(of: Term, by: BigInt, times: V, rest: V):
     def says: List[Formula] = List(
-      Eq(of, Ap(Fns.add, List(Ap(Fns.mul, List(I(by), times)), rest))), Le(I(0), rest), Lt(rest, I(by)))
+      Eq(of, Ap(Fns.add, List(Ap(Fns.mul, List(I(by), times)), rest))),
+      Le(I(0), rest),
+      Lt(rest, I(by))
+    )
 
   private final class Unreadable(why: String) extends RuntimeException(why, null, false, false)
   private def fail(why: String): Nothing = throw Unreadable(why)
   private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
 
-  private val token = raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,|≤≥≠·×−∧∨¬→∣])".r
-  private val same = Map("=>" -> "->", "→" -> "->", "≤" -> "<=", "≥" -> ">=", "≠" -> "!=", "<>" -> "!=", "==" -> "=",
-    "·" -> "*", "×" -> "*", "−" -> "-", "∧" -> "and", "&&" -> "and", "∨" -> "or", "||" -> "or", "¬" -> "not", "∣" -> "|")
+  private val token =
+    raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,|≤≥≠·×−∧∨¬→∣])".r
+  private val same = Map(
+    "=>" -> "->",
+    "→" -> "->",
+    "≤" -> "<=",
+    "≥" -> ">=",
+    "≠" -> "!=",
+    "<>" -> "!=",
+    "==" -> "=",
+    "·" -> "*",
+    "×" -> "*",
+    "−" -> "-",
+    "∧" -> "and",
+    "&&" -> "and",
+    "∨" -> "or",
+    "||" -> "or",
+    "¬" -> "not",
+    "∣" -> "|"
+  )
   private def tokens(text: String): Vector[String] =
     val out = Vector.newBuilder[String]
     var at = 0
@@ -181,8 +209,8 @@ object Statement:
       token.findPrefixMatchOf(s.substring(at)) match
         case Some(m) => { out += same.getOrElse(m.group(1), m.group(1)); at += m.end }
         case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood")
-    // "n is even"
-    out.result().filterNot(_ == "is")
+    // "n is even", "n is an integer"
+    out.result().filterNot(Set("is", "an"))
 
   /** the negation, pushed down: of `≤` it is `<` the other way */
   def not(f: Formula): Formula = f match
@@ -207,7 +235,7 @@ object Statement:
   def show(f: Formula, mods: List[Mod] = Nil): String =
     def t(x: Term, level: Int): String = x match
       case v: V => mods.find(_.rest == v).map(m => s"(${t(m.of, 0)} mod ${m.by})")
-        .orElse(mods.find(_.times == v).map(m => s"(${t(m.of, 0)} div ${m.by})")).getOrElse(v.name)
+          .orElse(mods.find(_.times == v).map(m => s"(${t(m.of, 0)} div ${m.by})")).getOrElse(v.name)
       case Ap(fn, List(a, b)) =>
         val (sym, l) = fn.name match
           case "+" | "d+" => ("+", 1)
