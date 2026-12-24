@@ -71,6 +71,27 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(1).isInstanceOf[Verdict.Opened], verdicts(r)(1))
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
+  test("an answer inside a branch is what the branch comes to; the judge says where that leaves one"):
+    val t = task(ints("n"), Ask.Find(List("n")), "0 <= n < 100", "n mod 5 = 3", "n mod 7 = 4", "n mod 3 = 0")
+    val r = play(
+      t,
+      Move.Cases("n < 50 or n >= 50"),
+      Move.Cases("n = 18 or n < 18 or n > 18"),
+      Move.Answer("n = 18"),
+      Move.Answer("n = 18"),
+      Move.Answer("n = 18")
+    )
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(verdicts(r).mkString.contains("no branch is open now"), verdicts(r))
+
+  test("a product of unknowns: found and proved, and in bounded time"):
+    val t = task(ints("n", "m"), Ask.Find(List("n")), "n * m = 182", "m = n + 1", "n >= 1", "m >= 1")
+    val t0 = System.nanoTime()
+    val r = play(t, Move.Claim("n^2 + n = 182"), Move.Claim("n = 12"), Move.Answer("n = 13"))
+    assert(verdicts(r)(1).isInstanceOf[Verdict.NotSo], verdicts(r)(1))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert((System.nanoTime() - t0) / 1e9 < 15, "slow")
+
   test("a supposition that contradicts itself proves the opposite; a conclusion under it stays conditional"):
     val t = task(ints("x", "y"), Ask.Prove("x <= 5"), "x + y = 10", "y >= 5")
     val r = play(t, Move.Suppose("x > 5"), Move.Answer(""))

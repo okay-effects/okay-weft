@@ -2,11 +2,10 @@ package weft.steps
 
 import java.util.concurrent.atomic.AtomicInteger
 import okay.effects.json.Json
-import weft.graph.loop.Ty
 
 /** A MEASURE, not a test: prose tasks made for this file, the answer of each by brute force here, never shown to the
  * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [names…]"`; plain: the model alone, asked for the
-  * numbers */
+ * numbers */
 object Bench:
   /** `answers`: every answer, each its numbers in the order asked */
   final case class Case(name: String, text: String, answers: () => List[List[Int]])
@@ -85,23 +84,26 @@ object Bench:
     ),
     Case(
       "remainders3",
-      "A clerk has between 1 and 1000 forms. Put 7 to a folder, 5 are left over; 11 to a folder, 3 are left over; 13 to a " +
-        "folder, 8 are left over. How many forms does the clerk have?",
+      "A clerk has between 1 and 1000 forms. Put 7 to a folder, 5 are left over; 11 to a folder, 3 are left over; " +
+        "13 to a folder, 8 are left over. How many forms does the clerk have?",
       () => r(1, 1000).filter(n => n % 7 == 5 && n % 11 == 3 && n % 13 == 8).map(List(_))
     ),
     Case(
       "profit",
-      "A workshop makes lamps and vases. A lamp needs 3 hours and 2 kg of clay, a vase needs 4 hours and 5 kg of clay. " +
-        "There are 50 hours and 47 kg of clay. A lamp brings 5 euro, a vase brings 8 euro. What is the largest number of " +
-        "euro the workshop can earn with whole lamps and vases?",
-      () => List(List((for a <- r(0, 20); b <- r(0, 20) if 3 * a + 4 * b <= 50 && 2 * a + 5 * b <= 47 yield 5 * a + 8 * b).max))
+      "A workshop makes lamps and vases. A lamp needs 3 hours and 2 kg of clay, a vase needs 4 hours and 5 kg of " +
+        "clay. There are 50 hours and 47 kg of clay. A lamp brings 5 euro, a vase brings 8 euro. What is the " +
+        "largest number of euro the workshop can earn with whole lamps and vases?",
+      () =>
+        val earned = for a <- r(0, 20); b <- r(0, 20) if 3 * a + 4 * b <= 50 && 2 * a + 5 * b <= 47 yield 5 * a + 8 * b
+        List(List(earned.max))
     ),
     Case(
       "coins",
-      "A purse holds 12 coins, of 3, 5 and 9 crowns, worth 60 crowns together. At least one coin of each kind is there. " +
-        "How many coins of 3, of 5 and of 9 crowns are there? Give every possibility.",
+      "A purse holds 12 coins, of 3, 5 and 9 crowns, worth 60 crowns together. At least one coin of each kind is " +
+        "there. How many coins of 3, of 5 and of 9 crowns are there? Give every possibility.",
       () =>
-        for a <- r(1, 12); b <- r(1, 12); c <- r(1, 12) if a + b + c == 12 && 3 * a + 5 * b + 9 * c == 60 yield List(a, b, c)
+        for a <- r(1, 12); b <- r(1, 12); c <- r(1, 12) if a + b + c == 12 && 3 * a + 5 * b + 9 * c == 60
+        yield List(a, b, c)
     ),
     Case(
       "cubes",
@@ -123,17 +125,19 @@ object Bench:
     case _ => None
 
   private def plain(c: Case, tokens: AtomicInteger): Option[Set[List[Int]]] =
-    val shape = Ty.Record(List("reasoning" -> Ty.Text, "answers" -> Ty.Many(Ty.Many(Ty.Int))))
-    val reply = Main.chat(url, name, tokens)(
-      "Solve the task. Think step by step in \"reasoning\", then give \"answers\": a list of " +
-        "every possible answer, each the list of the numbers asked, in the order asked. " +
-        "No answer is possible: an empty list.",
+    // free to reason as it likes, no grammar: held to one, it wrote an empty reasoning and an empty list
+    val reply = Main.send(url, name, tokens)(
+      "Solve the task. Think step by step and check your result. End with one line \"ANSWERS: \" and a JSON list of " +
+        "every possible answer, each the list of the numbers asked, in the order asked: ANSWERS: [[1, 2], [3, 4]]. " +
+        "No answer is possible: ANSWERS: []",
       c.text,
-      shape
+      6000
     )
-    scala.util.Try(Json.fromText(reply)).toOption.flatMap(_.field("answers")).collect { case Json.Arr(xs) =>
-      xs.collect { case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList }.toSet
-    }
+    println(reply.takeRight(400))
+    raw"ANSWERS:[\s*]*(\[.*\])".r.findAllMatchIn(reply).toList.lastOption
+      .flatMap(m => scala.util.Try(Json.fromText(m.group(1))).toOption).collect { case Json.Arr(xs) =>
+        xs.collect { case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList }.toSet
+      }
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")

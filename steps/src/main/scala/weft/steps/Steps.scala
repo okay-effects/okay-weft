@@ -173,8 +173,16 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               )
         }
       case Move.Answer(t) =>
-        if s.frames.length > 1 then (Right(s), Verdict.Unfit("a branch is open: conclude it or drop it first"))
-        else answer(s, t)
+        if s.frames.length == 1 then answer(s, t)
+        else
+          // an answer given inside a branch is what that branch comes to: the others are still to be gone through
+          asked match
+            case Right(_: Goal.Values) => step(s, Move.Conclude(t))
+            case Right(g: Goal.Bound) => bound(g, t).fold(
+                why => (Right(s), Verdict.Unfit(why)),
+                f => proved(s, f)(t => ended(s, t, Verdict.Proved(show(f))))
+              )
+            case _ => (Right(s), Verdict.Unfit(s"you are inside \"${s.frames.head.about}\": conclude it first"))
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
@@ -214,11 +222,15 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       said,
       o
     ).filter(_.nonEmpty).mkString("; "))
+    // where that leaves the proposer: a branch closed is easily taken for all of them
+    def out(o: String) = told(s.frames(1).kind match
+      case Kind.Root => s"$o; no branch is open now"
+      case _ => s"$o; you are still inside \"${s.frames(1).about}\"")
     frame.kind match
       case Kind.Root => sys.error("the root does not end")
       case Kind.Supposed(f) =>
         val t = judge.discharge(f, end)
-        after(outer.learn(t), told(s"so ${show(t.concl)}"))
+        after(outer.learn(t), out(s"so ${show(t.concl)}"))
       case k: Kind.Case =>
         val ends = k.ends :+ end
         val options = Statement.options(k.all.concl)
@@ -233,7 +245,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           else
             after(
               all.distinctBy(_.concl).foldLeft(outer)(_.learn(_)),
-              told(s"so ${all.map(t => show(t.concl)).distinct.mkString(", ")}")
+              out(s"so ${all.map(t => show(t.concl)).distinct.mkString(", ")}")
             )
 
   private def answer(s: State, text: String): Next =
@@ -282,20 +294,21 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
                     )
                   case None => solved(t, es.flatMap(_._2))
               }
-      case Right(Goal.Bound(e, most)) =>
-        // the answer's number, however it is written: "14", "x + y = 14"
-        val number = raw"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?\s*$$".r.findFirstIn(text.trim)
-        number.map(n => s"(${show(Eq(e, e)).split(" = ").head}) ${if most then "<=" else ">="} $n") match
-          case None => bad("the answer is a number")
-          case Some(bound) => st.read(bound) match
-              case Left(why) => bad(why)
-              case Right(f) => proved(s, f) { t =>
-                  val reached = f match { case Le(a, b) => Eq(a, b); case g => g }
-                  examples(reached :: givens ++ definitions).headOption match
-                    case Some(m) => solved(t, List(m))
-                    case None =>
-                      (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?"))
-                }
+      case Right(g: Goal.Bound) => bound(g, text) match
+          case Left(why) => bad(why)
+          case Right(f) => proved(s, f) { t =>
+              val reached = f match { case Le(a, b) => Eq(a, b); case g => g }
+              examples(reached :: givens ++ definitions).headOption match
+                case Some(m) => solved(t, List(m))
+                case None =>
+                  (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?"))
+            }
+
+  /** the bound an answer states, however its number is written: "14", "x + y = 14" */
+  private def bound(g: Goal.Bound, text: String): Either[String, Formula] =
+    raw"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?\s*$$".r.findFirstIn(text.trim).toRight("the answer is a number").flatMap(n =>
+      st.read(s"(${show(Eq(g.e, g.e)).split(" = ").head}) ${if g.most then "<=" else ">="} $n")
+    )
 
 object Steps:
   /** the task made ready, or why it cannot be read */

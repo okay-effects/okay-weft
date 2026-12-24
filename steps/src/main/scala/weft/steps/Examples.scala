@@ -1,6 +1,6 @@
 package weft.steps
 
-import okay.proof.{Formula, Sort, Term}
+import okay.proof.{Formula, Term}
 import okay.proof.Formula.*
 import okay.proof.Term.{Ap, D, I, V}
 

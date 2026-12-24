@@ -1,6 +1,6 @@
 package weft.steps
 
-import okay.proof.{Fns, Formula, Kernel, Lemmas, Linarith, Linear, Logic, Rule, Sort, Term, Theory}
+import okay.proof.{Formula, Kernel, Lemmas, Linarith, Linear, Rule, Sort, Term, Theory}
 import okay.proof.Formula.*
 import okay.proof.Kernel.Thm
 import okay.proof.Term.{D, I, V}

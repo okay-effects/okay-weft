@@ -14,20 +14,31 @@ object Main:
       system: String,
       user: String,
       shape: Ty
+  ): String = send(url, model, tokens)(
+    system,
+    user,
+    1500,
+    // decoded under the type's grammar: a reply of another form cannot be written
+    List("response_format" -> Json.obj(
+      "type" -> Json.Str("weft_grammar"),
+      "name" -> Json.Str("schema"),
+      "kind" -> Json.Str(TyJson.kind(List(shape)))
+    ))
+  )
+
+  def send(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
+      system: String,
+      user: String,
+      most: Int,
+      more: List[(String, Json)] = Nil
   ): String =
     def msg(r: String, c: String) = Json.obj("role" -> Json.Str(r), "content" -> Json.Str(c))
-    val body = Json.obj(
+    val body = Json.obj(List(
       "model" -> Json.Str(model),
       "temperature" -> Json.Num(0),
-      "max_tokens" -> Json.Num(1500),
-      "messages" -> Json.Arr(Vector(msg("system", system), msg("user", user))),
-      // decoded under the type's grammar: a reply of another form cannot be written
-      "response_format" -> Json.obj(
-        "type" -> Json.Str("weft_grammar"),
-        "name" -> Json.Str("schema"),
-        "kind" -> Json.Str(TyJson.kind(List(shape)))
-      )
-    )
+      "max_tokens" -> Json.Num(most),
+      "messages" -> Json.Arr(Vector(msg("system", system), msg("user", user)))
+    ) ++ more*)
     val r = client.send(
       HttpRequest.newBuilder(URI.create(s"$url/chat/completions")).header("content-type", "application/json")
         .header("user-agent", "weft-steps").POST(HttpRequest.BodyPublishers.ofString(body.render)).build(),

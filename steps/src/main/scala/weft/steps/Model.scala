@@ -116,7 +116,8 @@ Reply with "why" (one or two sentences: what you see and what you try), "do" and
   where to look.
 - drop: leave a supposition.
 - answer: only when it follows from the known facts. It must be ALL the answers: "x = 5", or "x = 1 or x = 4"
-  ("x = 2 and y = 3" for several unknowns). For the largest or smallest: the number. For "prove" and "decide": the statement.
+  ("x = 2 and y = 3" for several unknowns). For the largest or smallest: the number. For "prove" and "decide": the
+  statement.
 "does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
 Never repeat a step that was refused.
 $language"""
