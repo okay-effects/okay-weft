@@ -81,6 +81,8 @@ comes out, from which data. It names the one that gives what the message asks fo
 asked "is there something to compute here": that question has no measure, this one has the list. In the same reply, two
 more choices: does the sender want the RESULT, or only work done about it ("write tests for the hash table"); is the
 result all that is asked. One reply of three fields under a grammar, so the message is read once (`Calculator.needs`).
+Of a message over 6000 characters only the first and the last 3000 are read for this choice (`Abilities.ends`): what is
+asked stands at an end, what is pasted between. A calculator, once chosen, gets the message whole.
 
 | chosen | what happens |
 |---|---|

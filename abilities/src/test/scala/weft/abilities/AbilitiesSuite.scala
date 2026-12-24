@@ -112,6 +112,13 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(use(a, "solve", """{"task":"Who is the boss of li?","facts":[["reports","li","dana"]]}""")
       .endsWith("ANSWER: dana"))
 
+  test("which calculator: a long message is judged by its two ends, a short one whole"):
+    assertEquals(Abilities.ends("a" * 6000), "a" * 6000)
+    val long = "What does it cost? " + "x" * 30000 + " Answer in euros."
+    val e = Abilities.ends(long)
+    assert(e.startsWith("What does it cost?") && e.endsWith("Answer in euros."), e.take(40))
+    assert(e.length < 6100, e.length)
+
   test("a message before the model: answered whole, its parts computed and told, or left"):
     def look(text: String, rules: String = "", by: String = "solver") =
       abilities(rules, s"""{"answer":"37","because":[],"by":"$by"}""").look(text)

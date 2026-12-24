@@ -219,11 +219,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** what a message needs, asked before the model answers it: which calculator, whether its result is wanted, whether
    * that is all. Each is a choice among a few options, so any model can make it — one that calls no tools too, and out
-   * of an agent's long prompt */
+   * of an agent's long prompt. A long message is judged by its two ends (`Abilities.ends`) */
   def need(text: String): Option[Need] =
     val all = calculators
     val said = Json.fromText(reply(Vector(message("system", Calculator.needs(all)),
-      message("user", s"The message:\n\n$text\n\n${Calculator.need}")),
+      message("user", s"The message:\n\n${Abilities.ends(text)}\n\n${Calculator.need}")),
       Calculator.needed(all.map(_.name).toList :+ Calculator.none)))
     def is(field: String, value: String) = said.field(field).contains(Str(value))
     all.find(c => is("calculator", c.name)).filter(_ => is("wants", "result")).map { c =>
@@ -436,6 +436,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       a => taught.suspend(a("name").string, a("why").string)))
 
 object Abilities:
+  /** as much of a message as says what it asks: whole up to twice `end` characters, else its first and last `end`. A
+   * file or a log pasted between them was read for the choice alone: 7842 tokens, 26 s, and nothing to compute */
+  private[abilities] def ends(text: String, end: Int = 3000): String =
+    if text.length <= 2 * end then text
+    else s"${text.take(end)}\n[... ${text.length - 2 * end} characters left out ...]\n${text.takeRight(end)}"
+
   /** the tool that runs a program of the model's own */
   val compute = "compute"
 
