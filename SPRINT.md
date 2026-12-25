@@ -1,5 +1,14 @@
 # SPRINT — okay-weft
 
+## Now: steps — every step judged, no known answer (opened 2026-12-24, the owner's idea)
+
+- [x] **The solver** (module `steps`, specs/steps.md): the model proposes a step, okay-proof's kernel judges it; an
+  answer that hangs on a disputed reading is not given. 27 of 29 prose tasks, none wrong (the model alone: 28).
+  (DONE 2026-12-25)
+- [ ] Tasks the model alone answers WRONGLY, unseen while the solver was made: the measure that matters.
+- [ ] A draft first (untrusted), its steps then judged: `workshop` and `stamps` (largest, smallest) are searched blindly.
+- [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
+
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")
 
 Plan and measures: specs/organs.md. In order; a heavy model job only when no other one runs (memory: panic 2026-12-22).
