@@ -242,17 +242,10 @@ object Bench:
     case _ => None
 
   private def plain(c: Case, tokens: AtomicInteger): Option[Set[List[Int]]] =
-    // free to reason as it likes, no grammar: held to one, it wrote an empty reasoning and an empty list
-    val reply = Main.send(url, name, tokens)(
-      "Solve the task. Think step by step and check your result. End with one line \"ANSWERS: \" and a JSON list of " +
-        "every possible answer, each the list of the numbers asked, in the order asked: ANSWERS: [[1, 2], [3, 4]]. " +
-        "No answer is possible: ANSWERS: []",
-      c.text,
-      6000
-    )
+    val reply = Main.alone(url, name, tokens)(c.text)
     println(reply.takeRight(400))
-    raw"ANSWERS:[\s*]*(\[.*\])".r.findAllMatchIn(reply).toList.lastOption
-      .flatMap(m => scala.util.Try(Json.fromText(m.group(1))).toOption).collect { case Json.Arr(xs) =>
+    Main.answers(reply)
+      .flatMap(a => scala.util.Try(Json.fromText(a)).toOption).collect { case Json.Arr(xs) =>
         // one number asked: [18] is what [[18]] is
         xs.collect {
           case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList
@@ -265,7 +258,7 @@ object Bench:
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
     val names = args.filterNot(a => Set("plain", "hard", "list")(a) || a.contains("=")).toSet
-    var right, wrong, none = 0
+    var right, wrong, none, ownRight, ownWrong = 0
     val from = set("seed") match
       case Some(seed) =>
         val all = Unseen.cases(seed.toInt, set("each").fold(4)(_.toInt))
@@ -292,7 +285,14 @@ object Bench:
         val verdict = got match
           case Right(Some(x)) if x == want => { right += 1; "RIGHT" }
           case Right(Some(x)) => { wrong += 1; s"WRONG: $x, not $want" }
-          case Right(None) => { none += 1; "NO ANSWER" }
-          case Left(why) => { none += 1; s"NO ANSWER: $why" }
+          case other =>
+            none += 1
+            // not proved: the model's own answer, marked
+            val own = if alone then None else scala.util.Try(plain(c, tokens)).toOption.flatten
+            if own.contains(want) then { ownRight += 1 }
+            else if own.isDefined then ownWrong += 1
+            val said = if own.contains(want) then ", its own unproved one RIGHT"
+            else own.fold("")(x => s", its own unproved one WRONG: $x, not $want")
+            s"NO ANSWER$said${other.left.toOption.fold("")(": " + _)}"
         println(f"--- ${c.name}: $verdict  ${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens")
-    println(s"right $right, wrong $wrong, no answer $none")
+    println(s"right $right, wrong $wrong, no answer $none (its own unproved ones: right $ownRight, wrong $ownWrong)")

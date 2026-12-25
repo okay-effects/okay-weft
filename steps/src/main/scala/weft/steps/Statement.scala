@@ -8,14 +8,15 @@ import okay.proof.Term.{Ap, D, I, V}
  * formulas, every negation pushed down to `=`. A task's numbers are all of one sort: integers, or rationals. A division
  * by a number is cleared (both sides multiplied); by an unknown it is refused.
  *
- * `n mod 5` is two new names with their definition (`n = 5q + r`, `0 ≤ r < 5`): `definitions`, hypotheses that say
+ * `n mod 5` is two new names with their definition (`n = 5q + r`, `0 ≤ r < 5`), `max(a, b)` one (`a ≤ m`, `b ≤ m`,
+ * `m = a or m = b`): `definitions`, hypotheses that say
  * nothing about the task */
 final class Statement(val names: List[String], val sort: Sort):
   import Statement.*
 
   val variables: List[V] = names.map(V(_, sort))
-  private var mods = List.empty[Mod]
-  def definitions: List[Mod] = mods.reverse
+  private var defined = List.empty[Defined]
+  def definitions: List[Defined] = defined.reverse
 
   /** the formula, or why the text is none */
   def read(text: String): Either[String, Formula] =
@@ -76,10 +77,20 @@ final class Statement(val names: List[String], val sort: Sort):
     if sort != Sort.Int then fail("a remainder is of integers, and this task has numbers that are not")
     val m = number(by).filter(_ > 0).getOrElse(fail("a remainder by something that is not a positive number"))
     if of.den != 1 then fail("a remainder of a fraction")
-    mods.find(x => x.of == of.num && x.by == m).getOrElse {
-      val k = mods.length + 1
+    defined.collectFirst { case x: Mod if x.of == of.num && x.by == m => x }.getOrElse {
+      val k = defined.length + 1
       val made = Mod(of.num, m, V(s"q$k'", sort), V(s"r$k'", sort))
-      mods ::= made
+      defined ::= made
+      made
+    }
+
+  /** the largest or smallest of some */
+  private def pick(of: List[E], most: Boolean): Pick =
+    if of.exists(_.den != 1) then fail("a fraction inside max or min: multiply it out")
+    val terms = of.map(_.num)
+    defined.collectFirst { case x: Pick if x.of == terms && x.most == most => x }.getOrElse {
+      val made = Pick(terms, most, V(s"m${defined.length + 1}'", sort))
+      defined ::= made
       made
     }
 
@@ -183,12 +194,26 @@ final class Statement(val names: List[String], val sort: Sort):
           else if d.isWhole then E(I(d.toBigInt))
           else { val s = d.scale; E(I((d * BigDecimal(10).pow(s)).toBigInt), BigInt(10).pow(s)) }
         else if names.contains(t) then E(V(t, sort))
+        else if (t == "max" || t == "min") && skip("(") then
+          var of = List(sum())
+          while skip(",") do of ::= sum()
+          need(")")
+          E(pick(of.reverse, t == "max").value)
         else if t == "" then fail("it ends too early")
         else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")})")
 
 object Statement:
+  /** a name made for what the language of formulas has no word for, and what is said of it */
+  sealed trait Defined:
+    def says: List[Formula]
+
+  /** `value`: the largest (`most`) or the smallest of `of` */
+  final case class Pick(of: List[Term], most: Boolean, value: V) extends Defined:
+    def says: List[Formula] =
+      of.map(t => if most then Le(t, value) else Le(value, t)) :+ of.map(Eq(value, _): Formula).reduceRight(Or(_, _))
+
   /** `of = by * times + rest`, `0 ≤ rest < by`: the names a remainder is written with */
-  final case class Mod(of: Term, by: BigInt, times: V, rest: V):
+  final case class Mod(of: Term, by: BigInt, times: V, rest: V) extends Defined:
     def says: List[Formula] = List(
       Eq(of, Ap(Fns.add, List(Ap(Fns.mul, List(I(by), times)), rest))),
       Le(I(0), rest),
@@ -250,10 +275,13 @@ object Statement:
     case g => List(g)
 
   /** a formula as one reads it; a remainder's names written as what they are */
-  def show(f: Formula, mods: List[Mod] = Nil): String =
+  def show(f: Formula, defined: List[Defined] = Nil): String =
     def t(x: Term, level: Int): String = x match
-      case v: V => mods.find(_.rest == v).map(m => s"(${t(m.of, 0)} mod ${m.by})")
-          .orElse(mods.find(_.times == v).map(m => s"(${t(m.of, 0)} div ${m.by})")).getOrElse(v.name)
+      case v: V => defined.collectFirst {
+          case m: Mod if m.rest == v => s"(${t(m.of, 0)} mod ${m.by})"
+          case m: Mod if m.times == v => s"(${t(m.of, 0)} div ${m.by})"
+          case p: Pick if p.value == v => s"${if p.most then "max" else "min"}(${p.of.map(t(_, 0)).mkString(", ")})"
+        }.getOrElse(v.name)
       case Ap(fn, List(a, b)) =>
         val (sym, l) = fn.name match
           case "+" | "d+" => ("+", 1)

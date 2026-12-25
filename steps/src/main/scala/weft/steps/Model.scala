@@ -103,7 +103,8 @@ object Model:
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->". Only the unknowns' names, numbers, + - * ( ) and division by
-a number. No division by an unknown (multiply it out), no functions, no words, no new names: not "n = 7*k + 2 for some
+a number, max(a, b, ...), min(a, b, ...). No division by an unknown (multiply it out), no other
+functions, no words, no new names: not "n = 7*k + 2 for some
 k" but n mod 7 = 2."""
 
   private val readingWords =

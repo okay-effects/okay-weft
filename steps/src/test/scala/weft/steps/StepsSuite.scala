@@ -29,6 +29,7 @@ class StepsSuite extends munit.FunSuite:
       s("x >= 1; x, y are non-negative integers"),
       Right("1 <= x and (0 <= x and (0 <= y and (0 = 0 and 0 = 0)))")
     )
+    assertEquals(s("max(x, y) - min(x, 2*y) >= 3"), Right("3 <= max(x, y) - min(x, 2*y)"))
     assertEquals(s("x and y are different"), Right("x != y"))
     assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
@@ -126,6 +127,21 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(0).toString.contains("(a = 6 and (b = 3 and c = 3))"), verdicts(r)(0))
     val u = play(t, Move.Suppose("c < 3"), Move.Conclude("This case is impossible."))
     assert(verdicts(u)(1).isInstanceOf[Verdict.NotSo], verdicts(u)(1))
+
+  test("the largest and the smallest of some: said, computed in examples, reasoned with"):
+    val t = task(ints("h", "t", "u"), Ask.Find(List("h", "t", "u")), "1 <= h <= 9 and 0 <= t <= 9 and 0 <= u <= 9",
+      "100*h + 10*t + u = 28*(h + t + u)", "max(h, t, u) - min(h, t, u) >= 3", "u = max(h, t, u)")
+    val want =
+      for h <- 1 to 9; t <- 0 to 9; u <- 0 to 9
+        if 100 * h + 10 * t + u == 28 * (h + t + u) && u >= h && u >= t && u - h.min(t) >= 3
+      yield s"h = $h and t = $t and u = $u"
+    val r = play(t, Move.Claim("max(h, t) <= u"), Move.Answer(want.dropRight(1).mkString("(", ") or (", ")")),
+      Move.Answer(want.mkString("(", ") or (", ")")))
+    assert(verdicts(r)(0).isInstanceOf[Verdict.Proved], verdicts(r)(0))
+    assert(verdicts(r)(1).isInstanceOf[Verdict.NotSo], verdicts(r)(1))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    val m = task(ints("a", "b"), Ask.Prove("max(a, b) + min(a, b) = a + b"), "a >= 0")
+    assert(play(m, Move.Answer("")).outcome.isInstanceOf[Outcome.Yes])
 
   test("disjunctions nested to the left: claimed, and gone through as cases"):
     val t = task(ints("x", "y"), Ask.Find(List("x")), "0 <= x <= 2", "x != 0", "y = x")

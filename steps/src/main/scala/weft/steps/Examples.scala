@@ -24,7 +24,7 @@ object Rat:
 
 /** EXAMPLES: numbers that make every formula true, looked for among small ones; an equation with one unknown left gives
  * it. An example found is exact (each formula computed on it). None found says only that none was found. */
-final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] = Nil, budget: Int = 400_000):
+final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Defined] = Nil, budget: Int = 400_000):
   type Values = Map[V, Rat]
 
   def value(t: Term, m: Values): Option[Rat] = t match
@@ -98,9 +98,13 @@ final class Examples(all: List[V], integers: Set[V], mods: List[Statement.Mod] =
         Iterator(Rat(2 * i - 1, 2), Rat(1 - 2 * i, 2))
       )
 
-  /** the remainders' own unknowns computed, once what they are of is known */
-  private def remainders(m: Values): Values = mods.foldLeft(m) { (m, x) =>
-    value(x.of, m) match
+  /** the names made for remainders, for the largest and smallest: computed, once what they are of is known */
+  private def remainders(m: Values): Values = defined.foldLeft(m) {
+    case (m, p: Statement.Pick) =>
+      val vs = p.of.flatMap(value(_, m))
+      if vs.length < p.of.length then m
+      else m.updated(p.value, vs.reduce((a, b) => if (a.compare(b) > 0) == p.most then a else b))
+    case (m, x: Statement.Mod) => value(x.of, m) match
       case Some(v) if v.whole =>
         val r = v.n.mod(x.by)
         m.updated(x.rest, Rat(r)).updated(x.times, Rat((v.n - r) / x.by))

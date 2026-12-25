@@ -64,6 +64,26 @@ object Main:
   ): String =
     if sys.env.get("WEFT_STEPS_DRAFT").contains("1") then send(url, model, tokens)(system, user, 4000) else ""
 
+  /** THE MODEL ALONE, free to reason, no form asked of it (held to a grammar it wrote no reasoning and an empty
+   * answer): what is given, marked as not proved, where there is no proof */
+  def alone(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(text: String): String =
+    send(url, model, tokens)(
+      "Solve the task. Think step by step and check your result. End with one line \"ANSWERS: \" and a JSON list of " +
+        "every possible answer, each the list of the numbers asked, in the order asked: ANSWERS: [[1, 2], [3, 4]]. " +
+        "No answer is possible: ANSWERS: []",
+      text,
+      6000
+    )
+
+  /** the line it ends with, as it wrote it */
+  def answers(reply: String): Option[String] =
+    raw"ANSWERS:[\s*]*(\[.*\])".r.findAllMatchIn(reply).toList.lastOption.map(_.group(1))
+
+  /** the run came to an end that is proved */
+  def proved(r: Either[String, Run]): Boolean = r.exists(_.outcome match
+    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) => false
+    case _ => true)
+
   private lazy val client = HttpClient.newHttpClient()
 
   def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
@@ -111,6 +131,11 @@ object Main:
     )
     val r = solve(text, model, sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40), println)
     println(r.fold(why => s"NOT READ: $why", told))
+    if !proved(r) then
+      val reply = alone(url, name, tokens)(text)
+      println(
+        s"\nNOT PROVED, the model's own answer (it may be wrong): ${answers(reply).getOrElse(reply.takeRight(600))}"
+      )
     println(
       f"${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens written, ${r.fold(_ => 0, _.turns.length)} steps"
     )
