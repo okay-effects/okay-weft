@@ -235,17 +235,41 @@ class StepsSuite extends munit.FunSuite:
   test("the best example so far is shown to the proposer"):
     val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
     var best = List.empty[Option[String]]
-    val moves = Iterator(Move.Try("x = 1 and y = 1. Fine"), Move.Claim("x + y <= 7"), Move.Try("x = 0 and y = 0"),
-      Move.Answer("9"))
-    Steps.of(t).toOption.get.solve(v => { best ::= v.best; (moves.next(), "") }, 4)
+    val moves = Iterator(Move.Try("x = 0 and y = 0"), Move.Answer("9"))
+    Steps.of(t).toOption.get.solve(v => { best ::= v.best; (moves.next(), "") }, 2)
     assertEquals(best.head, best(1))
-    assert(best(2).exists(_.contains("(x + y = 2)")), best)
-    assert(best.head.exists(e => e.contains("= 8)") || e.contains("= 9)")), best)
+    assert(best.head.exists(_.contains("x = 4, y = 5 (x + y = 9)")), best)
+
+  // made for this test, not of a measured set
+  val load = task(ints("t", "s", "l"), Ask.Max("13*t + 27*s + 22*l"), "9*t + 12*s + 7*l <= 59",
+    "8*t + 9*s + 10*l <= 66", "t >= 0 and s >= 0 and l >= 0")
+  test("the largest: the best example is climbed to before the first step, and is the true one"):
+    val all = for t <- 0 to 8; s <- 0 to 8; l <- 0 to 8 if 9 * t + 12 * s + 7 * l <= 59 && 8 * t + 9 * s + 10 * l <= 66
+    yield 13 * t + 27 * s + 22 * l
+    var best = Option.empty[String]
+    val r = Steps.of(load).toOption.get.solve(v => { best = v.best; (Move.Answer(all.max.toString), "") }, 1)
+    assert(best.exists(_.contains(s"= ${all.max})")), best)
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    val least = task(ints("a", "b", "c"), Ask.Min("a + b + c"), "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
+    Steps.of(least).toOption.get.solve(v => { best = v.best; (Move.Drop, "") }, 1)
+    assert(best.exists(_.contains("= 21)")), best)
+
+  test("the largest of rationals; and where there is no largest, the climb ends"):
+    var best = Option.empty[String]
+    def look(t: Task) = Steps.of(t).toOption.get.solve(v => { best = v.best; (Move.Drop, "") }, 1)
+    look(task(List(Unknown("x", "", false)), Ask.Max("x"), "2*x <= 7"))
+    assert(best.exists(_.contains("= 7/2)")), best)
+    look(task(ints("x"), Ask.Max("x"), "x >= 3"))
+    assert(best.nonEmpty)
+
+  test("a case that can hold nothing better than the best example closes by itself"):
+    val r = play(load, Move.Cases("t = 0 or t = 1 or t >= 2"))
+    assert(verdicts(r).head.toString.contains("no branch is open now"), verdicts(r))
 
   test("what is claimed in a branch and holds in every case is known outside it"):
     val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
     var best = Option.empty[String]
-    val moves = Iterator(Move.Cases("x <= 2 or x > 2"), Move.Claim("x + y <= 9"), Move.Try("x = 4 and y = 5"),
+    val moves = Iterator(Move.Suppose("x <= 2"), Move.Claim("x + y <= 9"), Move.Try("x = 4 and y = 5"),
       Move.Answer("9"))
     val r = Steps.of(t).toOption.get.solve(v => { best = v.best; (moves.next(), "") }, 4)
     assert(verdicts(r)(1).toString.contains("in every case"), verdicts(r)(1))

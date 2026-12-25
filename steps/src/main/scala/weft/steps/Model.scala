@@ -103,9 +103,8 @@ object Model:
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->". Only the unknowns' names, numbers, + - * ( ) and division by
-a number, max(a, b, ...), min(a, b, ...). No division by an unknown (multiply it out), no other
-functions, no words, no new names: not "n = 7*k + 2 for some
-k" but n mod 7 = 2."""
+a number, max(a, b, ...), min(a, b, ...). No division by an unknown (multiply it out), no other functions, no words, no
+new names: not "n = 7*k + 2 for some k" but n mod 7 = 2."""
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
@@ -136,8 +135,8 @@ Reply with "why" (one or two sentences: what you see and what you try), "do" and
 - answer: only when it follows from the known facts. It must be ALL the answers: "x = 5", or "x = 1 or x = 4"
   ("x = 2 and y = 3" for several unknowns). For the largest or smallest: the number. For "prove" and "decide": the
   statement.
-For the largest: take the best example you know, of value N, and claim "expression <= N". An example against it has a
-greater value: claim that one next. When the claim is proved, answer N. For the smallest the same with >=.
+For the largest: take the best example so far, of value N, and claim "expression <= N" FIRST, before any cases. An
+example against it has a greater value: claim that one next. When the claim is proved, answer N. For the smallest the same with >=.
 "does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
 Never repeat a step that was refused.
 $language"""
@@ -220,7 +219,9 @@ smallest value: the example that reaches it, and why nothing is better."""
     if v.turns.nonEmpty then
       b ++= s"\nLAST STEPS\n${v.turns.takeRight(12).map(t => s"${say(t.move)}\n  ${say(t.verdict)}").mkString("\n")}\n"
     v.best.foreach { e =>
-      val next = if e.contains("PROVED") then "" else " Claim that nothing is better, or find a better one."
+      val next = if e.contains("PROVED") then "" else
+        " A search found none better (this proves nothing). Claim that nothing is better; where that is not proved, " +
+          "take cases: one that can hold nothing better closes by itself."
       b ++= s"\nBEST EXAMPLE SO FAR: $e.$next\n"
     }
     b ++= s"\n${v.left} steps left. The next step:"

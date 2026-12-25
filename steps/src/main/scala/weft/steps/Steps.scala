@@ -132,16 +132,41 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** the best value met where the largest or smallest is asked: of examples that fit every condition */
   private def better(old: Option[(Rat, String)], move: Move): Option[(Rat, String)] = asked match
-    case Right(Goal.Bound(e, most)) =>
+    case Right(g @ Goal.Bound(e, most)) =>
       val fs = move match
         case Move.Try(t) => st.read(tried(t)).toOption.toList
         case Move.Claim(t) => st.read(t).toOption.map(Statement.not).toList
-        case Move.Answer(t) => bound(Goal.Bound(e, most), t).toOption.map(Statement.not).toList
+        case Move.Answer(t) => bound(g, t).toOption.map(Statement.not).toList
         case _ => Nil
-      val met = fs.flatMap(f => examples(f :: conditions.map(_._2) ++ definitions)).flatMap(m =>
-        Examples(st.variables, integers, st.definitions).value(e, m).map(_ -> seen(m)))
-      (old.toList ++ met).reduceOption((a, b) => if (b._1.compare(a._1) > 0) == most && b._1 != a._1 then b else a)
+      val met = fs.flatMap(fitting).flatMap(m => valued(g, m))
+      met.filter((n, _) => old.forall((o, _) => n != o && (n.compare(o) > 0) == most)).headOption
+        .map(climbed(g, _)).orElse(old)
     case _ => None
+
+  private def fitting(f: Formula): Option[Map[V, Rat]] =
+    examples(f :: conditions.map(_._2) ++ definitions).headOption
+  private def valued(g: Goal.Bound, m: Map[V, Rat]): Option[(Rat, String)] =
+    Examples(st.variables, integers, st.definitions).value(g.e, m).map(_ -> seen(m))
+
+  /** THE BEST EXAMPLE FIRST, then the proof that nothing is better: from an example to a better one, in steps that
+   * double while there is one and halve where there is none. An observation: a better one may still be */
+  private def climbed(g: Goal.Bound, from: (Rat, String)): (Rat, String) =
+    val until = System.nanoTime() + 4_000_000_000L
+    @annotation.tailrec
+    def go(at: (Rat, String), by: BigInt, rising: Boolean): (Rat, String) =
+      if System.nanoTime() > until then at
+      else
+        beyond(g, at._1, by).flatMap(fitting).flatMap(valued(g, _)) match
+          case Some(up) => go(up, if rising then by * 2 else by, rising)
+          case None if by > 1 => go(at, by / 2, rising = false)
+          case None if by == 1 && !st.variables.forall(_.sort == Sort.Int) => go(at, 0, rising = false)
+          case None => at
+    go(from, 1, rising = true)
+
+  /** better than `n` by `by` at least; by 0: better at all */
+  private def beyond(g: Goal.Bound, n: Rat, by: BigInt): Option[Formula] =
+    val (op, to) = if g.most then (">", n + Rat(by)) else ("<", n - Rat(by))
+    st.read(s"(${show(Eq(g.e, g.e)).split(" = ").head}) $op${if by == 0 then "" else "="} $to").toOption
 
   /** a try proves nothing: remarks after the statement are let be */
   private def tried(t: String): String =
@@ -188,7 +213,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         after1 match
           case Left(end) => Run(settled(end), (turn :: s.turns).reverse)
           case Right(n) => go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), left - 1)
-    closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1)) match
+    val best = asked.toOption.collect { case g: Goal.Bound => g }
+      .flatMap(g => fitting(True).flatMap(valued(g, _)).map(climbed(g, _)))
+    closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1, best)) match
       case Left(end) => Run(settled(end), Nil)
       case Right(s) => go(s, budget)
 
@@ -295,7 +322,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         case None => proved(s, f)(t => after(s.learn(t), Verdict.Proved(show(f))))
 
   /** the state after a move, its innermost branch closed if it contradicts itself, or if it is a case that leaves one
-   * value for everything asked: such a case is done, and saying so is no step of the task */
+   * value for everything asked, or nothing better than the best example: such a case is done, and saying so is no step
+   * of the task */
   private def after(s: State, v: Verdict): Next =
     val known_ = known(s)
     examples(known_.map(_.concl), 2) match
@@ -306,7 +334,12 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case (_: Kind.Case, Right(Goal.Values(vs))) if vs.forall(m(_).whole) =>
             val f = vs.map(x => Eq(x, literal(x, m(x).n))).reduceRight[Formula](And(_, _))
             judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
-          case _ => (Right(s), v)
+          case _ => noBetter(s, known_, v)
+      case _ => noBetter(s, known_, v)
+  private def noBetter(s: State, known_ : List[Thm], v: Verdict): Next =
+    (s.frames.head.kind, asked, s.best) match
+      case (_: Kind.Case, Right(g: Goal.Bound), Some((n, _))) if !unbeaten(s, n) =>
+        bound(g, n.toString).toOption.flatMap(judge.prove(_, known_, 2)).fold((Right(s), v): Next)(ended(s, _, v))
       case _ => (Right(s), v)
   private def literal(x: V, n: BigInt): Term = if x.sort == Sort.Int then Term.I(n) else Term.D(BigDecimal(n))
   private def contradicted(s: State, no: Thm, v: Verdict): Next =
