@@ -76,7 +76,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
   /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
   def draft(t: Task): String =
     val d = think(draftWords, s"TASK:\n${t.text}\n\nThe task as conditions:\n${show(t)}").trim
-    log(s"draft:\n$d")
+    if d.nonEmpty then log(s"draft:\n$d")
     d
 
   /** the proposer; `draft`: what it is shown of its own first thoughts */
@@ -218,6 +218,9 @@ smallest value: the example that reaches it, and why nothing is better."""
     if v.branches.nonEmpty then b ++= s"\nYOU ARE INSIDE: ${v.branches.mkString(" / ")}\n"
     if v.turns.nonEmpty then
       b ++= s"\nLAST STEPS\n${v.turns.takeRight(12).map(t => s"${say(t.move)}\n  ${say(t.verdict)}").mkString("\n")}\n"
-    v.best.foreach(e => b ++= s"\nBEST EXAMPLE SO FAR: $e. Claim that nothing is better, or find a better one.\n")
+    v.best.foreach { e =>
+      val next = if e.contains("PROVED") then "" else " Claim that nothing is better, or find a better one."
+      b ++= s"\nBEST EXAMPLE SO FAR: $e.$next\n"
+    }
     b ++= s"\n${v.left} steps left. The next step:"
     b.toString

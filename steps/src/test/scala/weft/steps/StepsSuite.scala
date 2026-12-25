@@ -226,6 +226,16 @@ class StepsSuite extends munit.FunSuite:
     assert(best(2).exists(_.contains("(x + y = 2)")), best)
     assert(best.head.exists(e => e.contains("= 8)") || e.contains("= 9)")), best)
 
+  test("what is claimed in a branch and holds in every case is known outside it"):
+    val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
+    var best = Option.empty[String]
+    val moves = Iterator(Move.Cases("x <= 2 or x > 2"), Move.Claim("x + y <= 9"), Move.Try("x = 4 and y = 5"),
+      Move.Answer("9"))
+    val r = Steps.of(t).toOption.get.solve(v => { best = v.best; (moves.next(), "") }, 4)
+    assert(verdicts(r)(1).toString.contains("in every case"), verdicts(r)(1))
+    assert(best.exists(_.contains("PROVED that nothing is better: answer 9")), best)
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+
   test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
     val prose = "Ann has 3 more coins than Bob. Together they have 21."
     val t = Task(

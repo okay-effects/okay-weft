@@ -163,8 +163,13 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     s.frames.reverse.collect { case f if f.about.nonEmpty => f.about },
     s.turns.reverse,
     left,
-    s.best.map((_, e) => e)
+    s.best.map((n, e) => if unbeaten(s, n) then s"$e. It is PROVED that nothing is better: answer $n" else e)
   )
+
+  /** the best value met is a bound proved for the whole task */
+  private def unbeaten(s: State, n: Rat): Boolean = asked match
+    case Right(g: Goal.Bound) => bound(g, n.toString).exists(f => s.frames.last.facts.exists(_.thm.concl == f))
+    case _ => false
   private def rests(t: Thm): List[String] =
     conditions.collect { case (q, f) if t.hyps.contains(f) => s"${show(f)}  (\"$q\")" }
 
@@ -279,7 +284,15 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           else s"known already: conclude it, and \"${s.frames.head.about}\" is done"
         )
       )
-    else proved(s, f)(t => after(s.learn(t), Verdict.Proved(show(f))))
+    else
+      // what holds outside the branch too is known there: it is not lost, nor to be proved in each of the others
+      val root = s.copy(frames = s.frames.takeRight(1))
+      def outside = Option.when(s.frames.length > 1 && examples(Statement.not(f) :: known(root).map(_.concl)).isEmpty)(
+        judge.prove(f, known(root), 2)
+      ).flatten
+      outside match
+        case Some(t) => after(s.learnOutside(t), Verdict.Proved(s"${show(f)} (in every case, not only here)"))
+        case None => proved(s, f)(t => after(s.learn(t), Verdict.Proved(show(f))))
 
   /** the state after a move, its innermost branch closed if it contradicts itself, or if it is a case that leaves one
    * value for everything asked: such a case is done, and saying so is no step of the task */
@@ -454,6 +467,9 @@ object Steps:
       count: Int,
       best: Option[(Rat, String)] = None
   ):
+    def learnOutside(t: Thm): State =
+      val root = frames.last
+      copy(frames = frames.init :+ root.copy(facts = Fact(s"s$count", t) :: root.facts), count = count + 1)
     def learn(t: Thm): State =
       if frames.exists(_.facts.exists(_.thm.concl == t.concl)) then this
       else

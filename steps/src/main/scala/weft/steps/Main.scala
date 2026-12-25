@@ -56,12 +56,13 @@ object Main:
       .flatMap(_.field("content")).collect { case Json.Str(s) => s }.getOrElse(sys.error(
         s"no reply: ${r.body.take(300)}"
       ))
-  /** the model with no form asked of its reply; `WEFT_STEPS_DRAFT=0`: no draft */
+  /** the model with no form asked of its reply; only with `WEFT_STEPS_DRAFT=1`: a draft
+   * first made the solver twice as slow and solved no more (specs/steps.md) */
   def thinking(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
       system: String,
       user: String
   ): String =
-    if sys.env.get("WEFT_STEPS_DRAFT").contains("0") then "" else send(url, model, tokens)(system, user, 4000)
+    if sys.env.get("WEFT_STEPS_DRAFT").contains("1") then send(url, model, tokens)(system, user, 4000) else ""
 
   private lazy val client = HttpClient.newHttpClient()
 
