@@ -30,6 +30,31 @@ object Reading:
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
     unquoted ++ form ++ unused
 
+  private def numbers(s: String): Set[String] = number.findAllIn(s).toSet
+
+  /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read as 40 of both */
+  private def careless(gs: List[Given], elsewhere: Set[String]): List[(Given, Set[String])] =
+    val said = gs.flatMap(g => numbers(g.says)).toSet ++ elsewhere
+    gs.map(g => g -> (numbers(g.quote) -- said)).filter(_._2.nonEmpty)
+  private def asked(a: Ask): Set[String] = a match
+    case Ask.Find(_) => Set.empty
+    case a => numbers(ask(a))
+
+  /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
+  def doubts(t: Task): List[String] = careless(t.givens, asked(t.ask)).map((g, ns) =>
+    s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?")
+
+  /** AN OUTVOTED READING, its slips put right: where it quotes a number and lost it, and the settled reading has it,
+   * the settled reading's conditions on the numbers of that quote stand instead. All else it says is still a doubt */
+  def repaired(other: List[Given], settled: Task): List[Given] =
+    val has = settled.givens.flatMap(g => numbers(g.says)).toSet
+    val slips = careless(other, asked(settled.ask)).filter(_._2.exists(has))
+    if slips.isEmpty then other
+    else
+      val about = slips.flatMap((g, _) => numbers(g.quote)).toSet
+      other.filterNot(g => slips.exists(_._1 == g)) ++
+        settled.givens.filter(g => numbers(g.says).exists(about) && numbers(g.quote).exists(about))
+
   /** where two readings over the same unknowns differ; Left: one cannot be read */
   def compare(first: Task, second: Task, judge: Judge = Judge()): Either[String, List[Difference]] =
     val st = Statement(first.unknowns.map(_.name), if first.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)

@@ -99,7 +99,7 @@ final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Def
       )
 
   /** the names made for remainders, for the largest and smallest: computed, once what they are of is known */
-  private def remainders(m: Values): Values = defined.foldLeft(m) {
+  def remainders(m: Values): Values = defined.foldLeft(m) {
     case (m, p: Statement.Pick) =>
       val vs = p.of.flatMap(value(_, m))
       if vs.length < p.of.length then m

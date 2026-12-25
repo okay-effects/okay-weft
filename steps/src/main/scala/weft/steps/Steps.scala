@@ -324,7 +324,12 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   /** the state after a move, its innermost branch closed if it contradicts itself, or if it is a case that leaves one
    * value for everything asked, or nothing better than the best example: such a case is done, and saying so is no step
    * of the task */
-  private def after(s: State, v: Verdict): Next =
+  private def after(before: State, verdict: Verdict): Next =
+    val (s, v) = counted(before).fold((before, verdict))(t =>
+      (before.learn(t), verdict match
+        case Verdict.Proved(w) => Verdict.Proved(s"$w; so ${show(t.concl)}")
+        case Verdict.Opened(w) if w.nonEmpty => Verdict.Opened(s"$w; so ${show(t.concl)}")
+        case _ => verdict))
     val known_ = known(s)
     examples(known_.map(_.concl), 2) match
       case Nil => judge.contradiction(known_) match
@@ -341,6 +346,32 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case (_: Kind.Case, Right(g: Goal.Bound), Some((n, _))) if !unbeaten(s, n) =>
         bound(g, n.toString).toOption.flatMap(judge.prove(_, known_, 2)).fold((Right(s), v): Next)(ended(s, _, v))
       case _ => (Right(s), v)
+
+  /** THE VALUES COUNTED OUT: an integer between known bounds, with a remainder known, is one of a few numbers. They are
+   * written down by going through the range, and known because that they are all is proved */
+  private def counted(s: State): Option[Thm] =
+    val known_ = known(s)
+    val facts = known_.flatMap(t => Statement.parts(t.concl))
+    val look = Examples(st.variables, integers, st.definitions)
+    st.variables.iterator.filter(integers).flatMap { x =>
+      def of(m: Statement.Mod) = m.of.free == Set(x) && facts.exists {
+        case Eq(a, b) => Set(a, b).contains(m.rest) && (a.free ++ b.free).size == 1
+        case _ => false
+      }
+      val los = facts.collect { case Le(Term.I(n), `x`) => n; case Lt(Term.I(n), `x`) => n + 1 }
+      val his = facts.collect { case Le(`x`, Term.I(n)) => n; case Lt(`x`, Term.I(n)) => n - 1 }
+      if los.isEmpty || his.isEmpty || his.min - los.max > 20_000 ||
+        !st.definitions.exists { case m: Statement.Mod => of(m); case _ => false }
+      then None
+      else
+        val ns = (los.max to his.min).iterator.filter { n =>
+          val m = look.remainders(Map(x -> Rat(n)))
+          facts.forall(look.truth(_, m) != Some(false))
+        }.take(9).toList
+        val fs = ns.map(n => Eq(x, literal(x, n)): Formula)
+        if ns.isEmpty || ns.length > 8 || known_.exists(t => Statement.options(t.concl).forall(fs.contains)) then None
+        else judge.prove(fs.reduceRight(Or(_, _)), known_, 2)
+    }.nextOption()
   private def literal(x: V, n: BigInt): Term = if x.sort == Sort.Int then Term.I(n) else Term.D(BigDecimal(n))
   private def contradicted(s: State, no: Thm, v: Verdict): Next =
     s.frames.head.kind match

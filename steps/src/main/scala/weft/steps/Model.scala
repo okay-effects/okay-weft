@@ -19,21 +19,31 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     }
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
-    def go(n: Int, said: String): Either[String, Task] =
+    def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
       val reply = ask(system, user + said, taskShape, 0)
       val made =
         scala.util.Try(make(Json.fromText(reply))).toEither.left.map(e => s"not the JSON asked for: ${e.getMessage}")
       val wrong = made.fold(List(_), Reading.faults)
-      if wrong.isEmpty then made
+      val doubts = if doubted || wrong.nonEmpty then Nil else made.fold(_ => Nil, Reading.doubts)
+      if doubts.nonEmpty then
+        log(s"reading doubted: ${doubts.mkString("; ")}")
+        go(
+          1,
+          s"\n\nYour last reading was:\n$reply\nLook again at this: ${doubts.mkString("; ")} Write it again, " +
+            "corrected, or the same if it is right.",
+          doubted = true
+        ).orElse(made)
+      else if wrong.isEmpty then made
       else
         log(s"reading refused: ${wrong.mkString("; ")}")
         if n <= 1 then Left(s"the task could not be read: ${wrong.mkString("; ")}")
         else
           go(
             n - 1,
-            s"\n\nYour last reading was:\n$reply\nIt is wrong in this: ${wrong.mkString("; ")}. Write it again."
+            s"\n\nYour last reading was:\n$reply\nIt is wrong in this: ${wrong.mkString("; ")}. Write it again.",
+            doubted
           )
-    go(tries, "")
+    go(tries, "", doubted = false)
 
   private def first(text: String): Either[String, Task] = attempt(readingWords, s"TASK:\n$text", 3)(task(text, _))
 
@@ -46,7 +56,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
   private def settle(a: Task, b: Either[String, Task], left: Int, before: List[List[Given]]): Either[String, Task] =
     b.flatMap(b =>
       Reading.compare(a, b).flatMap { ds =>
-        if ds.isEmpty then { log("reading 2 says the same"); Right(a.copy(others = before)) }
+        if ds.isEmpty then { log("reading 2 says the same"); Right(among(a, before)) }
         else
           val differ = ds.map(d =>
             s"- only reading ${if d.byFirst then 1 else 2} says: ${d.says}" +
@@ -67,11 +77,16 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
               val others = before ++ List(a, b).filterNot(same).map(_.givens)
-              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c.copy(others = others)) }
+              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(among(c, others)) }
               else settle(c, again(c), left - 1, others)
             }
       }
     )
+
+  private def among(settled: Task, others: List[List[Given]]): Task =
+    val kept = others.map(Reading.repaired(_, settled))
+    if kept != others then log("a reading that lost a number it quotes: that condition as settled, the rest as it said")
+    settled.copy(others = kept)
 
   /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
   def draft(t: Task): String =

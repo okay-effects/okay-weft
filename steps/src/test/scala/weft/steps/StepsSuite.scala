@@ -66,14 +66,14 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r).head.toString.contains("not possible either: x = 7."), verdicts(r).head)
 
   test("cases must cover everything; those that contradict close by themselves; the one left holds outside"):
-    val t = task(ints("n"), Ask.Find(List("n")), "10 <= n <= 14", "n mod 3 = 1", "n is even")
+    val t = task(ints("n", "k"), Ask.Find(List("n")), "10 <= n <= 14", "n = 6*k + 4")
     val r = play(
       t,
       Move.Cases("n = 11 or n = 13"),
       Move.Cases("n = 10 or n = 11 or n = 12 or n = 13 or n = 14"),
       Move.Answer("n = 10")
     )
-    assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10"))
+    assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10, k = 1"))
     assert(verdicts(r)(1).toString.contains("so n = 10"), verdicts(r)(1)) // the one that fits is decided too
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
@@ -275,6 +275,38 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(1).toString.contains("in every case"), verdicts(r)(1))
     assert(best.exists(_.contains("PROVED that nothing is better: answer 9")), best)
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+
+  test("a remainder and bounds: the values are counted out, and proved to be all"):
+    val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 700", "n mod 11 = 4", "n mod 20 = 9")
+    var facts = List.empty[String]
+    val r = Steps.of(t).toOption.get.solve(v => { facts = v.facts.map(_._2); (Move.Answer(facts.last), "") }, 1)
+    val all = (100 to 700).filter(n => n % 11 == 4 && n % 20 == 9).map(n => s"n = $n").toList
+    assertEquals(facts.last.replaceAll("[()]", ""), all.mkString(" or "))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+
+  test("facts with 'or' that are not needed do not stand in the way of a proof"):
+    val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 1300", "n mod 10 = 3", "n mod 7 = 5", "n mod 9 = 2",
+      "(n mod 10 = 3 and n mod 7 = 5) -> n mod 70 = 33", "(n mod 70 = 33 and n mod 9 = 2) -> n mod 630 = 173",
+      "(n mod 10 = 3 and n mod 7 = 5 and n mod 9 = 2) -> n mod 630 = 173")
+    val from = System.nanoTime()
+    val r = play(t, Move.Answer("n = 173 or n = 803"))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(System.nanoTime() - from < 3e9.toLong)
+
+  test("an outvoted reading that lost a number it quotes is put right there, and doubted no less elsewhere"):
+    val prose = "A cart takes at most 31 kg and 20 litres. A jar weighs 3 kg and fills 2 litres."
+    val good = List(Given("at most 31 kg", "3*a <= 31"), Given("and 20 litres", "2*a <= 20"))
+    val slip = Given("at most 31 kg and 20 litres", "3*a <= 20 and 2*a <= 20")
+    val t = Task(prose, ints("a"), good, Ask.Max("a"))
+    assertEquals(Reading.repaired(List(slip), t), good)
+    assert(Reading.doubts(t.copy(givens = List(slip))).head.contains("has 31"))
+    assertEquals(Reading.doubts(t), Nil)
+    val real = Given("A jar", "a <= 5")
+    assertEquals(Reading.repaired(List(slip, real), t), real :: good)
+    assertEquals(Reading.repaired(List(real), t), List(real))
+    def end(others: List[Given]) = play(t.copy(others = List(Reading.repaired(others, t))), Move.Answer("10")).outcome
+    assert(end(List(slip)).isInstanceOf[Outcome.Solved])
+    assert(end(List(slip, real)).isInstanceOf[Outcome.Unsettled], "the real doubt is kept")
 
   test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
     val prose = "Ann has 3 more coins than Bob. Together they have 21."

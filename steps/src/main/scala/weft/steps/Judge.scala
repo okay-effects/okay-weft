@@ -18,9 +18,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
 
   /** a proof of `goal` from `known` found in the time given, or none */
   def prove(goal: Formula, known: List[Thm], within: Double = seconds): Option[Thm] =
-    val search = Search(System.nanoTime() + (within * 1e9).toLong)
-    try search.goal(goal, known)
-    catch case _: Late => None
+    def search(from: List[Thm], within: Double) =
+      try Search(System.nanoTime() + (within * 1e9).toLong).goal(goal, from)
+      catch case _: Late => None
+    // the plain facts first: each `or` known, needed or not, doubles the cases of the rest
+    val plain = known.filterNot(t => branching(t.concl))
+    if plain.length == known.length then search(known, within)
+    else search(plain, within / 4).orElse(search(known, within * 3 / 4))
 
   /** `known` contradict each other: the proof */
   def contradiction(known: List[Thm]): Option[Thm] = prove(False, known, math.min(seconds, 2))
@@ -312,6 +316,11 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       )
 
 object Judge:
+  private def branching(f: Formula): Boolean = f match
+    case Or(_, _) | Not(And(_, _)) => true
+    case And(a, b) => branching(a) || branching(b)
+    case _ => false
+
   private def nonlinear(f: Formula): Boolean =
     Linear.comparison(f).exists(_._1.coeffs.keysIterator.exists(m => Linear.factors(m).length > 1))
 
