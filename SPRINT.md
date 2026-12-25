@@ -5,8 +5,11 @@
 - [x] **The solver** (module `steps`, specs/steps.md): the model proposes a step, okay-proof's kernel judges it; an
   answer that hangs on a disputed reading is not given. 27 of 29 prose tasks, none wrong (the model alone: 28).
   (DONE 2026-12-25)
-- [ ] Tasks the model alone answers WRONGLY, unseen while the solver was made: the measure that matters.
-- [ ] A draft first (untrusted), its steps then judged: `workshop` and `stamps` (largest, smallest) are searched blindly.
+- [x] **Tasks the model alone answers wrongly** (`Unseen`, random by seed): on 48 the solver was never mended on, the
+  model 45 right and 3 wrong, steps 41 right, 0 wrong, 7 no answer; the model's three are among the 41. (DONE 2026-12-25)
+- [x] A draft first: measured, no better and twice as slow; off unless asked for. (DONE 2026-12-25)
+- [ ] `max`/`min` in statements (two or three of the seven unsolved); measure on a new seed, not on 7 or 11.
+- [ ] Where there is no proof, the model's own answer beside, marked as not proved.
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
 
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")

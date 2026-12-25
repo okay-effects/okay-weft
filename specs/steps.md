@@ -45,11 +45,11 @@ The READING: that the formulas say what the prose says. It is checked otherwise:
 second reading is made without seeing the first, and the kernel compares the two; where they differ, an example that
 fits one and not the other is given back to the model. A reading not settled is said, and the task is not solved.
 
-Settled by a third reading, the conditions that differed stay with the task as DISPUTED. An answer whose proof uses
-one, or whose example breaks one, is not given as the answer: `Unsettled` names the condition it hangs on. (Measured
-need: a task's order `a < b < c` was in one reading, voted out by two, and a wrong answer was proved without a fault.)
-Two readings wrong in the same way are not caught by anything here. A difference in the QUESTION is not among the
-disputed.
+Settled by a third reading, the readings not the same as it stay with the task (`others`). An answer is given only if
+it holds under each of them, judged by the kernel and not by the wording: every condition the proof uses follows from
+the other reading, and every example fits it. Otherwise `Unsettled` names the condition it hangs on. (Measured need:
+twice a wrong answer was proved without a fault, of a task misread by the majority.) Readings all wrong in the same way
+are not caught by anything here; a difference in the QUESTION is not looked at.
 
 The kernel's statements: `+ - *` of integers or of rationals, `= != < <=`, `mod` and divisibility by a number, `and`,
 `or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable, not guessed.
@@ -61,20 +61,30 @@ equations solved for an unknown and put in; products: each premise with a produc
 unknowns, then integer unknowns with proved bounds halved down to single values (so `b*b = 321` has no solution); all
 premises' products together last. An example against a claim is looked for before a proof. 8 s a step.
 
-## Measured (2026-12-25, Qwen4-35B-A3B, 29 prose tasks, answers by brute force; `steps/Test/runMain weft.steps.Bench`)
+## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 
-| | right | wrong | no answer |
-|---|---|---|---|
-| the model alone, free to reason (6000 tokens) | 28 | 0 | 1 |
-| steps | 27 | 0 | 2 |
+`steps/Test/runMain weft.steps.Bench [plain] seed=… each=…`: random tasks of eight families (`Unseen`), a seed a set.
+"The model alone": free to reason, 6000 tokens, once a task.
 
-The model alone was run once a task, the solver after its faults on these very tasks were mended: its 27 is no measure
-on unseen tasks. It is about two to three times slower on most (20–100 s), far more where a largest value is searched for
-(`van` 18 min; `workshop` 26 min and `stamps` 11 min unsolved; three tasks at a time on one model). So far: the
-solver gives a proof with its answer and says when it has none; that it is right where the model is WRONG is not shown,
-because no task was found where this model answers wrongly.
+| set | who | right | wrong | no answer | median, mean time |
+|---|---|---|---|---|---|
+| **seed 11, 48 tasks, the solver never mended on them** | the model alone | 45 | 3 | 0 | 39, 47 s |
+| | **steps** | 41 | **0** | 7 | 78, 129 s |
+| seed 7, 32 tasks, mended on | the model alone | 30 | 2 | 0 | |
+| | steps, as first run | 25 | 1 | 6 | |
+| | steps, mended | 29 | 0 | 3 | 91, 145 s |
+| | steps with a draft first | 28 | 0 | 4 | 221, 325 s |
 
-Left: tasks the model gets wrong; a draft first, its steps then checked; the largest value searched for less blindly.
+On seed 11 the three tasks the model answered wrongly (a load, ages, coins: a case missed, a sum slipped) are all
+among those `steps` solved. It is no better at finding answers; what it gives is an answer that can be relied on, or
+none. 0 of 41 is not proof of never: the reading is not proved.
+
+A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
+did not. Why the seven of seed 11 had no answer: readings that differ (2: a "largest digit" said without `max`), a `max`
+that cannot be written (1), remainders the model combined wrongly again and again (3), a largest value gone through by
+cases until the steps ran out (1).
+
+Left: `max` and `min` in statements; the model's own answer given beside, marked as not proved, where there is no proof.
 
 ## Parts
 
