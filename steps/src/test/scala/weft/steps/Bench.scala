@@ -262,27 +262,37 @@ object Bench:
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
-    val names = args.filterNot(a => a == "plain" || a == "hard").toSet
+    // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
+    def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
+    val names = args.filterNot(a => Set("plain", "hard", "list")(a) || a.contains("=")).toSet
     var right, wrong, none = 0
-    val from = if args.contains("hard") then cases.dropWhile(_.name != "nineteen") else cases
+    val from = set("seed") match
+      case Some(seed) =>
+        val all = Unseen.cases(seed.toInt, set("each").fold(4)(_.toInt))
+        set("part").map(_.split("/").map(_.toInt)).fold(all) { p =>
+          all.zipWithIndex.collect { case (c, i) if i % p(1) == p(0) - 1 => c }
+        }
+      case None => if args.contains("hard") then cases.dropWhile(_.name != "nineteen") else cases
     for c <- from if names.isEmpty || names(c.name) do
       val want = c.answers().toSet
       val tokens = AtomicInteger(0)
       val t0 = System.nanoTime()
-      println(s"=== ${c.name}")
-      val got: Either[String, Option[Set[List[Int]]]] =
-        try
-          if alone then Right(plain(c, tokens))
-          else
-            val model = Model(Main.chat(url, name, tokens), println)
-            model.read(c.text).flatMap(t =>
-              Main.solve(t, model, 25, println).map { r => println(Main.told(r)); given_(r, t.ask) }
-            )
-        catch case e: Exception => Left(e.toString)
-      val verdict = got match
-        case Right(Some(x)) if x == want => { right += 1; "RIGHT" }
-        case Right(Some(x)) => { wrong += 1; s"WRONG: $x, not $want" }
-        case Right(None) => { none += 1; "NO ANSWER" }
-        case Left(why) => { none += 1; s"NO ANSWER: $why" }
-      println(f"--- ${c.name}: $verdict  ${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens")
+      println(s"=== ${c.name}\n${c.text}")
+      if args.contains("list") then println(want)
+      else
+        val got: Either[String, Option[Set[List[Int]]]] =
+          try
+            if alone then Right(plain(c, tokens))
+            else
+              val model = Model(Main.chat(url, name, tokens), println)
+              model.read(c.text).flatMap(t =>
+                Main.solve(t, model, 25, println).map { r => println(Main.told(r)); given_(r, t.ask) }
+              )
+          catch case e: Exception => Left(e.toString)
+        val verdict = got match
+          case Right(Some(x)) if x == want => { right += 1; "RIGHT" }
+          case Right(Some(x)) => { wrong += 1; s"WRONG: $x, not $want" }
+          case Right(None) => { none += 1; "NO ANSWER" }
+          case Left(why) => { none += 1; s"NO ANSWER: $why" }
+        println(f"--- ${c.name}: $verdict  ${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens")
     println(s"right $right, wrong $wrong, no answer $none")
