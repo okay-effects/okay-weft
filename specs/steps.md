@@ -36,7 +36,13 @@ observation: a better one may still be). A case proved to hold nothing better cl
 
 When every case is closed or concluded, what the surviving cases say is a fact of the parent.
 
+An integer between known bounds, with a remainder known, is one of a few numbers: where they are eight or fewer they
+are written down by going through the range, and that they are all is proved.
+
 ## When it is solved
+
+As soon as the whole of what is asked is proved and shown possible the task is over; nobody has to say "answer".
+
 
 - *find x*: `x = 5` (or `x = 1 or x = 4`) is PROVED from the conditions (nothing else is possible), and each of its
   values is part of an example that satisfies every condition (it is possible).
@@ -53,6 +59,10 @@ The READING: that the formulas say what the prose says. It is checked otherwise:
 second reading is made without seeing the first, and the kernel compares the two; where they differ, an example that
 fits one and not the other is given back to the model. A reading not settled is said, and the task is not solved.
 
+A condition that quotes a number no statement has ("at most 47 kg and 40 litres" read as 40 of both) is asked about
+once. In an outvoted reading such a condition is replaced by the settled one; all else that reading says still stands
+as a doubt.
+
 Settled by a third reading, the readings not the same as it stay with the task (`others`). An answer is given only if
 it holds under each of them, judged by the kernel and not by the wording: every condition the proof uses follows from
 the other reading, and every example fits it. Otherwise `Unsettled` names the condition it hangs on. (Measured need:
@@ -68,7 +78,8 @@ not guessed.
 Linear arithmetic of integers (complete, by the Omega test) and rationals; round it cases on `or` and `!=`; linear
 equations solved for an unknown and put in; products: each premise with a product beside the linear ones of its own
 unknowns, then integer unknowns with proved bounds halved down to single values (so `b*b = 321` has no solution); all
-premises' products together last. An example against a claim is looked for before a proof. 8 s a step.
+premises' products together last. The facts without an `or` are tried first: beside a few proved implications, needed
+for nothing, a proof of 0.05 s took 6.4 s. An example against a claim is looked for before a proof. 8 s a step.
 
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 
@@ -77,8 +88,12 @@ premises' products together last. An example against a claim is looked for befor
 
 | set | who | right | wrong | no answer | median, mean time |
 |---|---|---|---|---|---|
-| **seed 31, 48 tasks, never mended on, the best example first** | the model alone | 48 | 0 | 0 | 44, 53 s |
-| | **steps** | 45 | **0** | 3 | 58, 80 s |
+| **seed 53, 48 tasks, never mended on, over once the answer is known** | the model alone | 46 | 2 | 0 | 36, 42 s |
+| | **steps** | **48** | **0** | 0 | 32, 38 s |
+| seed 41, 48 tasks, never mended on, values counted out | the model alone | 47 | 1 | 0 | 48, 51 s |
+| | steps | 45 | 0 | 3 | 47, 86 s |
+| seed 31, 48 tasks, never mended on, the best example first | the model alone | 48 | 0 | 0 | 44, 53 s |
+| | steps | 45 | 0 | 3 | 58, 80 s |
 | seed 23, 48 tasks, never mended on, with `max`/`min` | the model alone | 44 | 4 | 0 | 43, 53 s |
 | | steps | 45 | 0 | 3 | 69, 106 s |
 | seed 11, 48 tasks, never mended on, before `max`/`min` | the model alone | 45 | 3 | 0 | 39, 47 s |
@@ -88,29 +103,36 @@ premises' products together last. An example against a claim is looked for befor
 | | steps, mended | 29 | 0 | 3 | 91, 145 s |
 | | steps with a draft first | 28 | 0 | 4 | 221, 325 s |
 
-The three sets never mended on, together (144 tasks): the model alone 137 right and 7 wrong, `steps` 131 right, 0 wrong,
-13 with no answer. It does not find more answers than the model; what it gives is an answer that can be relied on, or
-none, at up to twice the time. Of the model's seven wrong ones it proved the right answer for six and gave none for
-the seventh. Tasks of eight families only, one run a set; 0 wrong of 131 is not proof of never: the reading is not
-proved. Nor is the model's own count steady: on seed 31 it was right on all 48, yet asked again about `digits-1` (the
-unproved answer given beside) it was wrong.
+The five sets never mended on, together (240 tasks, the solver bettered between them): the model alone 230 right and
+10 wrong, `steps` 224 right, 0 wrong, 16 with no answer. What it gives is an answer that can be relied on, or none.
+Its last version, on seed 53 only, answered all 48 and took no longer than the model alone. Tasks of eight families
+only, one run a set; 0 wrong of 224 is not proof of never: the reading is not proved. Nor is the model's own count
+steady: on seed 31 it was right on all 48, yet asked again about `digits-1` (the unproved answer given beside) it was
+wrong.
+
+The better part of the last gain is the search's and the kernel's, not the model's: tasks of remainders are over once
+they are read (as are conditions that contradict each other: 11 of the 48 took no step at all), those of the largest
+and smallest after a claim or two. The families are small enough for that; it says
+little of tasks where neither the values nor the best example can be gone through.
 
 The best example first (seed 31): the bound was proved in all 12 tasks that ask for the largest or smallest; loads
 took a median 72 s where seed 23 took 277 s. With no model, 200 random loads and 200 of stamps: the example climbed to
 was the true best every time, and proved so at once (1.5 s at most). In tasks this small that is the work of the search
 and the kernel; the model reads the task and claims the bound.
 
-The three of seed 31 with no answer: remainders joined, then the values not counted out of `n mod 504 = 116` (rows-1);
-digits, the cases listed wrongly again and again (digits-1); a load proved, but one of the readings had said "at most 47
-kg and 40 litres" as 40 of both, so the answer hung on a reading that was plainly wrong (load-5).
+The three of seed 41 with no answer: the only value left, 879, known before the first step and gone over by the model
+until the steps ran out (rows-4; hence the task is now over when its answer is known); every case gone through by
+suppositions and the answer never said (coins-4); a load proved, but one reading had taken the kilograms for litres,
+no number lost, so the answer hung on it (load-4).
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
 did not. Why the seven of seed 11 had no answer: readings that differ (2: a "largest digit" said without `max`), a `max`
 that cannot be written (1), remainders the model combined wrongly again and again (3), a largest value gone through by
 cases until the steps ran out (1).
 
-Left: a reading outvoted and breaking the text's own numbers should not hold back an answer (load-5); values counted
-out of a remainder and a range. Seeds 7, 11, 23 and 31 are spent: the next change is measured on another.
+Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
+everything are not joined (coins-4); families where the values cannot be gone through. Seeds 7, 11, 23, 31, 41 and 53
+are spent: the next change is measured on another.
 
 ## Parts
 

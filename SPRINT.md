@@ -12,9 +12,12 @@
   seed (23, 48 tasks): the model 44 right and 4 wrong, steps 45 right, 0 wrong, 3 no answer. (DONE 2026-12-25)
 - [x] The largest and smallest: the best example first, then the proof. Seed 31, 48 tasks: the bound proved in all 12
   such tasks; steps 45 right, 0 wrong, 3 no answer; the model alone 48 right. (DONE 2026-12-25)
-- [ ] An outvoted reading that leaves out a number of the text must not hold back an answer (load-5 of seed 31), without
-  letting a real doubt through; values counted out of a remainder and a range (rows-1). Measure on a new seed, not on
-  7, 11, 23 or 31.
+- [x] A lost number in an outvoted reading put right; values counted out of a remainder and bounds; plain facts first
+  in a proof; the task over once its answer is known. Seed 41: steps 45 right, 0 wrong, 3 no answer (the model 47 and
+  1 wrong); mended, seed 53: steps 48 right of 48 (the model 46 and 2 wrong), as fast. (DONE 2026-12-25)
+- [ ] Harder families, where neither values nor the best example can be gone through: the eight are nearly used up as a
+  measure. Then: suppositions that together cover everything joined (coins-4 of seed 41); a reading that swaps two
+  numbers (load-4). A new seed: not 7, 11, 23, 31, 41 or 53.
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
 
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")
