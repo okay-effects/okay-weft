@@ -284,7 +284,7 @@ object Bench:
           try
             if alone then Right(plain(c, tokens))
             else
-              val model = Model(Main.chat(url, name, tokens), println)
+              val model = Model(Main.chat(url, name, tokens), println, Main.thinking(url, name, tokens))
               model.read(c.text).flatMap(t =>
                 Main.solve(t, model, 25, println).map { r => println(Main.told(r)); given_(r, t.ask) }
               )

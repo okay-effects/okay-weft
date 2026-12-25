@@ -56,6 +56,13 @@ object Main:
       .flatMap(_.field("content")).collect { case Json.Str(s) => s }.getOrElse(sys.error(
         s"no reply: ${r.body.take(300)}"
       ))
+  /** the model with no form asked of its reply; `WEFT_STEPS_DRAFT=0`: no draft */
+  def thinking(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
+      system: String,
+      user: String
+  ): String =
+    if sys.env.get("WEFT_STEPS_DRAFT").contains("0") then "" else send(url, model, tokens)(system, user, 4000)
+
   private lazy val client = HttpClient.newHttpClient()
 
   def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
@@ -63,7 +70,7 @@ object Main:
 
   def solve(task: Task, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
     Steps.of(task).map(_.solve(
-      model.propose,
+      model.propose(model.draft(task)),
       budget,
       t =>
         out(s"  ${Model.say(t.move)}    (${t.why})\n      ${Model.say(t.verdict)}")
@@ -94,13 +101,12 @@ object Main:
     if text.isEmpty then { System.err.println("a task's text, or a file with it, is wanted"); sys.exit(2) }
     val tokens = java.util.concurrent.atomic.AtomicInteger(0)
     val t0 = System.nanoTime()
+    val url = sys.env.getOrElse("WEFT_STEPS_URL", "http://127.0.0.1:8090/v1")
+    val name = sys.env.getOrElse("WEFT_STEPS_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp")
     val model = Model(
-      chat(
-        sys.env.getOrElse("WEFT_STEPS_URL", "http://127.0.0.1:8090/v1"),
-        sys.env.getOrElse("WEFT_STEPS_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"),
-        tokens
-      ),
-      println
+      chat(url, name, tokens),
+      println,
+      thinking(url, name, tokens)
     )
     val r = solve(text, model, sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40), println)
     println(r.fold(why => s"NOT READ: $why", told))

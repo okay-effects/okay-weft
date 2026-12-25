@@ -5,8 +5,10 @@ import weft.graph.loop.Ty
 
 /** WHAT ASKS A LANGUAGE MODEL: to read a task into conditions (twice, the second time not told of the first), and to
  * propose the next step. `ask` is the model: the system's words, the user's, the type its reply is a value of
- * (as JSON), how freely it is to choose (its temperature) => the reply */
-final class Model(ask: (String, String, Ty, Double) => String, log: String => Unit = _ => ()):
+ * (as JSON), how freely it is to choose (its temperature) => the reply.
+ * `think`: the same model with no form asked of its reply */
+final class Model(ask: (String, String, Ty, Double) => String, log: String => Unit = _ => (),
+    think: (String, String) => String = (_, _) => ""):
   import Model.*
 
   /** the task read, both readings agreeing; or why not */
@@ -71,12 +73,19 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       }
     )
 
-  /** the proposer */
-  val propose: Proposer = view =>
+  /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
+  def draft(t: Task): String =
+    val d = think(draftWords, s"TASK:\n${t.text}\n\nThe task as conditions:\n${show(t)}").trim
+    log(s"draft:\n$d")
+    d
+
+  /** the proposer; `draft`: what it is shown of its own first thoughts */
+  def propose(draft: String = ""): Proposer = view =>
     // the same step proposed again and again: the likeliest reply is the one already refused
     val stuck = view.turns.reverse.takeWhile(t => t.verdict == Steps.Again).length
     val freely = math.min(1.0, 0.5 * stuck)
-    val j = scala.util.Try(Json.fromText(ask(stepWords, viewed(view), moveShape, freely))).getOrElse(Json.obj())
+    val reply = ask(stepWords, drafted(draft) + viewed(view), moveShape, freely)
+    val j = scala.util.Try(Json.fromText(reply)).getOrElse(Json.obj())
     def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
     val says = s("says")
     val move = s("do") match
@@ -131,6 +140,18 @@ greater value: claim that one next. When the claim is proved, answer N. For the 
 "does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
 Never repeat a step that was refused.
 $language"""
+
+  private val draftWords =
+    """Solve the task. Reason as you like, and check your arithmetic. Then end with a section "PLAN": the shortest
+chain of statements about the unknowns that leads from the conditions to the answer, one on a line, each following from
+the conditions and the lines before it, and last the whole answer. Where there are cases, say which. For a largest or
+smallest value: the example that reaches it, and why nothing is better."""
+
+  private def drafted(d: String): String =
+    if d.isEmpty then ""
+    else
+      s"YOUR DRAFT (nobody checked it, it may be wrong; take its steps one by one, and leave it where the judge " +
+        s"shows it wrong)\n${d.takeRight(4000)}\n\n"
 
   val taskShape: Ty = Ty.Record(List(
     "unknowns" -> Ty.Many(Ty.Record(List(
