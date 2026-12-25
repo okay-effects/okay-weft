@@ -62,7 +62,7 @@ class StepsSuite extends munit.FunSuite:
 
   test("an answer that adds an impossible value is not accepted"):
     val r = play(task(ints("x"), Ask.Find(List("x")), "x + 1 = 4"), Move.Answer("x = 3 or x = 7"))
-    assert(verdicts(r).head.isInstanceOf[Verdict.Open], verdicts(r).head)
+    assert(verdicts(r).head.toString.contains("not possible either: x = 7."), verdicts(r).head)
 
   test("cases must cover everything; those that contradict close by themselves; the one left holds outside"):
     val t = task(ints("n"), Ask.Find(List("n")), "10 <= n <= 14", "n mod 3 = 1", "n is even")
@@ -193,10 +193,28 @@ class StepsSuite extends munit.FunSuite:
     val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 5", "a*b = 6")
     val both = Move.Answer("(a = 2 and b = 3) or (a = 3 and b = 2)")
     assert(play(t, both).outcome.isInstanceOf[Outcome.Solved])
-    assert(play(t.copy(disputed = List("a < b")), both).outcome.isInstanceOf[Outcome.Unsettled], "breaks an example")
-    assert(play(t.copy(disputed = List("a >= 0")), both).outcome.isInstanceOf[Outcome.Solved], "changes nothing")
-    val s = t.copy(givens = t.givens :+ Given("", "a < b"), disputed = List("a < b"))
+    def with_(says: String) = t.copy(others = List(t.givens :+ Given("", says)))
+    assert(play(with_("a < b"), both).outcome.isInstanceOf[Outcome.Unsettled], "breaks an example")
+    assert(play(with_("a >= 0"), both).outcome.isInstanceOf[Outcome.Solved], "changes nothing")
+    val s = t.copy(givens = t.givens :+ Given("", "a < b"), others = List(t.givens))
     assert(play(s, Move.Answer("a = 2 and b = 3")).outcome.isInstanceOf[Outcome.Unsettled], "the proof uses it")
+    // the same condition written otherwise: what hangs on it is seen by meaning
+    val u = task(ints("a", "b"), Ask.Find(List("a")), "0 <= a <= 5 and a = b", "a - b >= 1 or b >= a + 1")
+    assert(play(u, Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
+    assert(play(u.copy(others = List(u.givens.take(1))), Move.Drop).outcome.isInstanceOf[Outcome.Unsettled])
+    val same = List(Given("", "a = b and a >= 0 and a <= 5"), Given("", "a != b"))
+    assert(play(u.copy(others = List(same)), Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
+
+  test("a value that cannot be is named, and a linear bound over many whole numbers is proved"):
+    val n = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 600", "n mod 9 = 5", "n mod 10 = 6", "n mod 8 = 0")
+    val r = play(n, Move.Answer("n = 176 or n = 248 or n = 536"), Move.Answer("n = 176 or n = 536"))
+    assert(verdicts(r)(0).toString.contains("not possible either: n = 248."), verdicts(r)(0))
+    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    val b = task(ints("t", "s", "a"), Ask.Max("25*t + 28*s + 11*a"), "5*t + 5*s + 12*a <= 49",
+      "9*t + 7*s + 10*a <= 61", "t >= 0 and s >= 0 and a >= 0")
+    assert(play(b, Move.Answer("224")).outcome.isInstanceOf[Outcome.Solved])
+    val c = task(ints("a", "b", "c"), Ask.Min("a + b + c"), "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
+    assert(play(c, Move.Answer("21")).outcome.isInstanceOf[Outcome.Solved])
 
   test("the best example so far is shown to the proposer"):
     val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")

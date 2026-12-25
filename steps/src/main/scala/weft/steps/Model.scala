@@ -43,10 +43,10 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       task(a.text, j).copy(unknowns = a.unknowns)
     )
 
-  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[String]): Either[String, Task] =
+  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[List[Given]]): Either[String, Task] =
     b.flatMap(b =>
       Reading.compare(a, b).flatMap { ds =>
-        if ds.isEmpty then { log("reading 2 says the same"); Right(a.copy(disputed = before)) }
+        if ds.isEmpty then { log("reading 2 says the same"); Right(a.copy(others = before)) }
         else
           val differ = ds.map(d =>
             s"- only reading ${if d.byFirst then 1 else 2} says: ${d.says}" +
@@ -64,11 +64,11 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
               2
             )(j => task(a.text, j).copy(unknowns = a.unknowns))
             // the third agrees with one of the two: two of three; otherwise it is compared with a fresh one
-            val disputed = (before ++ ds.map(_.says)).distinct
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
-              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c.copy(disputed = disputed)) }
-              else settle(c, again(c), left - 1, disputed)
+              val others = before ++ List(a, b).filterNot(same).map(_.givens)
+              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(c.copy(others = others)) }
+              else settle(c, again(c), left - 1, others)
             }
       }
     )

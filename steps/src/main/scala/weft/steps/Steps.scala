@@ -20,14 +20,14 @@ final case class Unknown(name: String, meaning: String, integer: Boolean)
 /** a condition: the prose's own words, and what they say */
 final case class Given(quote: String, says: String)
 
-/** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it. `disputed`: conditions one
- * reading of the text had and another had not; an answer that hangs on one of them is not given as the answer */
+/** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it. `others`: other readings
+ * made of the text, not the same as this one; an answer they do not give too is not given as the answer */
 final case class Task(
     text: String,
     unknowns: List[Unknown],
     givens: List[Given],
     ask: Ask,
-    disputed: List[String] = Nil
+    others: List[List[Given]] = Nil
 )
 
 enum Move:
@@ -102,22 +102,25 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def show(f: Formula): String = Statement.show(f, st.definitions)
   private def show(m: Map[V, Rat]): String = st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")
 
-  private lazy val disputed: List[(String, Formula)] =
-    task.disputed.flatMap(s => st.read(s).toOption.toList.flatMap(Statement.parts).map(s -> _))
+  /** the other readings made of the text, by those who differed */
+  private lazy val others: List[List[(String, Formula)]] =
+    task.others.map(_.flatMap(g => st.read(g.says).toOption.toList.flatMap(Statement.parts).map(f => show(f) -> f)))
 
-  /** the end holds however the disputed conditions are read: the proof uses none of them, and every example fits them.
-   * (One more condition takes no proof away; one fewer takes no example away.) */
+  /** THE END HOLDS HOWEVER THE TEXT WAS READ: every condition the proof uses follows from each of the other readings,
+   * and every example fits it. Judged by meaning: the same condition is written in many ways */
   private def settled(end: Outcome): Outcome =
     def hangs(proof: Option[Thm]): Option[String] =
-      disputed.collectFirst {
-        case (s, f) if proof.exists(_.hyps.exists(h => Statement.parts(h).contains(f))) => s
-      }.orElse(disputed.collectFirst {
-        case (s, f) if shown.exists(m => examples(f :: pinned(m) ++ definitions).isEmpty) => s
-      })
+      others.iterator.flatMap { other =>
+        val known = (other.map(_._2) ++ definitions).map(judge.assume)
+        val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
+        used.find(f => judge.prove(f, known).isEmpty).map(show).orElse(other.collectFirst {
+          case (says, f) if shown.exists(m => examples(f :: pinned(m) ++ definitions).isEmpty) => says
+        })
+      }.nextOption()
     (end match
       case Outcome.Solved(_, _, _, t) => hangs(Some(t))
       case Outcome.Yes(t) => hangs(Some(t))
-      case Outcome.Impossible(_, t) => shown = Nil; hangs(Some(t))
+      case Outcome.Impossible(_, t) => hangs(Some(t))
       case Outcome.No(_) => hangs(None)
       case _ => None
     ).fold(end)(Outcome.Unsettled(_, end))
@@ -199,7 +202,10 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     move match
       case Move.Claim(t) => read(t)(claim(s, _))
       case Move.Cases(t) => read(t) { f =>
-          if Statement.options(f).length < 2 then
+          val held = known(s).map(_.concl)
+          if Statement.options(f).exists(o => Statement.parts(o).forall(held.contains)) then
+            (Right(s), Verdict.Unfit("one of these is known already here: go on from it"))
+          else if Statement.options(f).length < 2 then
             (Right(s), Verdict.Unfit("cases are written with 'or': x = 1 or x = 2"))
           else
             proved(s, f) { t =>
@@ -266,7 +272,13 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   private def claim(s: State, f: Formula): Next =
-    if known(s).exists(_.concl == f) then (Right(s), Verdict.Unfit("known already"))
+    if known(s).exists(_.concl == f) then (
+        Right(s),
+        Verdict.Unfit(
+          if s.frames.length == 1 then "known already"
+          else s"known already: conclude it, and \"${s.frames.head.about}\" is done"
+        )
+      )
     else proved(s, f)(t => after(s.learn(t), Verdict.Proved(show(f))))
 
   /** the state after a move, its innermost branch closed if it contradicts itself, or if it is a case that leaves one
@@ -372,8 +384,14 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
             else
               proved(s, f) { t =>
                 val es = options.map(o => o -> examples(o :: givens ++ definitions).headOption)
-                es.collectFirst { case (o, None) => o } match
-                  case Some(o) => (
+                def impossible(o: Formula) =
+                  judge.prove(False, judge.assume(o) :: (givens ++ definitions).map(judge.assume)).isDefined
+                es.collect { case (o, None) => o } match
+                  case out if out.nonEmpty && out.forall(impossible) => bad(
+                      "nothing else is possible, but these are not possible either: " +
+                        s"${out.map(show).mkString("; ")}. Leave them out and answer the rest"
+                    )
+                  case o :: _ => (
                       Right(s),
                       Verdict.Open(
                         s"nothing else is possible, but no example with ${show(o)} was found " +
@@ -381,7 +399,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
                             "or show that case impossible"
                       )
                     )
-                  case None => solved(t, es.flatMap(_._2))
+                  case Nil => solved(t, es.flatMap(_._2))
               }
       case Right(g: Goal.Bound) => bound(g, text) match
           case Left(why) => bad(why)

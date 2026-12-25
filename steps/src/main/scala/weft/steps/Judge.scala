@@ -1,9 +1,10 @@
 package weft.steps
 
-import okay.proof.{Fns, Formula, Kernel, Lemmas, Linarith, Linear, Rule, Sort, Term, Theory}
+import okay.proof.{Fns, Formula, Infer, Kernel, Lemmas, Linarith, Linear, Omega, Rule, Sort, Term, Theory}
 import okay.proof.Formula.*
 import okay.proof.Kernel.Thm
 import okay.proof.Term.{D, I, V}
+import okay.scala3.*
 
 /** THE JUDGE: whether a statement FOLLOWS from theorems already had. It looks for a proof — the arithmetic by
  * okay-proof's procedures, round them cases on `or` and `≠`, and known equalities put in — and every step of what it
@@ -86,7 +87,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
         case And(a, b) => for x <- goal(a, known); y <- goal(b, known) yield get(Rule.AndI(x, y))
         case _: Or => cover(g, Statement.options(g), known)
         case Not(f) => falsum(assume(f) :: known).map(e => get(Rule.NotI(f, e)))
-        case _ => (if known.exists(nonlinear) || nonlinear(g) then direct(g, Nil) else direct(g, known)).orElse(
+        case _ => direct(g, Nil).orElse(
             falsum(assume(Not(g)) :: known).map(e => get(Rule.Classic(get(Rule.NotI(Not(g), e)))))
           ))
 
@@ -118,15 +119,52 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
      * the linear ones of its own unknowns — products of many premises grow without end, of these few do not */
     private def numbers(known: List[Thm]): Option[Thm] =
       val (products, linear) = comparisons(known).partition(nonlinear)
-      refuted(linear).orElse(
+      whole(linear).orElse(
         products.sortBy(_.concl.free.size).iterator
           .map(p => refuted(p :: linear.filter(_.concl.free.subsetOf(p.concl.free)))).collectFirst { case Some(t) => t }
       )
 
     /** all of them together, where no case is left to open */
-    private def together(known: List[Thm]): Option[Thm] =
-      val cs = comparisons(known)
-      if cs.exists(nonlinear) then refuted(cs) else None
+    private def together(known: List[Thm]): Option[Thm] = refuted(comparisons(known))
+
+    private def plan(p: Option[Linarith.Plan]): Option[Thm] =
+      p.flatMap(p => run(Infer.by(kernel)(Linarith.emit[Infer](p))).toOption)
+    private def rational(ts: List[Thm], sort: Sort): Option[Thm] =
+      tick()
+      plan(Linarith.refute(Nil, ts, sort, 400))
+
+    /** linear ones: over the rationals, at once; then the integers' complete test, a little of it (a bound over three
+     * unknowns can take it seconds, to no end); then their bounds halved, the rationals asked at each part */
+    private def whole(ts: List[Thm]): Option[Thm] =
+      ts.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap { sort =>
+        rational(ts, sort).orElse(
+          if sort != Sort.Int then None
+          else plan2(Omega.refute(Nil, ts, 800)).orElse(halved(ts))
+        )
+      }
+    private def plan2(p: Option[Omega.Plan]): Option[Thm] =
+      p.flatMap(p => run(Infer.by(kernel)(Omega.emit[Infer](p))).toOption)
+
+    private def halved(ts: List[Thm]): Option[Thm] =
+      def bound(out: BigInt => Formula, ns: List[BigInt]) =
+        ns.find(n => rational(assume(out(n)) :: ts, Sort.Int).isDefined)
+      val ranges = ts.flatMap(_.concl.free).distinct.flatMap(v =>
+        for
+          hi <- bound(n => Lt(I(n), v), Powers)
+          lo <- bound(n => Lt(v, I(n)), Lows)
+        yield (v, lo, hi)
+      ).sortBy((_, lo, hi) => hi - lo)
+      var nodes = 3000
+      def go(ts: List[Thm], vs: List[(V, BigInt, BigInt)]): Option[Thm] =
+        nodes -= 1
+        if nodes <= 0 then None
+        else rational(ts, Sort.Int).orElse(plan2(Omega.refute(Nil, ts, 30))).orElse(vs match
+          case Nil => None
+          case (_, lo, hi) :: rest if lo >= hi => go(ts, rest)
+          case (v, lo, hi) :: rest =>
+            val m = lo + (hi - lo) / 2
+            either(Le(v, I(m)), le => go(le :: ts, (v, lo, m) :: rest), gt => go(gt :: ts, (v, m + 1, hi) :: rest)))
+      if ranges.isEmpty then None else go(ts, ranges)
 
     /** a contradiction in `known`: opened up, the arithmetic asked, equalities put in, then cases */
     def falsum(known: List[Thm]): Option[Thm] =
@@ -229,7 +267,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       val ranges = vs.flatMap { v =>
         for
           (hi, up) <- bound(n => Lt(I(n), v), Powers)
-          (lo, down) <- bound(n => Lt(v, I(n)), List(BigInt(1), BigInt(0)) ++ Powers.map(-_))
+          (lo, down) <- bound(n => Lt(v, I(n)), Lows)
           below <- turned(Lt(v, I(lo)), down)
           above <- turned(Lt(I(hi), v), up)
         yield (v, lo, hi, below, above)
@@ -278,6 +316,7 @@ object Judge:
     Linear.comparison(f).exists(_._1.coeffs.keysIterator.exists(m => Linear.factors(m).length > 1))
 
   private val Powers = List(1, 4, 16, 64, 256, 1024).map(BigInt(_))
+  private val Lows = List(BigInt(1), BigInt(0)) ++ Powers.map(-_)
   private val One = java.math.BigDecimal.ONE
   private final class Late extends RuntimeException(null, null, false, false)
 
