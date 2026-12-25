@@ -28,8 +28,8 @@ point: there is none.
 A branch that contradicts itself is closed by the kernel at once; so is a case that leaves one value for everything
 asked (proved, as any step). An answer given inside a branch is judged for the whole task first, then as that branch's
 conclusion. A step refused since the last thing learnt is not judged again, and the next one is asked for more freely
-(a higher temperature). Where the largest or smallest is asked, examples come with their value and the best is shown. When every case is closed or concluded, what the
-surviving cases say is a fact of the parent.
+(a higher temperature). Where the largest or smallest is asked, examples come with their value and the best is shown.
+When every case is closed or concluded, what the surviving cases say is a fact of the parent.
 
 ## When it is solved
 
@@ -38,6 +38,9 @@ surviving cases say is a fact of the parent.
 - *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it.
 - *max/min e*: the bound is proved, and an example reaches it.
 - the conditions contradict each other: proved, and that is the answer.
+
+Where nothing is proved, the model is asked once more, freely, and its own answer is given under the words "NOT PROVED,
+the model's own answer (it may be wrong)". It never counts as solved.
 
 ## What is not proved
 
@@ -51,8 +54,8 @@ the other reading, and every example fits it. Otherwise `Unsettled` names the co
 twice a wrong answer was proved without a fault, of a task misread by the majority.) Readings all wrong in the same way
 are not caught by anything here; a difference in the QUESTION is not looked at.
 
-The kernel's statements: `+ - *` of integers or of rationals, `= != < <=`, `mod` and divisibility by a number, `and`,
-`or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable, not guessed.
+The kernel's statements: `+ - *` of integers or of rationals, `= != < <=`, `mod` and divisibility by a number, `max` and
+`min`, `and`, `or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable, not guessed.
 
 ## What the judge can do
 
@@ -68,23 +71,30 @@ premises' products together last. An example against a claim is looked for befor
 
 | set | who | right | wrong | no answer | median, mean time |
 |---|---|---|---|---|---|
-| **seed 11, 48 tasks, the solver never mended on them** | the model alone | 45 | 3 | 0 | 39, 47 s |
-| | **steps** | 41 | **0** | 7 | 78, 129 s |
+| **seed 23, 48 tasks, never mended on, with `max`/`min`** | the model alone | 44 | 4 | 0 | 43, 53 s |
+| | **steps** | 45 | **0** | 3 | 69, 106 s |
+| seed 11, 48 tasks, never mended on, before `max`/`min` | the model alone | 45 | 3 | 0 | 39, 47 s |
+| | steps | 41 | 0 | 7 | 78, 129 s |
 | seed 7, 32 tasks, mended on | the model alone | 30 | 2 | 0 | |
 | | steps, as first run | 25 | 1 | 6 | |
 | | steps, mended | 29 | 0 | 3 | 91, 145 s |
 | | steps with a draft first | 28 | 0 | 4 | 221, 325 s |
 
-On seed 11 the three tasks the model answered wrongly (a load, ages, coins: a case missed, a sum slipped) are all
-among those `steps` solved. It is no better at finding answers; what it gives is an answer that can be relied on, or
-none. 0 of 41 is not proof of never: the reading is not proved.
+Of the seven answers the model got wrong on the two sets (a case missed, a sum slipped), `steps` proved the right one
+for six and gave none for the seventh. So what it gives is an answer that can be relied on, or none, at up to twice the
+time. One run a set, and tasks of eight families only; 0 wrong of 86 is not proof of never: the reading is not proved.
+
+The three of seed 23 with no proof all ask for the largest or smallest (two loads, one of stamps): gone through by
+cases until the steps ran out. The model's own answer, marked as not proved, was right in all three, too few to say
+how often it will be.
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
 did not. Why the seven of seed 11 had no answer: readings that differ (2: a "largest digit" said without `max`), a `max`
 that cannot be written (1), remainders the model combined wrongly again and again (3), a largest value gone through by
 cases until the steps ran out (1).
 
-Left: `max` and `min` in statements; the model's own answer given beside, marked as not proved, where there is no proof.
+Left: the largest and smallest searched less blindly. Seeds 7, 11 and 23 are spent: the next change is measured on
+another.
 
 ## Parts
 

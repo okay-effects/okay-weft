@@ -8,8 +8,10 @@
 - [x] **Tasks the model alone answers wrongly** (`Unseen`, random by seed): on 48 the solver was never mended on, the
   model 45 right and 3 wrong, steps 41 right, 0 wrong, 7 no answer; the model's three are among the 41. (DONE 2026-12-25)
 - [x] A draft first: measured, no better and twice as slow; off unless asked for. (DONE 2026-12-25)
-- [ ] `max`/`min` in statements (two or three of the seven unsolved); measure on a new seed, not on 7 or 11.
-- [ ] Where there is no proof, the model's own answer beside, marked as not proved.
+- [x] `max`/`min` in statements, and where there is no proof the model's own answer, marked as not proved. On a new
+  seed (23, 48 tasks): the model 44 right and 4 wrong, steps 45 right, 0 wrong, 3 no answer. (DONE 2026-12-25)
+- [ ] The largest and smallest searched less blindly (all three unsolved of seed 23); measure on a new seed, not on 7,
+  11 or 23.
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
 
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")
