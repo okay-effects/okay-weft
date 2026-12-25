@@ -151,7 +151,8 @@ Reply with "why" (one or two sentences: what you see and what you try), "do" and
   ("x = 2 and y = 3" for several unknowns). For the largest or smallest: the number. For "prove" and "decide": the
   statement.
 For the largest: take the best example so far, of value N, and claim "expression <= N" FIRST, before any cases. An
-example against it has a greater value: claim that one next. When the claim is proved, answer N. For the smallest the same with >=.
+example against it has a greater value: claim that one next. When the claim is proved, answer N. For the smallest
+the same with >=.
 "does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
 Never repeat a step that was refused.
 $language"""

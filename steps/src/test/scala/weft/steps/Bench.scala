@@ -251,7 +251,10 @@ object Bench:
           case Json.Arr(ns) => ns.collect { case Json.Num(n) => n.toInt }.toList
           case Json.Num(n) => List(n.toInt)
         }.toSet
-      }
+      }.map(said =>
+        // and so is [[230, 734]], for [[230], [734]]
+        if c.answers().exists(_.length == 1) then said.flatMap(_.map(List(_))) else said
+      )
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")

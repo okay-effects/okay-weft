@@ -325,6 +325,38 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
    * value for everything asked, or nothing better than the best example: such a case is done, and saying so is no step
    * of the task */
   private def after(before: State, verdict: Verdict): Next =
+    val next = went(before, verdict)
+    next._1.toOption.flatMap(answered).fold(next)(end =>
+      (Left(end), next._2 match
+        case Verdict.Proved(w) => Verdict.Proved(s"$w; that is the whole answer")
+        case Verdict.Opened(w) => Verdict.Proved(s"$w; the whole answer is known".stripPrefix("; "))
+        case v => v))
+
+  /** WHAT IS ASKED IS KNOWN, AND SHOWN POSSIBLE: the task is over, and saying so is no step of it. (Left to the
+   * proposer, an answer known before its first step was gone over until the steps ran out) */
+  private def answered(s: State): Option[Outcome] =
+    val root = s.copy(frames = s.frames.takeRight(1))
+    val whole = asked match
+      case Right(Goal.Values(vs)) =>
+        root.frames.last.facts.take(3).map(_.thm.concl)
+          .filter(f => Statement.options(f).forall(o => gives(vs, o) && valued(vs, o))).map(show)
+      case Right(_: Goal.Bound) => s.best.map(_._1).filter(unbeaten(s, _)).map(_.toString).toList
+      case _ => Nil
+    whole.iterator.flatMap(answer(root, _)._1.left.toOption).nextOption()
+
+  /** the number itself: `x = 3`, where `x + 1 = 4` is a condition as good, and no answer to stop at */
+  private def valued(vs: List[V], o: Formula): Boolean = vs.forall(v =>
+    Statement.parts(o).exists { case Eq(a, b) => Set(a, b)(v) && Set(a, b).exists(_.free.isEmpty); case _ => false })
+
+  /** a number for each of what is asked */
+  private def gives(vs: List[V], o: Formula): Boolean = vs.forall(v =>
+    Statement.parts(o).exists {
+      case Eq(a, b) => Set(a, b).exists(_ == v) && Set(a, b).exists(_.free.isEmpty) || (a.free ++ b.free) == Set(v)
+      case _ => false
+    }
+  )
+
+  private def went(before: State, verdict: Verdict): Next =
     val (s, v) = counted(before).fold((before, verdict))(t =>
       (before.learn(t), verdict match
         case Verdict.Proved(w) => Verdict.Proved(s"$w; so ${show(t.concl)}")
@@ -444,16 +476,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case Left(why) => bad(why)
           case Right(f) =>
             val options = Statement.options(f)
-            val gives = options.map(o =>
-              vs.forall(v =>
-                Statement.parts(o).exists {
-                  case Eq(a, b) =>
-                    Set(a, b).exists(_ == v) && Set(a, b).exists(_.free.isEmpty) || (a.free ++ b.free) == Set(v)
-                  case _ => false
-                }
-              )
-            )
-            if gives.contains(false) then
+            if !options.forall(gives(vs, _)) then
               bad(
                 s"an answer gives a number for each of ${vs.map(_.name).mkString(", ")} " +
                   s"(several answers: joined by 'or')"

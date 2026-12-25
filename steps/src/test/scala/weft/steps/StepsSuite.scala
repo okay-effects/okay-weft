@@ -78,7 +78,7 @@ class StepsSuite extends munit.FunSuite:
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
   test("an answer inside a branch is what the branch comes to; the judge says where that leaves one"):
-    val t = task(ints("n"), Ask.Find(List("n")), "0 <= n < 100", "n mod 5 = 3", "n mod 7 = 4", "n mod 3 = 0")
+    val t = task(ints("n", "a", "b", "c"), Ask.Find(List("n")), "0 <= n < 100", "n = 5*a + 3", "n = 7*b + 4", "n = 3*c")
     val r = play(
       t,
       Move.Cases("n < 50 or n >= 50"),
@@ -222,7 +222,8 @@ class StepsSuite extends munit.FunSuite:
     assert(play(u.copy(others = List(same)), Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
 
   test("a value that cannot be is named, and a linear bound over many whole numbers is proved"):
-    val n = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 600", "n mod 9 = 5", "n mod 10 = 6", "n mod 8 = 0")
+    val n = task(ints("n", "a", "b", "c"), Ask.Find(List("n")), "100 <= n <= 600", "n = 9*a + 5", "n = 10*b + 6",
+      "n = 8*c")
     val r = play(n, Move.Answer("n = 176 or n = 248 or n = 536"), Move.Answer("n = 176 or n = 536"))
     assert(verdicts(r)(0).toString.contains("not possible either: n = 248."), verdicts(r)(0))
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
@@ -257,8 +258,8 @@ class StepsSuite extends munit.FunSuite:
   test("the largest of rationals; and where there is no largest, the climb ends"):
     var best = Option.empty[String]
     def look(t: Task) = Steps.of(t).toOption.get.solve(v => { best = v.best; (Move.Drop, "") }, 1)
-    look(task(List(Unknown("x", "", false)), Ask.Max("x"), "2*x <= 7"))
-    assert(best.exists(_.contains("= 7/2)")), best)
+    look(task(List(Unknown("x", "", false), Unknown("y", "", false)), Ask.Max("x + y"), "2*x <= 7", "y <= 2"))
+    assert(best.exists(_.contains("= 11/2)")), best)
     look(task(ints("x"), Ask.Max("x"), "x >= 3"))
     assert(best.nonEmpty)
 
@@ -268,21 +269,22 @@ class StepsSuite extends munit.FunSuite:
 
   test("what is claimed in a branch and holds in every case is known outside it"):
     val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
-    var best = Option.empty[String]
-    val moves = Iterator(Move.Suppose("x <= 2"), Move.Claim("x + y <= 9"), Move.Try("x = 4 and y = 5"),
-      Move.Answer("9"))
-    val r = Steps.of(t).toOption.get.solve(v => { best = v.best; (moves.next(), "") }, 4)
+    val r = play(t, Move.Suppose("x <= 2"), Move.Claim("x + y <= 9"))
     assert(verdicts(r)(1).toString.contains("in every case"), verdicts(r)(1))
-    assert(best.exists(_.contains("PROVED that nothing is better: answer 9")), best)
+    assert(verdicts(r)(1).toString.contains("the whole answer"), "nothing is left to say")
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
 
   test("a remainder and bounds: the values are counted out, and proved to be all"):
     val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 700", "n mod 11 = 4", "n mod 20 = 9")
-    var facts = List.empty[String]
-    val r = Steps.of(t).toOption.get.solve(v => { facts = v.facts.map(_._2); (Move.Answer(facts.last), "") }, 1)
+    // known before the first step, and shown possible: the task is over
+    val r = play(t)
     val all = (100 to 700).filter(n => n % 11 == 4 && n % 20 == 9).map(n => s"n = $n").toList
-    assertEquals(facts.last.replaceAll("[()]", ""), all.mkString(" or "))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    r.outcome match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es, all)
+      case o => fail(o.toString)
+    // not all that is asked is known by it: it goes on
+    val more = t.copy(unknowns = ints("n", "k"), ask = Ask.Find(List("n", "k")), givens = t.givens :+ Given("", "k = n - 9"))
+    assert(play(more, Move.Claim("n > 0")).outcome.isInstanceOf[Outcome.GaveUp])
 
   test("facts with 'or' that are not needed do not stand in the way of a proof"):
     val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 1300", "n mod 10 = 3", "n mod 7 = 5", "n mod 9 = 2",
