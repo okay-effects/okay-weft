@@ -28,13 +28,18 @@ point: there is none.
 A branch that contradicts itself is closed by the kernel at once; so is a case that leaves one value for everything
 asked (proved, as any step). An answer given inside a branch is judged for the whole task first, then as that branch's
 conclusion. A step refused since the last thing learnt is not judged again, and the next one is asked for more freely
-(a higher temperature). Where the largest or smallest is asked, examples come with their value and the best is shown.
+(a higher temperature).
+
+Where the largest or smallest is asked, the best example comes first, then the proof that nothing is better: before
+the first step the search goes from an example to a better one until it finds none, and shows it with its value (an
+observation: a better one may still be). A case proved to hold nothing better closes by itself.
+
 When every case is closed or concluded, what the surviving cases say is a fact of the parent.
 
 ## When it is solved
 
-- *find x*: `x = 5` (or `x = 1 or x = 4`) is PROVED from the conditions (nothing else is possible), and each of its values
-  is part of an example that satisfies every condition (it is possible).
+- *find x*: `x = 5` (or `x = 1 or x = 4`) is PROVED from the conditions (nothing else is possible), and each of its
+  values is part of an example that satisfies every condition (it is possible).
 - *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it.
 - *max/min e*: the bound is proved, and an example reaches it.
 - the conditions contradict each other: proved, and that is the answer.
@@ -55,7 +60,8 @@ twice a wrong answer was proved without a fault, of a task misread by the majori
 are not caught by anything here; a difference in the QUESTION is not looked at.
 
 The kernel's statements: `+ - *` of integers or of rationals, `= != < <=`, `mod` and divisibility by a number, `max` and
-`min`, `and`, `or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable, not guessed.
+`min`, `and`, `or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable,
+not guessed.
 
 ## What the judge can do
 
@@ -71,8 +77,10 @@ premises' products together last. An example against a claim is looked for befor
 
 | set | who | right | wrong | no answer | median, mean time |
 |---|---|---|---|---|---|
-| **seed 23, 48 tasks, never mended on, with `max`/`min`** | the model alone | 44 | 4 | 0 | 43, 53 s |
-| | **steps** | 45 | **0** | 3 | 69, 106 s |
+| **seed 31, 48 tasks, never mended on, the best example first** | the model alone | 48 | 0 | 0 | 44, 53 s |
+| | **steps** | 45 | **0** | 3 | 58, 80 s |
+| seed 23, 48 tasks, never mended on, with `max`/`min` | the model alone | 44 | 4 | 0 | 43, 53 s |
+| | steps | 45 | 0 | 3 | 69, 106 s |
 | seed 11, 48 tasks, never mended on, before `max`/`min` | the model alone | 45 | 3 | 0 | 39, 47 s |
 | | steps | 41 | 0 | 7 | 78, 129 s |
 | seed 7, 32 tasks, mended on | the model alone | 30 | 2 | 0 | |
@@ -80,24 +88,32 @@ premises' products together last. An example against a claim is looked for befor
 | | steps, mended | 29 | 0 | 3 | 91, 145 s |
 | | steps with a draft first | 28 | 0 | 4 | 221, 325 s |
 
-Of the seven answers the model got wrong on the two sets (a case missed, a sum slipped), `steps` proved the right one
-for six and gave none for the seventh. So what it gives is an answer that can be relied on, or none, at up to twice the
-time. One run a set, and tasks of eight families only; 0 wrong of 86 is not proof of never: the reading is not proved.
+The three sets never mended on, together (144 tasks): the model alone 137 right and 7 wrong, `steps` 131 right, 0 wrong,
+13 with no answer. It does not find more answers than the model; what it gives is an answer that can be relied on, or
+none, at up to twice the time. Of the model's seven wrong ones it proved the right answer for six and gave none for
+the seventh. Tasks of eight families only, one run a set; 0 wrong of 131 is not proof of never: the reading is not
+proved. Nor is the model's own count steady: on seed 31 it was right on all 48, yet asked again about `digits-1` (the
+unproved answer given beside) it was wrong.
 
-The three of seed 23 with no proof all ask for the largest or smallest (two loads, one of stamps): gone through by
-cases until the steps ran out. The model's own answer, marked as not proved, was right in all three, too few to say
-how often it will be.
+The best example first (seed 31): the bound was proved in all 12 tasks that ask for the largest or smallest; loads
+took a median 72 s where seed 23 took 277 s. With no model, 200 random loads and 200 of stamps: the example climbed to
+was the true best every time, and proved so at once (1.5 s at most). In tasks this small that is the work of the search
+and the kernel; the model reads the task and claims the bound.
+
+The three of seed 31 with no answer: remainders joined, then the values not counted out of `n mod 504 = 116` (rows-1);
+digits, the cases listed wrongly again and again (digits-1); a load proved, but one of the readings had said "at most 47
+kg and 40 litres" as 40 of both, so the answer hung on a reading that was plainly wrong (load-5).
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
 did not. Why the seven of seed 11 had no answer: readings that differ (2: a "largest digit" said without `max`), a `max`
 that cannot be written (1), remainders the model combined wrongly again and again (3), a largest value gone through by
 cases until the steps ran out (1).
 
-Left: the largest and smallest searched less blindly. Seeds 7, 11 and 23 are spent: the next change is measured on
-another.
+Left: a reading outvoted and breaking the text's own numbers should not hold back an answer (load-5); values counted
+out of a remainder and a range. Seeds 7, 11, 23 and 31 are spent: the next change is measured on another.
 
 ## Parts
 
 `Statement` (text ↔ formula), `Judge` (proofs by cases over okay-proof's arithmetic), `Examples` (exact search, for
-examples), `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model` (what
-asks a language model), `Main`.
+examples), `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
+(what asks a language model), `Main`.
