@@ -74,7 +74,8 @@ object Reasoned:
       val f = c - b + e
       s"Four villages keep bees. Birch has $m hives fewer than $k times as many as Alder. Cedar has $d times as many " +
         s"as Alder and Birch together. Dogwood has $e hives more than Cedar would have if it gave away as many as " +
-        s"Birch has. All four together have ${a + b + c + f} hives. How many hives has each: Alder, Birch, Cedar, Dogwood?" ->
+        s"Birch has. All four together have ${a + b + c + f} hives. " +
+        "How many hives has each: Alder, Birch, Cedar, Dogwood?" ->
         List(List(a, b, c, f))
     ),
     // x + y = s, x*y = p, x and y not whole: what is asked is, x and y cannot be found by trying

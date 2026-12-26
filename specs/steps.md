@@ -48,8 +48,8 @@ As soon as the whole of what is asked is proved and shown possible the task is o
 
 - *find x*: `x = 5` (or `x = 1 or x = 4`) is PROVED from the conditions (nothing else is possible), and each of its
   values is part of an example that satisfies every condition (it is possible).
-- *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it. The example is looked
-  for at the start, and the proof tried again whenever a fact is learnt.
+- *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it. The example is
+  looked for at the start, and the proof tried again whenever a fact is learnt.
 - *max/min e*: the bound is proved, and an example reaches it.
 - the conditions contradict each other: proved, and that is the answer.
 
@@ -149,5 +149,6 @@ are spent: the next change is measured on another.
 ## Parts
 
 `Statement` (text ↔ formula), `Judge` (proofs by cases over okay-proof's arithmetic), `Examples` (exact search, for
-examples), `Real` (that a real solution exists, by a change of sign), `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
+examples), `Real` (that a real solution exists, by a change of sign),
+`Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
 (what asks a language model), `Main`.
