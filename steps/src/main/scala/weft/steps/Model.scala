@@ -78,14 +78,16 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
               val others = before ++ List(a, b).filterNot(same).map(_.givens)
-              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(among(c, others, asked ++ List(a.ask, b.ask))) }
+              if same(a) || same(b) then
+                log("settled:\n" + show(c))
+                Right(among(c, others, asked ++ List(a.ask, b.ask)))
               else settle(c, again(c), left - 1, others, asked ++ List(a.ask, b.ask))
             }
       }
     )
 
-  /** the settled reading, with what the others leave in doubt. Another QUESTION than its own: one more reading, not told
-   * of the others, must ask what it asks (to prove the right thing of a wrong question is a wrong answer) */
+  /** the settled reading, with what the others leave in doubt. Another QUESTION than its own: one more reading, not
+   * told of the others, must ask what it asks (to prove the right thing of a wrong question is a wrong answer) */
   private def among(settled: Task, others: List[List[Given]], asked: List[Ask]): Task =
     val kept = others.map(Reading.repaired(_, settled))
     if kept != others then log("a reading that lost a number it quotes: that condition as settled, the rest as it said")
@@ -146,9 +148,9 @@ statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
   condition another one already has gets an empty statement. No remarks in a statement. An order the words give (the
   largest, the middle one, the smallest) is a condition: a < b and b < c.
 - ask: "find" (says: only the names asked, separated by commas: a, b; where an expression is asked about, give it a
-  name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r), "prove" or "decide" (says: the
-  statement; decide: only where the text asks for yes or no; "what can it be" is find), "max" or "min" (says: the expression alone:
-  2*x + y).
+  name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r),
+  "prove" or "decide" (says: the statement; decide: only where the text asks for yes or no; "what can it be" is find),
+  "max" or "min" (says: the expression alone: 2*x + y).
 $language"""
 
   private val stepWords =
@@ -156,8 +158,8 @@ $language"""
 known fact only if it is proved from what is known.
 Reply with "why" (one or two sentences: what you see and what you try), "do" and "says" (a statement):
 - claim: something that follows from the known facts. Small steps: the judge must find the proof.
-- cases: "a or b or c", which must cover everything. A case where what is asked is proved closes by itself. Each case is then its own branch; one that contradicts itself is
-  closed by the judge.
+- cases: "a or b or c", which must cover everything. A case where what is asked is proved closes by itself. Each
+  case is then its own branch; one that contradicts itself is closed by the judge.
 - suppose: something to see where it leads; a contradiction proves its opposite.
 - conclude: what the open branch comes to; "a contradiction" if it is impossible. A case that leaves one value for
   everything asked closes by itself.
@@ -227,7 +229,8 @@ smallest value: the example that reaches it, and why nothing is better."""
 
   /** the names asked for: "a, b", "find s", "s = a^3 + b^3", "s where s is their sum"; of anything else, the words */
   def named(says: String, unknowns: List[String]): List[String] =
-    val text = says.trim.replaceFirst("(?i)^find\\s+", "").replaceFirst("(?i)^(?:the |an )?(?:unknowns? |values? of )?", "")
+    val text = says.trim.replaceFirst("(?i)^find\\s+", "")
+      .replaceFirst("(?i)^(?:the |an )?(?:unknowns? |values? of )?", "")
     val name = unknowns.sortBy(-_.length).map(java.util.regex.Pattern.quote).mkString("(?:", "|", ")")
     // "s, a condition s = a + b": that "a" is the article, a word follows it
     val next = s"$name(?=\\s*(?:$$|[,.;=(:]|and\\b|where\\b|with\\b|such\\b|in\\b))"

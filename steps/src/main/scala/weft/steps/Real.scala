@@ -43,7 +43,9 @@ final class Real(all: List[V]):
   private def gap(e: Eq, m: Map[V, Rat]): Rat = point(e.a, m) - point(e.b, m)
 
   private def follow(run: V, steps: List[(V, Term, Eq, Rat)], x: Rat): Map[V, Rat] =
-    steps.foldLeft(Map(run -> x)) { case (m, (v, _, e, c)) => m.updated(v, Rat.zero - gap(e, m.updated(v, Rat.zero)) / c) }
+    steps.foldLeft(Map(run -> x)) { case (m, (v, _, e, c)) =>
+      m.updated(v, Rat.zero - gap(e, m.updated(v, Rat.zero)) / c)
+    }
   private def spread(run: V, steps: List[(V, Term, Eq, Rat)], x: Span): Map[V, Span] =
     steps.foldLeft(Map(run -> x)) { case (m, (v, _, e, c)) =>
       val z = m.updated(v, Span(Rat.zero, Rat.zero))

@@ -139,7 +139,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Outcome.Impossible(_, t) => hangs(Some(t))
       case Outcome.No(_) => hangs(None)
       case _ => None
-    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end))).fold(end)(Outcome.Unsettled(_, end))
+    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end)))
+      .fold(end)(Outcome.Unsettled(_, end))
 
   private def ended(o: Outcome): Boolean = o match
     case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) => false
@@ -210,7 +211,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     found
   )
 
-  /** WHAT FITS, FIRST, then the proof that nothing else does: the values of what is asked in examples of the conditions,
+  /** WHAT FITS, FIRST, then the proof that nothing else does: the values of what is asked in examples of the
    * each search with those met left out. None where they are many. An observation: there may be others */
   private lazy val found: List[String] = asked match
     case Right(Goal.Values(vs)) =>
@@ -337,7 +338,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val look = Examples(st.variables, integers, st.definitions)
         val parts = Statement.parts(f)
         val wrong = parts.filter(look.truth(_, look.remainders(e)).contains(false))
-        val which = if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
+        val which =
+          if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
         (Right(s), Verdict.NotSo(seen(e) + which))
       case None => judge.prove(f, known(s)) match
           case Some(t) => next(t)

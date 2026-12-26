@@ -215,7 +215,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       case True => Nil
       case _ => List(t)
 
-    /** an unknown of a product with several equations for it (its remainders by 7 and by 13): each put in first, once */
+    /** an unknown of a product with several equations for it (its remainders by 7 and by 13): each first, once */
     private def openings(open: List[Thm]): List[List[Thm]] =
       val inside = open.filter(nonlinear).flatMap(_.concl.free).toSet
       val ways = open.flatMap(t => solved(t).map(e => variable(e) -> t)).filter((v, _) => inside(v))

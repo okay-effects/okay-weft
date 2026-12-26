@@ -32,7 +32,8 @@ object Reading:
 
   private def numbers(s: String): Set[String] = number.findAllIn(s).toSet
 
-  /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read as 40 of both */
+  /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read
+   * as 40 of both */
   private def careless(gs: List[Given], elsewhere: Set[String]): List[(Given, Set[String])] =
     val said = gs.flatMap(g => numbers(g.says)).toSet ++ elsewhere
     gs.map(g => g -> (numbers(g.quote) -- said)).filter(_._2.nonEmpty)
@@ -61,7 +62,11 @@ object Reading:
     def read(t: Task): Either[String, List[(String, Formula)]] =
       val rs = t.givens.map(g => st.read(g.says).map(g.says -> _))
       rs.collectFirst { case Left(w) => w }.toLeft(rs.collect { case Right(x) => x })
-    for a <- read(first); b <- read(second); asks <- sameAsk(first.ask, second.ask, st, judge, List(a, b).map(_.map(_._2))) yield
+    for
+      a <- read(first)
+      b <- read(second)
+      asks <- sameAsk(first.ask, second.ask, st, judge, List(a, b).map(_.map(_._2)))
+    yield
       val defs = st.definitions.flatMap(_.says)
       val ints = st.variables.zip(first.unknowns).collect { case (v, u) if u.integer => v }.toSet
       def missing(from: List[(String, Formula)], of: List[(String, Formula)], byFirst: Boolean) =
@@ -81,7 +86,8 @@ object Reading:
       givens: List[List[Formula]]): Either[String, List[Difference]] =
     def differ = List(Difference(s"the question is ${ask(a)}, not ${ask(b)}", byFirst = true, None))
     def eq(x: Either[String, Formula]) = x.map(f =>
-      def follows(g: List[Formula]) = judge.prove(f, (g ++ st.definitions.flatMap(_.says)).map(judge.assume), 2).isDefined
+      def follows(g: List[Formula]) =
+        judge.prove(f, (g ++ st.definitions.flatMap(_.says)).map(judge.assume), 2).isDefined
       if givens.exists(follows) then Nil else differ)
     def both(p: String, q: String) =
       for x <- st.read(p); y <- st.read(q) yield And(Or(Statement.not(x), y), Or(Statement.not(y), x))

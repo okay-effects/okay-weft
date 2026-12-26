@@ -250,7 +250,8 @@ class StepsSuite extends munit.FunSuite:
     val r = Steps.of(load).toOption.get.solve(v => { best = v.best; (Move.Answer(all.max.toString), "") }, 1)
     assert(best.exists(_.contains(s"= ${all.max})")), best)
     assert(r.outcome.isInstanceOf[Outcome.Solved], r)
-    val least = task(ints("a", "b", "c"), Ask.Min("a + b + c"), "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
+    val least = task(ints("a", "b", "c"), Ask.Min("a + b + c"),
+      "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
     Steps.of(least).toOption.get.solve(v => { best = v.best; (Move.Drop, "") }, 1)
     assert(best.exists(_.contains("= 21)")), best)
 
@@ -282,7 +283,8 @@ class StepsSuite extends munit.FunSuite:
       case Outcome.Solved(_, es, _, _) => assertEquals(es, all)
       case o => fail(o.toString)
     // not all that is asked is known by it: it goes on
-    val more = t.copy(unknowns = ints("n", "k"), ask = Ask.Find(List("n", "k")), givens = t.givens :+ Given("", "k = n - 9"))
+    val more = t.copy(unknowns = ints("n", "k"), ask = Ask.Find(List("n", "k")),
+      givens = t.givens :+ Given("", "k = n - 9"))
     assert(play(more, Move.Claim("n > 0")).outcome.isInstanceOf[Outcome.GaveUp])
 
   test("facts with 'or' that are not needed do not stand in the way of a proof"):

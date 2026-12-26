@@ -36,6 +36,9 @@ observation: a better one may still be). A case proved to hold nothing better cl
 
 When every case is closed or concluded, what the surviving cases say is a fact of the parent.
 
+Where values are asked for, the examples there are come first in the same way, if they are few: what fits is shown, and
+the work left is to prove that nothing else does. Of several things claimed at once the wrong one is named.
+
 An integer between known bounds, with a remainder known, is one of a few numbers: where they are eight or fewer they
 are written down by going through the range, and that they are all is proved.
 
@@ -43,10 +46,10 @@ are written down by going through the range, and that they are all is proved.
 
 As soon as the whole of what is asked is proved and shown possible the task is over; nobody has to say "answer".
 
-
 - *find x*: `x = 5` (or `x = 1 or x = 4`) is PROVED from the conditions (nothing else is possible), and each of its
   values is part of an example that satisfies every condition (it is possible).
-- *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it.
+- *prove s*: s is proved. *decide s*: s is proved, or an example fits the conditions and breaks it. The example is looked
+  for at the start, and the proof tried again whenever a fact is learnt.
 - *max/min e*: the bound is proved, and an example reaches it.
 - the conditions contradict each other: proved, and that is the answer.
 
@@ -67,7 +70,11 @@ Settled by a third reading, the readings not the same as it stay with the task (
 it holds under each of them, judged by the kernel and not by the wording: every condition the proof uses follows from
 the other reading, and every example fits it. Otherwise `Unsettled` names the condition it hangs on. (Measured need:
 twice a wrong answer was proved without a fault, of a task misread by the majority.) Readings all wrong in the same way
-are not caught by anything here; a difference in the QUESTION is not looked at.
+are not caught by anything here.
+
+A difference in the QUESTION: one more reading is made, not told of the others, and it has to ask what the settled one
+asks; otherwise the answer is `Unsettled`, "the question: …". (Measured need: the one wrong answer this solver gave,
+below.)
 
 The kernel's statements: `+ - *` of integers or of rationals, `= != < <=`, `mod` and divisibility by a number, `max` and
 `min`, `and`, `or`, `not`, `->`. No sequences, no geometry, no sums of n terms: such a task is refused as unreadable,
@@ -78,8 +85,13 @@ not guessed.
 Linear arithmetic of integers (complete, by the Omega test) and rationals; round it cases on `or` and `!=`; linear
 equations solved for an unknown and put in; products: each premise with a product beside the linear ones of its own
 unknowns, then integer unknowns with proved bounds halved down to single values (so `b*b = 321` has no solution); all
-premises' products together last. The facts without an `or` are tried first: beside a few proved implications, needed
+premises' products together last. Statements about any numbers: squares are not negative, and the products of unknowns
+are taken as unknowns of their own; an unknown with several equations (its remainders by 7 and by 13) has each put in
+first in turn. The facts without an `or` are tried first: beside a few proved implications, needed
 for nothing, a proof of 0.05 s took 6.4 s. An example against a claim is looked for before a proof. 8 s a step.
+
+Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
+shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
 
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 
@@ -137,5 +149,5 @@ are spent: the next change is measured on another.
 ## Parts
 
 `Statement` (text ↔ formula), `Judge` (proofs by cases over okay-proof's arithmetic), `Examples` (exact search, for
-examples), `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
+examples), `Real` (that a real solution exists, by a change of sign), `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
 (what asks a language model), `Main`.

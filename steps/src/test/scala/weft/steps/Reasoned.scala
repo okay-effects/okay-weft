@@ -24,8 +24,8 @@ object Reasoned:
         draw((pick(rnd, 3, 8), pick(rnd, 1, 5), pick(rnd, 0, 9), pick(rnd, 1, 11)))((m, a, b, c) =>
           holds(m, a, b, c) == yes && !(a % m == 0 && b % m == 0 && c % m == 0))
       val square = if b == 0 then "" else s"$b times its square, plus "
-      s"Take any integer. $a times its cube, plus $square$c times the integer itself, are added up. Is the sum always " +
-        s"divisible by $m, whichever integer was taken?" -> one(yes)
+      s"Take any integer. $a times its cube, plus $square$c times the integer itself, are added up. Is the sum " +
+        s"always divisible by $m, whichever integer was taken?" -> one(yes)
     ),
     "never" -> (rnd =>
       val yes = rnd.nextBoolean()
@@ -41,8 +41,8 @@ object Reasoned:
       val yes = rnd.nextBoolean()
       val (a, b, c) = draw((pick(rnd, 1, 9), pick(rnd, 2, 17), pick(rnd, 1, 9)))((a, b, c) =>
         (b * b <= 4 * a * c) == yes && math.abs(b * b - 4 * a * c) <= 60)
-      s"Let x and y be any real numbers. Is $a times the square of x plus $c times the square of y always at least $b " +
-        "times the product of x and y?" -> one(yes)
+      s"Let x and y be any real numbers. Is $a times the square of x plus $c times the square of y always at least " +
+        s"$b times the product of x and y?" -> one(yes)
     ),
     "remainder" -> (rnd =>
       val (m, q, k) = (pick(rnd, 6, 15), pick(rnd, 3, 8), pick(rnd, 1, 6))
@@ -54,8 +54,8 @@ object Reasoned:
     // x*y = k*(x + y): (x - k)*(y - k) = k*k, so by the divisors of k*k
     "pairs" -> (rnd =>
       val k = pick(rnd, 2, 15)
-      s"The product of two positive integers is $k times their sum, and the first is not larger than the second. What " +
-        "are the two integers? Give every possibility." ->
+      s"The product of two positive integers is $k times their sum, and the first is not larger than the second. " +
+        "What are the two integers? Give every possibility." ->
         r(1, k).filter(k * k % _ == 0).map(d => List(k + d, k + k * k / d))
     ),
     // p*x + q*y = 2*p*q*n: the largest product p*q*n*n
@@ -72,9 +72,9 @@ object Reasoned:
       val b = k * a - m
       val c = d * (a + b)
       val f = c - b + e
-      s"Four villages keep bees. Birch has $m hives fewer than $k times as many as Alder. Cedar has $d times as many as " +
-        s"Alder and Birch together. Dogwood has $e hives more than Cedar would have if it gave away as many as Birch " +
-        s"has. All four together have ${a + b + c + f} hives. How many hives has each: Alder, Birch, Cedar, Dogwood?" ->
+      s"Four villages keep bees. Birch has $m hives fewer than $k times as many as Alder. Cedar has $d times as many " +
+        s"as Alder and Birch together. Dogwood has $e hives more than Cedar would have if it gave away as many as " +
+        s"Birch has. All four together have ${a + b + c + f} hives. How many hives has each: Alder, Birch, Cedar, Dogwood?" ->
         List(List(a, b, c, f))
     ),
     // x + y = s, x*y = p, x and y not whole: what is asked is, x and y cannot be found by trying
