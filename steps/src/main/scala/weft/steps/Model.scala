@@ -15,7 +15,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
   def read(text: String): Either[String, Task] =
     first(text).flatMap { a =>
       log("reading 1:\n" + show(a))
-      settle(a, again(a), 2, Nil)
+      settle(a, again(a), 2, Nil, Nil)
     }
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
@@ -53,10 +53,11 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       task(a.text, j).copy(unknowns = a.unknowns)
     )
 
-  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[List[Given]]): Either[String, Task] =
+  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[List[Given]],
+      asked: List[Ask]): Either[String, Task] =
     b.flatMap(b =>
       Reading.compare(a, b).flatMap { ds =>
-        if ds.isEmpty then { log("reading 2 says the same"); Right(among(a, before)) }
+        if ds.isEmpty then { log("reading 2 says the same"); Right(among(a, before, asked)) }
         else
           val differ = ds.map(d =>
             s"- only reading ${if d.byFirst then 1 else 2} says: ${d.says}" +
@@ -77,16 +78,26 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
               val others = before ++ List(a, b).filterNot(same).map(_.givens)
-              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(among(c, others)) }
-              else settle(c, again(c), left - 1, others)
+              if same(a) || same(b) then { log("settled:\n" + show(c)); Right(among(c, others, asked ++ List(a.ask, b.ask))) }
+              else settle(c, again(c), left - 1, others, asked ++ List(a.ask, b.ask))
             }
       }
     )
 
-  private def among(settled: Task, others: List[List[Given]]): Task =
+  /** the settled reading, with what the others leave in doubt. Another QUESTION than its own: one more reading, not told
+   * of the others, must ask what it asks (to prove the right thing of a wrong question is a wrong answer) */
+  private def among(settled: Task, others: List[List[Given]], asked: List[Ask]): Task =
     val kept = others.map(Reading.repaired(_, settled))
     if kept != others then log("a reading that lost a number it quotes: that condition as settled, the rest as it said")
-    settled.copy(others = kept)
+    val differ = asked.filterNot(Reading.asksToo(settled, _)).distinct
+    val doubted =
+      if differ.isEmpty then Nil
+      else
+        val agreed = again(settled).exists(t => Reading.asksToo(settled, t.ask))
+        log(s"the question was read otherwise: ${differ.map(Reading.ask).mkString("; ")}; one more reading " +
+          (if agreed then "asks what is settled" else "does not settle it"))
+        if agreed then Nil else differ
+    settled.copy(others = kept, asks = doubted)
 
   /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
   def draft(t: Task): String =
@@ -107,7 +118,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       case _ => s("says")
     val move = s("do") match
       case "claim" => Move.Claim(says)
-      case "cases" => Move.Cases(says)
+      case "cases" => Move.Cases(says.replaceAll("\\bcase\\s+(?=[(\\w])", ""))
       case "suppose" => Move.Suppose(says)
       case "conclude" => Move.Conclude(says)
       case "try" => Move.Try(says)
@@ -136,7 +147,7 @@ statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
   largest, the middle one, the smallest) is a condition: a < b and b < c.
 - ask: "find" (says: only the names asked, separated by commas: a, b; where an expression is asked about, give it a
   name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r), "prove" or "decide" (says: the
-  statement; decide: a yes-or-no question), "max" or "min" (says: the expression alone:
+  statement; decide: only where the text asks for yes or no; "what can it be" is find), "max" or "min" (says: the expression alone:
   2*x + y).
 $language"""
 

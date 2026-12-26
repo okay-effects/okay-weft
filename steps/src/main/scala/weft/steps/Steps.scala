@@ -21,13 +21,15 @@ final case class Unknown(name: String, meaning: String, integer: Boolean)
 final case class Given(quote: String, says: String)
 
 /** THE TASK READ: what the kernel is told. Nothing here says the answer: nobody knows it. `others`: other readings
- * made of the text, not the same as this one; an answer they do not give too is not given as the answer */
+ * made of the text, not the same as this one; an answer they do not give too is not given as the answer. `asks`: other
+ * questions it was read to ask, and that stayed in doubt: then no answer is given as the answer */
 final case class Task(
     text: String,
     unknowns: List[Unknown],
     givens: List[Given],
     ask: Ask,
-    others: List[List[Given]] = Nil
+    others: List[List[Given]] = Nil,
+    asks: List[Ask] = Nil
 )
 
 enum Move:
@@ -137,7 +139,11 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Outcome.Impossible(_, t) => hangs(Some(t))
       case Outcome.No(_) => hangs(None)
       case _ => None
-    ).fold(end)(Outcome.Unsettled(_, end))
+    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end))).fold(end)(Outcome.Unsettled(_, end))
+
+  private def ended(o: Outcome): Boolean = o match
+    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) => false
+    case _ => true
 
   /** what an end was shown possible by an example of: each value answered, the bound reached, the statement broken */
   private var shown: List[Formula] = Nil

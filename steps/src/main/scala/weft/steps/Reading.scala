@@ -73,6 +73,9 @@ object Reading:
         }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)
 
+  /** the other question is this task's, given its conditions */
+  def asksToo(t: Task, other: Ask): Boolean = compare(t, t.copy(ask = other)).exists(_.isEmpty)
+
   /** the same question, said in the names of either reading: "the largest s" is "the largest l*w" where s = l*w */
   private def sameAsk(a: Ask, b: Ask, st: Statement, judge: Judge,
       givens: List[List[Formula]]): Either[String, List[Difference]] =

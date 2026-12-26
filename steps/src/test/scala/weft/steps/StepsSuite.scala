@@ -351,6 +351,27 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(Reading.compare(t, t.copy(ask = Ask.Max("l*w"))), Right(Nil))
     assert(Reading.compare(t, t.copy(ask = Ask.Max("l + w"))).exists(_.nonEmpty))
 
+  test("readings that ask different questions: one more must agree, or the answer is not given as the answer"):
+    val prose = "An integer leaves 1 when divided by 5. What can its square leave when divided by 5?"
+    def reply(kind: String, says: String) =
+      s"""{"unknowns": [{"name": "n", "meaning": "it", "kind": "integer"},
+         |{"name": "r", "meaning": "rest", "kind": "integer"}],
+         |"givens": [{"quote": "leaves 1 when divided by 5", "says": "n mod 5 = 1"},
+         |{"quote": "its square leave when divided by 5", "says": "r = (n*n) mod 5"}],
+         |"ask": {"kind": "$kind", "says": "$says"}}""".stripMargin
+    val (no, yes) = (reply("decide", "r >= 0"), reply("find", "r"))
+    def read(rs: String*) =
+      val it = rs.iterator
+      val t = Model((_, _, _, _) => it.next()).read(prose).fold(sys.error, identity)
+      assert(!it.hasNext); t
+    val wrong = read(no, yes, no, yes)
+    assertEquals(wrong.asks, List(Ask.Find(List("r"))))
+    assert(play(wrong).outcome.isInstanceOf[Outcome.Unsettled], play(wrong))
+    val right = read(no, yes, yes, yes)
+    assertEquals((right.ask, right.asks), (Ask.Find(List("r")), Nil))
+    assert(play(right, Move.Claim("r = 1")).outcome.isInstanceOf[Outcome.Solved])
+    assertEquals(read(yes, yes).asks, Nil)
+
   test("a name another reading has no use for is no doubt; what it says of others is"):
     val t = task(ints("a", "s"), Ask.Decide("s mod 4 != 2"), "s = a^2")
     def end(others: String*) = play(t.copy(others = List(others.toList.map(Given("", _)))),
