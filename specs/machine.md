@@ -1,8 +1,9 @@
 # One logical machine
 
-Status: PROPOSAL, 2026-12-26. Nothing here is built. The owner's request: the neuro-symbolic solvers unified and
-simplified into one consistent logical machine, not a set of separate abilities. It would join
-[steps.md](steps.md), [loop.md](loop.md), [organs.md](organs.md) and [abilities.md](abilities.md).
+Status: PROPOSAL, 2026-12-26. Built of it: improvements 1 and 2 of §7, and the one search of step 1 of §8. The owner's
+request: the neuro-symbolic solvers unified and simplified into one consistent logical machine, not a set of separate
+abilities. It would join [steps.md](steps.md), [loop.md](loop.md), [organs.md](organs.md) and
+[abilities.md](abilities.md).
 
 ## 1. What is separate today
 
@@ -127,11 +128,11 @@ As effects: `Read`, `Propose`, `Find`, `Judge`, `AskUser`. The machine is one pr
 
 Four improvements follow, the first two with no model at all:
 
-1. **Values one by one** (an engine; BUILT 2026-12-26, `OneByOne`): an equation with one unknown left gives its value,
-   proved and put into the rest; an unknown of few values is gone through by cases, the narrowest first. The proof is made
-   of small theorems. The model is asked for a step only after this. With exact readings and no model, 42 of 42 liars,
-   places and marbles of seed 213 were proved in one step, 1.0 s in the middle, 1.9 s at most. How many unanswered tasks
-   this ends, only a fresh set with the model will say.
+1. **Values one by one** (an engine; BUILT 2026-12-26, now `Tree`): an equation with one unknown left gives its value,
+   proved and put into the rest; an unknown of few values is gone through by cases, the narrowest first. The proof is
+   made of small theorems. The model is asked for a step only after this. With exact readings and no model, 42 of 42
+   liars, places and marbles of seed 213 were proved in one step, 1.0 s in the middle, 1.9 s at most. How many unanswered
+   tasks this ends, only a fresh set with the model will say.
 2. **A contradiction is checked by another route** (BUILT, `Main.confirmed`; not measured with the model). It may be the
    right end: in the logs it was so in 57 runs, of tasks made to have no answer, and wrong in 4. So the model is asked
    the task once more, freely, with no reading to share the slip with; unless it too finds no answer, the end is
@@ -150,7 +151,9 @@ Four improvements follow, the first two with no model at all:
 Each step is useful by itself, deletes something, and is not merged if it answers worse.
 
 0. Improvements 1 and 2 of §7, then the measure of `steps` on fresh harder sets; merge.
-1. **The core out of `steps`**: state, evidence, four outcomes, `find`. No new ability. Guard: the suite of `steps`, and
+1. **The core out of `steps`**: state, evidence, four outcomes, `find`. No new ability. (Done 2026-12-26: the search and
+   the proof are one tree, `Judge` only makes steps, the limits are counts, nothing mutable outside the state. Left: the
+   evidence kinds and the four outcomes.) Guard: the suite of `steps`, and
    the answers on spent seeds as before.
 2. **The test of the idea: `Statements` and `Assignment`** as forms over the core. Guard: on some thousands of generated
    tasks the same outcomes as the present solvers, and the tasks of `loop` no worse in answers and time. Then delete the

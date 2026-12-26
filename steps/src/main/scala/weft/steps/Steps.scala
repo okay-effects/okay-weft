@@ -123,34 +123,31 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   /** THE END HOLDS HOWEVER THE TEXT WAS READ: every condition the proof uses follows from each of the other readings,
    * and what was shown possible (each value answered) is possible under it too, by an example of its own. Judged by
    * meaning: the same condition is written in many ways */
-  private def settled(end: Outcome): Outcome =
+  private def settled(end: End): Outcome =
     def hangs(proof: Option[Thm]): Option[String] =
       others.iterator.flatMap { other =>
         val fs = other.map(_._2) ++ definitions
         val known = fs.map(judge.assume)
         val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
-        def possible(f: Formula) = reaching(f :: fs).nonEmpty || roots && Real(st.variables).solutions(fs).nonEmpty
+        def possible(f: Formula) = reaching(f :: fs).nonEmpty || end.roots && Real(st.variables).solutions(fs).nonEmpty
         used.find(f => follows(f, known).isEmpty).map(show).orElse(
-          if shown.forall(possible) then None
+          if end.shown.forall(possible) then None
           // the condition of the other reading that this one does not make: it is what the answer hangs on
           else other.find((_, f) => follows(f, conditions.map(c => judge.assume(c._2))).isEmpty)
             .orElse(other.headOption).map(_._1))
       }.nextOption()
-    (end match
+    (end.outcome match
       case Outcome.Solved(_, _, _, t) => hangs(Some(t))
       case Outcome.Yes(t) => hangs(Some(t))
       case Outcome.Impossible(_, t) => hangs(Some(t))
       case Outcome.No(_) => hangs(None)
       case _ => None
-    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end)))
-      .fold(end)(Outcome.Unsettled(_, end))
+    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end.outcome)))
+      .fold(end.outcome)(Outcome.Unsettled(_, end.outcome))
 
   private def ended(o: Outcome): Boolean = o match
     case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) | Outcome.Disputed(_, _) => false
     case _ => true
-
-  /** what an end was shown possible by an example of: each value answered, the bound reached, the statement broken */
-  private var shown: List[Formula] = Nil
 
   /** the best value met where the largest or smallest is asked: of examples that fit every condition */
   private def better(old: Option[(Rat, String)], move: Move): Option[(Rat, String)] = asked match
@@ -173,17 +170,16 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   /** THE BEST EXAMPLE FIRST, then the proof that nothing is better: from an example to a better one, in steps that
    * double while there is one and halve where there is none. An observation: a better one may still be */
   private def climbed(g: Goal.Bound, from: (Rat, String)): (Rat, String) =
-    val until = System.nanoTime() + 4_000_000_000L
     @annotation.tailrec
-    def go(at: (Rat, String), by: BigInt, rising: Boolean): (Rat, String) =
-      if System.nanoTime() > until then at
+    def go(at: (Rat, String), by: BigInt, rising: Boolean, left: Int): (Rat, String) =
+      if left <= 0 then at
       else
         beyond(g, at._1, by).flatMap(fitting).flatMap(valued(g, _)) match
-          case Some(up) => go(up, if rising then by * 2 else by, rising)
-          case None if by > 1 => go(at, by / 2, rising = false)
-          case None if by == 1 && !st.variables.forall(_.sort == Sort.Int) => go(at, 0, rising = false)
+          case Some(up) => go(up, if rising then by * 2 else by, rising, left - 1)
+          case None if by > 1 => go(at, by / 2, rising = false, left - 1)
+          case None if by == 1 && !st.variables.forall(_.sort == Sort.Int) => go(at, 0, rising = false, left - 1)
           case None => at
-    go(from, 1, rising = true)
+    go(from, 1, rising = true, 60)
 
   /** the best there is, where the conditions are linear: worked out exactly (`Corners`). An observation too: that
    * nothing is better is still to be proved */
@@ -300,7 +296,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Verdict.Proved(_) | Verdict.Opened(_) => false
       case _ => true).exists(_.move == m)
 
-  private type Next = (Either[Outcome, State], Verdict)
+  private type Next = (Either[End, State], Verdict)
 
   private def step(s: State, move: Move): Next =
     def read(text: String)(f: Formula => Next): Next = st.read(text) match
@@ -397,7 +393,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
             case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   /** A REMAINDER OF A PRODUCT (`(a*b + a^2) mod 9`) goes by the remainders of its unknowns: they are given names, and
-   * the tree goes through them as through any unknowns of few values. An unknown told by an equation, by what tells it */
+   * the tree goes through them as through any unknowns of few values. An unknown told by an equation, by what tells
+   * it */
   private def named(): Unit =
     def spoken(v: V, seen: Set[V]): Set[V] =
       conditions.flatMap(c => Statement.parts(c._2)).collectFirst {
@@ -434,7 +431,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
    * of the task */
   private def after(before: State, verdict: Verdict): Next =
     val next = went(before, verdict)
-    next._1.toOption.flatMap(answered).fold(next)(end =>
+    next._1.toOption.flatMap(answered).fold(next.copy(_1 = next._1.map(_.looked)))(end =>
       (Left(end), next._2 match
         case Verdict.Proved(w) => Verdict.Proved(s"$w; that is the whole answer")
         case Verdict.Opened(w) => Verdict.Proved(s"$w; the whole answer is known".stripPrefix("; "))
@@ -442,25 +439,22 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** WHAT IS ASKED IS KNOWN, AND SHOWN POSSIBLE: the task is over, and saying so is no step of it. (Left to the
    * proposer, an answer known before its first step was gone over until the steps ran out) */
-  private def answered(s: State): Option[Outcome] =
+  private def answered(s: State): Option[End] =
     val root = s.copy(frames = s.frames.takeRight(1))
     val whole = asked match
       // a statement: each time something new is known of the whole task, whether it follows now
-      case Right(Goal.Statement(g, open)) if root.frames.last.facts.length != asOf =>
-        val first = asOf < 0
-        asOf = root.frames.last.facts.length
-        val against = if first && open then examples(Statement.not(g) :: conditions.map(_._2) ++ definitions).headOption
-        else None
-        against.foreach(_ => shown = List(Statement.not(g)))
-        return against.map(e => Outcome.No(show(e))).orElse(follows(g, known(root)).map(Outcome.Yes(_)))
+      case Right(Goal.Statement(g, open)) if root.frames.last.facts.length != s.asOf =>
+        val against =
+          if s.asOf < 0 && open then examples(Statement.not(g) :: conditions.map(_._2) ++ definitions).headOption
+          else None
+        return against.map(e => End(Outcome.No(show(e)), List(Statement.not(g))))
+          .orElse(follows(g, known(root)).map(t => End(Outcome.Yes(t))))
       case Right(Goal.Values(vs)) =>
         root.frames.last.facts.take(3).map(_.thm.concl)
           .filter(f => Statement.options(f).forall(o => gives(vs, o) && valued(vs, o))).map(show)
       case Right(_: Goal.Bound) => s.best.map(_._1).filter(unbeaten(s, _)).map(_.toString).toList
       case _ => Nil
     whole.iterator.flatMap(answer(root, _)._1.left.toOption).nextOption()
-
-  private var asOf = -1
 
   /** the number itself: `x = 3`, where `x + 1 = 4` is a condition as good, and no answer to stop at */
   private def valued(vs: List[V], o: Formula): Boolean = vs.forall(v =>
@@ -509,9 +503,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def contradicted(s: State, no: Thm, v: Verdict): Next =
     s.frames.head.kind match
       case Kind.Root =>
-        (Left(Outcome.Impossible(rests(no), no)), Verdict.Proved("the conditions contradict each other"))
+        (Left(End(Outcome.Impossible(rests(no), no))), Verdict.Proved("the conditions contradict each other"))
       case _ => ended(s, no, v)
-  private def closed(s: State): Either[Outcome, State] = after(s, Verdict.Opened(""))._1
+  private def closed(s: State): Either[End, State] = after(s, Verdict.Opened(""))._1
 
   private def enter(s: State, k: Kind.Case): State =
     val f = Statement.options(k.all.concl)(k.ends.length)
@@ -560,16 +554,14 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     val givens = conditions.map(_._2)
     def bad(why: String): Next = (Right(s), Verdict.Unfit(why))
     def solved(t: Thm, es: List[Map[V, Rat]], of: List[Formula]): Next =
-      shown = of
-      (Left(Outcome.Solved(show(t.concl), es.map(show), rests(t), t)), Verdict.Proved(show(t.concl)))
+      (Left(End(Outcome.Solved(show(t.concl), es.map(show), rests(t), t), of)), Verdict.Proved(show(t.concl)))
     asked match
       case Left(why) => bad(why)
       case Right(Goal.Statement(g, open)) => follows(g, known(s)) match
-          case Some(t) => (Left(Outcome.Yes(t)), Verdict.Proved(show(g)))
+          case Some(t) => (Left(End(Outcome.Yes(t))), Verdict.Proved(show(g)))
           case None => examples(Statement.not(g) :: givens ++ definitions).headOption match
               case Some(e) if open =>
-                shown = List(Statement.not(g))
-                (Left(Outcome.No(show(e))), Verdict.NotSo(show(e)))
+                (Left(End(Outcome.No(show(e)), List(Statement.not(g)))), Verdict.NotSo(show(e)))
               case Some(e) => bad(s"what is to be proved is false: ${show(e)} fits every condition and breaks it")
               case None =>
                 (Right(s), Verdict.Open("it does not follow yet from what is known: claim more on the way to it"))
@@ -589,9 +581,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
                 def impossible(o: Formula) =
                   follows(False, judge.assume(o) :: (givens ++ definitions).map(judge.assume)).isDefined
                 if real.nonEmpty then
-                  roots = true
-                  shown = options
-                  (Left(Outcome.Solved(show(f), real.get, rests(t), t)), Verdict.Proved(show(f)))
+                  (Left(End(Outcome.Solved(show(f), real.get, rests(t), t), options, roots = true)),
+                    Verdict.Proved(show(f)))
                 else es.collect { case (o, None) => o } match
                   case out if out.nonEmpty && out.forall(impossible) => bad(
                       "nothing else is possible, but these are not possible either: " +
@@ -644,9 +635,6 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         .mkString(", ")
     })
 
-  /** the end was shown possible by such numbers */
-  private var roots = false
-
   /** the bound an answer states, however its number is written: "14", "x + y = 14" */
   private def bound(g: Goal.Bound, text: String): Either[String, Formula] =
     raw"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?\s*$$".r.findFirstIn(text.trim).toRight("the answer is a number").flatMap(n =>
@@ -676,6 +664,10 @@ object Steps:
     case Statement(f: Formula, open: Boolean)
     case Bound(e: Term, most: Boolean)
 
+  /** an end, and what it was shown possible by an example of: each value answered, the bound reached, the statement
+   * broken; `roots`: by real numbers no fraction is */
+  private final case class End(outcome: Outcome, shown: List[Formula] = Nil, roots: Boolean = false)
+
   private final case class Fact(id: String, thm: Thm)
   private enum Kind:
     case Root
@@ -688,8 +680,11 @@ object Steps:
       frames: List[Frame],
       turns: List[Turn],
       count: Int,
-      best: Option[(Rat, String)] = None
+      best: Option[(Rat, String)] = None,
+      /** the facts of the whole task there were when it was last looked whether the statement asked follows */
+      asOf: Int = -1
   ):
+    def looked: State = copy(asOf = frames.last.facts.length)
     def learnOutside(t: Thm): State =
       val root = frames.last
       copy(frames = frames.init :+ root.copy(facts = Fact(s"s$count", t) :: root.facts), count = count + 1)

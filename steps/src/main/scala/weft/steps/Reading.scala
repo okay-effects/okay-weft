@@ -143,7 +143,8 @@ object Reading:
         val known = (from.map(_._2) ++ defs).map(judge.assume)
         of.filter((_, f) => tree(st, first, judge).follows(f, known).isEmpty).map { (s, f) =>
           val e =
-            Examples(st.variables, integers(st, first), st.definitions).find(Statement.not(f) :: from.map(_._2) ++ defs).headOption
+            Examples(st.variables, integers(st, first), st.definitions)
+              .find(Statement.not(f) :: from.map(_._2) ++ defs).headOption
           Difference(s, byFirst, e.map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")))
         }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)

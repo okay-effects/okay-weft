@@ -25,8 +25,8 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   private var until = 0L
   private var left = 0
 
-  /** `goal` from `known`; or an example against it; or neither within the places there are. Its negation supposed, every
-   * place of the tree is to end in a contradiction */
+  /** `goal` from `known`; or an example against it; or neither within the places there are. Its negation supposed,
+   * every place of the tree is to end in a contradiction */
   def prove(goal: Formula, known: List[Thm]): Found =
     def end(values: List[Thm], facts: List[Thm]): Option[Thm] =
       val m = look.remainders(numbers(values))
@@ -43,8 +43,8 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   def follows(goal: Formula, known: List[Thm]): Option[Thm] =
     prove(goal, known) match { case Found.Proved(t) => Some(t); case _ => None }
 
-  /** EVERY VALUE `asked` CAN HAVE under `known`: `a = 1 and b = 2 or a = 2 and b = 1`, all of them and proved to be all;
-   * a contradiction where there is none */
+  /** EVERY VALUE `asked` CAN HAVE under `known`: `a = 1 and b = 2 or a = 2 and b = 1`, all of them and proved to be
+   * all; a contradiction where there is none */
   def every(asked: List[V], known: List[Thm]): Option[Thm] =
     def end(values: List[Thm], facts: List[Thm]): Option[Thm] =
       val own = asked.flatMap(v => values.find(_.concl match { case Eq(`v`, _) => true; case _ => false }))
@@ -101,8 +101,8 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
         case Eq(v: V, t) => shared.get(v).forall(t.free.contains)
         case _ => false)
 
-  /** an unknown whose remainder is by the number another remainder is by: of all that tells it, only `v = by*q + r` says
-   * something of the other */
+  /** an unknown whose remainder is by the number another remainder is by: of all that tells it, only `v = by*q + r`
+   * says something of the other */
   private lazy val shared: Map[V, V] = leaders.map(d => d._1 -> d._2.times).toMap
   private lazy val leading: Set[V] = leaders.map(_._2.rest).toSet
   private lazy val leaders: List[(V, Statement.Mod)] = defined.collect {

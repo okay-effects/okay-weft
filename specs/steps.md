@@ -82,20 +82,26 @@ not guessed.
 
 ## What the judge can do
 
-Linear arithmetic of integers (complete, by the Omega test) and rationals; round it cases on `or` and `!=`; linear
-equations solved for an unknown and put in; products: each premise with a product beside the linear ones of its own
-unknowns, then integer unknowns with proved bounds halved down to single values (so `b*b = 321` has no solution); all
-premises' products together last. Statements about any numbers: squares are not negative, and the products of unknowns
-are taken as unknowns of their own; an unknown with several equations (its remainders by 7 and by 13) has each put in
-first in turn. The facts without an `or` are tried first: beside a few proved implications, needed
-for nothing, a proof of 0.05 s took 6.4 s. An example against a claim is looked for before a proof. 8 s a step.
+One search does everything: `Tree`, a tree of cases. At each place of it
+
+1. the facts give what values they can (an equation with one unknown left; a remainder, a largest or smallest of what is
+   known; the one number in its range that divisibility allows), each value proved and put into every other fact;
+2. the numbers are asked for a contradiction: linear arithmetic of rationals, the Omega test for integers; each product
+   beside the linear ones of its own unknowns; all together, products taken as unknowns and squares not negative;
+3. an equation of two unknowns tells one by the other, and it is put in;
+4. nothing more following, the narrowest thing is gone through by cases: an unknown of at most nine values, a fact with
+   `or`; a wide range by its halves; at last a `!=`, or an `or` with one in it, which settle themselves where values
+   are gone through.
+
+A place ends in a contradiction or in values for everything. So the tree gone through whole is at once every answer
+there is and the proof that there is no other. A claim is proved by supposing its opposite: every place ends in a
+contradiction, or one is an example against the claim. It is given up after 4000 places, a count and not a time, so
+the result does not depend on what else the machine does.
+
+`Judge` opens no case and looks for nothing: it makes the small steps, each a theorem of the kernel, and joins the ends.
 
 Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
 shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
-
-Where that finds nothing within a second, `OneByOne` goes the way one goes by hand: an equation with one unknown left
-gives its value, which is put into every other fact; then an unknown of few values, or a fact with `or`, is gone through
-by cases, the narrowest first. A chain of equations, a table of places, a ring of liars end so in a second or two.
 
 A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely, finds none
 either; else the end is `Disputed` and the conditions are shown: a slip of the reading ends in the same way.
@@ -184,10 +190,15 @@ everything are not joined (coins-4); reasoning tasks hard enough for the model a
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71 of `Unseen`; 101, 103, 107, 109
 of `Reasoned`. The next change is measured on another.
 
+**One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
+model: before, 901 s and 21 not proved, one of them a crash; the tree, 101 to 141 s by how busy the machine was and 20
+not proved, all other answers the same. What stays unproved is mostly the powers whose roots are no fractions. The
+search against going through all values: of 124 claims that follow none is missed (it was up to 15), nothing false
+proved. With the model it is not measured yet.
+
 ## Parts
 
-`Statement` (text ↔ formula), `Judge` (proofs by cases over okay-proof's arithmetic), `Examples` (exact search, for
-examples), `Corners` (the best of linear conditions), `OneByOne` (values one by one),
-`Real` (that a real solution exists, by a change of sign),
-`Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
-(what asks a language model), `Main`.
+`Statement` (text ↔ formula), `Tree` (the one search: cases, values, contradictions), `Judge` (the small steps it is
+made of, by the kernel), `Examples` (exact search, for examples), `Corners` (the best of linear conditions), `Real`
+(that a real solution exists, by a change of sign), `Steps` (a machine: state and move in, state and verdict out; the
+proposer is a function), `Reading`, `Model` (what asks a language model), `Main`.

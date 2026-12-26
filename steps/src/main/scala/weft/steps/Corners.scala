@@ -29,21 +29,24 @@ object Corners:
 
   /** THE BEST THERE IS under linear conditions, some of them joined by "or", some unknowns whole: the best corner;
    * where it is not whole, or breaks an "or", the parts it falls into, each by itself, those that cannot be better left
-   * out. An example all the same: that nothing is better is not proved here (and better without end is not seen) */
+   * out. An example all the same: that nothing is better is not proved here (and better without end is not seen).
+   * `parts`: how many are looked at before it is given up; the seconds are there only so that it ends */
   def best(vs: List[V], integers: Set[V], fs: List[Formula], look: Examples, of: Term, larger: Boolean,
-      millis: Int = 3000): Option[Map[V, Rat]] =
-    val until = System.nanoTime() + millis * 1_000_000L
+      parts: Int = 1000, seconds: Int = 20): Option[Map[V, Rat]] =
+    val until = System.nanoTime() + seconds * 1_000_000_000L
+    var left = parts
     var top = Option.empty[(Rat, Map[V, Rat])]
     def above(a: Rat, b: Rat) = if larger then a.compare(b) > 0 else a.compare(b) < 0
     def among(ms: List[Map[V, Rat]]) = ms.flatMap(m => look.value(of, m).map(_ -> m))
       .reduceOption((a, b) => if above(b._1, a._1) then b else a)
     /** false: given up */
     def go(fs: List[Formula]): Boolean =
+      left -= 1
       val (linear, open) = fs.flatMap(Statement.parts).map(sharp).partition {
         case Eq(_, _) | Le(_, _) | Lt(_, _) => true
         case _ => false
       }
-      System.nanoTime() < until && Corners(vs, linear).exists { all =>
+      left >= 0 && System.nanoTime() < until && Corners(vs, linear).exists { all =>
         among(all.filter(m => linear.forall(look.truth(_, m).contains(true)))) match
           case Some((n, m)) if top.forall(t => above(n, t._1)) =>
             vs.find(v => integers(v) && !m(v).whole) match
