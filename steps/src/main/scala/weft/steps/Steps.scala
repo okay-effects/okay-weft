@@ -373,20 +373,23 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
+    def against(e: Map[V, Rat]): Next =
+      // several things claimed at once: which of them is wrong
+      val look = Examples(st.variables, integers, st.definitions)
+      val parts = Statement.parts(f)
+      val wrong = parts.filter(look.truth(_, look.remainders(e)).contains(false))
+      val which =
+        if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
+      (Right(s), Verdict.NotSo(seen(e) + which))
     if whole.exists(_.concl == f) then next(whole.get)
-    else examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
-      case Some(e) =>
-        // several things claimed at once: which of them is wrong
-        val look = Examples(st.variables, integers, st.definitions)
-        val parts = Statement.parts(f)
-        val wrong = parts.filter(look.truth(_, look.remainders(e)).contains(false))
-        val which =
-          if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
-        (Right(s), Verdict.NotSo(seen(e) + which))
-      case None => judge.prove(f, known(s), 1).orElse(tree.prove(f, known(s)) match { case Tree.Found.Proved(t) => Some(t); case _ => None })
-          .orElse(judge.prove(f, known(s))).orElse(byRemainders(s, f)) match
-          case Some(t) => next(t)
-          case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
+    else tree.prove(f, known(s)) match
+      case Tree.Found.Proved(t) => next(t)
+      case Tree.Found.Against(e) => against(e)
+      case Tree.Found.Open => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
+          case Some(e) => against(e)
+          case None => judge.prove(f, known(s)).orElse(byRemainders(s, f)) match
+              case Some(t) => next(t)
+              case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   /** of a remainder of a product (`(a*b + a^2) mod 9`): gone through by the remainders of its unknowns, in each of
    * which it is a number; the kernel joins the cases. Each is proved from the few facts it is about */

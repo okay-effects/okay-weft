@@ -91,6 +91,20 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     try Search(System.nanoTime() + 1_000_000_000L).solved(t)
     catch case _: Late => None
 
+  /** `known` contradict each other by the numbers alone: no case is opened */
+  def arithmetic(known: List[Thm]): Option[Thm] =
+    try Search(System.nanoTime() + 2_000_000_000L).arithmetic(known)
+    catch case _: Late => None
+
+  /** `goal`, where supposing `not(goal)` came to a contradiction */
+  def absurd(goal: Formula, no: Thm): Thm =
+    val denied = Statement.not(goal)
+    if !no.hyps.contains(denied) then into(no, goal)
+    else
+      val rewritten = if denied == Not(goal) then assume(denied)
+      else prove(denied, List(assume(Not(goal)))).getOrElse(throw Refused(s"a negation not rewritten: $goal"))
+      get(Rule.OrE(lemmas.excludedMiddle(goal), assume(goal), into(cut(no, rewritten, False), goal)))
+
   /** conjunctions and negations taken apart */
   def opened(t: Thm): List[Thm] = t.concl match
     case And(_, _) => opened(get(Rule.AndE1(t))) ++ opened(get(Rule.AndE2(t)))
@@ -150,6 +164,15 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
         products.sortBy(_.concl.free.size).iterator
           .map(p => refuted(p :: linear.filter(_.concl.free.subsetOf(p.concl.free)))).collectFirst { case Some(t) => t }
       )
+
+    def arithmetic(known: List[Thm]): Option[Thm] =
+      val (products, linear) = comparisons(known).partition(nonlinear)
+      linear.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap(sort =>
+        rational(linear, sort).orElse(if sort == Sort.Int then plan2(Omega.refute(Nil, linear, 60)) else None)
+      ).orElse(
+        products.sortBy(_.concl.free.size).iterator
+          .flatMap(p => refuted(p :: linear.filter(_.concl.free.subsetOf(p.concl.free)))).nextOption()
+      ).orElse(signed(known))
 
     /** the squares spoken of are not negative: with them, each product of unknowns taken for an unknown of its own */
     private def signed(known: List[Thm]): Option[Thm] =
