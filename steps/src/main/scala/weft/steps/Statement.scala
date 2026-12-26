@@ -154,19 +154,26 @@ final class Statement(val names: List[String], val sort: Sort):
 
     def sum(): E =
       var a = product()
+      val whole = !modded
       while peek == "+" || peek == "-" do
         val o = take()
-        a = join(a, product())(if o == "+" then add else sub)
+        val b = product()
+        // read either way by those who write it: n^2 + (3*n mod 4), (n^2 + 3*n) mod 4
+        if modded && whole then fail("what is the remainder of? Put it in brackets: (a + b) mod m, or a + (b mod m)")
+        a = join(a, b)(if o == "+" then add else sub)
       a
+    /** the product read last ended in a remainder, outside brackets */
+    private var modded = false
     private def product(): E =
       var a = power()
+      modded = false
       while true do
         if skip("*") then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) }
         else if skip("/") then
           val b = power()
           val n = number(b).filter(_ != 0).getOrElse(fail("a division by an unknown: multiply it out"))
           a = E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs)
-        else if skip("mod") || skip("%") then a = E(mod(a, power()).rest)
+        else if skip("mod") || skip("%") then { a = E(mod(a, power()).rest); modded = true }
         else if startsFactor(peek) then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) } // 2x, 3(a + b)
         else return a
       a
@@ -254,6 +261,11 @@ object Statement:
         case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood")
     // "n is even", "n is an integer"
     out.result().filterNot(Set("is", "an"))
+
+  /** "for all x and y" said of a statement about any numbers says nothing more */
+  def unquantified(text: String): String =
+    text.trim.replaceFirst(raw"(?i)^for (?:all|any|every|each)\b[^,:]*[,:]\s*", "")
+      .replaceFirst(raw"(?i),?\s+(?:is )?(?:always (?:true )?)?for (?:all|any|every|each)\b[^=<>|]*$$", "")
 
   /** the negation, pushed down: of `≤` it is `<` the other way */
   def not(f: Formula): Formula = f match

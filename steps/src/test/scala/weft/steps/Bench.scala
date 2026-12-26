@@ -237,7 +237,7 @@ object Bench:
     case Outcome.No(_) => Some(Set(List(0)))
     case Outcome.Solved(a, es, _, _) => Some(ask match
         case Ask.Find(names) => es.map(e =>
-            val at = e.split(", ").map(_.split(" = ")).map(p => p(0) -> p(1).toInt).toMap
+            val at = e.split(", ").map(_.split(" = ")).filter(_.length == 2).map(p => p(0) -> p(1).toInt).toMap
             names.map(at)
           ).toSet
         case _ => Set(List(raw"-?\d+".r.findAllIn(a.replaceAll(raw"^(-?\d+) <= .*", "$1")).toList.last.toInt)))

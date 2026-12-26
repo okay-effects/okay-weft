@@ -128,6 +128,21 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
           .map(p => refuted(p :: linear.filter(_.concl.free.subsetOf(p.concl.free)))).collectFirst { case Some(t) => t }
       )
 
+    /** the squares spoken of are not negative: with them, each product of unknowns taken for an unknown of its own */
+    private def signed(known: List[Thm]): Option[Thm] =
+      val all = comparisons(known)
+      if !all.exists(nonlinear) then None
+      else
+        val bases = known.flatMap(t => Judge.squares(t.concl)).distinct.take(12)
+        all.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3).flatMap(sort =>
+          rational(all ++ bases.flatMap(square), sort).orElse(
+            if sort == Sort.Int then plan2(Omega.refute(Nil, all, 800)) else None))
+    private def square(t: Term): Option[Thm] =
+      val int = Linear.comparison(Eq(t, t)).exists(_._3 == Sort.Int)
+      val zero: Term = if int then I(0) else D(0)
+      val goal = Le(zero, Term.Ap(if int then Fns.mul else Fns.dmul, List(t, t)))
+      either(Le(zero, t), a => direct(goal, List(a)), b => direct(goal, List(b)))
+
     /** all of them together, where no case is left to open */
     private def together(known: List[Thm]): Option[Thm] = refuted(comparisons(known))
 
@@ -181,7 +196,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
             case _ => None
         )))
         .orElse(numbers(open))
-        .orElse { val put = substituted(open); (if put eq open then None else numbers(put)).orElse(split(put)) }
+        .orElse(signed(open))
+        .orElse {
+          val puts = openings(open).map(substituted)
+          puts.iterator.filterNot(_ eq open).flatMap(p => numbers(p).orElse(signed(p))).nextOption()
+            // several ways: chosen again in each case
+            .orElse(split(if puts.length > 1 then open else puts.head))
+        }
 
     /** conjunctions and negations taken apart */
     private def opened(t: Thm): List[Thm] = t.concl match
@@ -193,6 +214,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
         opened(na) ++ opened(nb)
       case True => Nil
       case _ => List(t)
+
+    /** an unknown of a product with several equations for it (its remainders by 7 and by 13): each put in first, once */
+    private def openings(open: List[Thm]): List[List[Thm]] =
+      val inside = open.filter(nonlinear).flatMap(_.concl.free).toSet
+      val ways = open.flatMap(t => solved(t).map(e => variable(e) -> t)).filter((v, _) => inside(v))
+        .groupBy(_._1).values.filter(_.length > 1).flatMap(_.map(_._2)).take(4).toList
+      if ways.isEmpty then List(open) else ways.map(t => t :: open.filterNot(_ eq t))
 
     /** `v = t` known: `v` replaced by `t` in the rest, so a product of unknowns becomes one of numbers. The same list
      * when there is nothing to put in */
@@ -323,6 +351,25 @@ object Judge:
 
   private def nonlinear(f: Formula): Boolean =
     Linear.comparison(f).exists(_._1.coeffs.keysIterator.exists(m => Linear.factors(m).length > 1))
+
+  /** the terms that are squared in it: as a factor written twice, or an unknown in a monomial */
+  private def squares(f: Formula): List[Term] =
+    def factors(t: Term): List[Term] = t match
+      case Term.Ap(fn, List(a, b)) if fn == Fns.mul || fn == Fns.dmul => factors(a) ++ factors(b)
+      case t => List(t)
+    def inside(t: Term): List[Term] = t match
+      case Term.Ap(_, List(a, b)) =>
+        val fs = factors(t)
+        fs.diff(fs.distinct).distinct ++ inside(a) ++ inside(b)
+      case _ => Nil
+    val written = f match
+      case Eq(a, b) => inside(a) ++ inside(b)
+      case Le(a, b) => inside(a) ++ inside(b)
+      case Lt(a, b) => inside(a) ++ inside(b)
+      case Not(g) => squares(g)
+      case _ => Nil
+    val monomials = Linear.comparison(f).toList.flatMap(_._1.coeffs.keys).map(Linear.factors)
+    (written ++ monomials.flatMap(m => m.diff(m.distinct))).filter(_.free.nonEmpty).distinct
 
   private val Powers = List(1, 4, 16, 64, 256, 1024).map(BigInt(_))
   private val Lows = List(BigInt(1), BigInt(0)) ++ Powers.map(-_)

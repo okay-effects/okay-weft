@@ -159,18 +159,17 @@ class StepsSuite extends munit.FunSuite:
     assert((System.nanoTime() - t0) / 1e9 < 15, "slow")
 
   test("a supposition that contradicts itself proves the opposite; a conclusion under it stays conditional"):
-    val t = task(ints("x", "y"), Ask.Prove("x <= 5"), "x + y = 10", "y >= 5")
-    val r = play(t, Move.Suppose("x > 5"), Move.Answer(""))
+    // asked for x: were it asked whether x <= 5, that would be seen before the first step
+    val t = task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10", "y >= 5")
+    val r = play(t, Move.Suppose("x > 5"))
     assert(verdicts(r)(0).toString.contains("so x <= 5"), verdicts(r)(0))
-    assert(r.outcome.isInstanceOf[Outcome.Yes])
+    assert(play(t.copy(ask = Ask.Prove("x <= 5"))).outcome.isInstanceOf[Outcome.Yes])
     val c = play(
-      task(ints("x", "y"), Ask.Prove("x > 3 -> y < 7"), "x + y = 10"),
+      task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"),
       Move.Suppose("x > 3"),
-      Move.Conclude("y < 7"),
-      Move.Answer("")
+      Move.Conclude("y < 7")
     )
     assert(verdicts(c)(1).toString.contains("so x <= 3 or y < 7"), verdicts(c)(1))
-    assert(c.outcome.isInstanceOf[Outcome.Yes], c)
 
   test("what only a branch knows is not known outside it"):
     val r = play(
@@ -309,6 +308,56 @@ class StepsSuite extends munit.FunSuite:
     def end(others: List[Given]) = play(t.copy(others = List(Reading.repaired(others, t))), Move.Answer("10")).outcome
     assert(end(List(slip)).isInstanceOf[Outcome.Solved])
     assert(end(List(slip, real)).isInstanceOf[Outcome.Unsettled], "the real doubt is kept")
+
+  private def reals(ns: String*) = ns.toList.map(Unknown(_, "", false))
+
+  test("a square is not negative: a form shown to be a sum of squares; one that is not is met by an example"):
+    // 5x^2 - 6xy + 3y^2 = 5(x - 3y/5)^2 + 6y^2/5
+    val t = task(reals("x", "y"), Ask.Decide("5*x*x + 3*y*y >= 6*x*y"))
+    val r = play(t, Move.Claim("5*(5*x*x + 3*y*y - 6*x*y) = (5*x - 3*y)*(5*x - 3*y) + 6*y*y"))
+    assert(r.outcome.isInstanceOf[Outcome.Yes], r)
+    assertEquals(play(t.copy(ask = Ask.Decide("5*x*x + y*y >= 5*x*y"))).outcome, Outcome.No("x = 1, y = 2"))
+    // nothing false of squares
+    val j = Judge(); val st = Statement(List("x", "y"), okay.proof.Sort.Dec)
+    for f <- List("x*x > 0", "x*x >= x", "x*x + y*y > x*y", "x*x*x >= 0", "x*x >= 1 or y*y >= 1") do
+      assertEquals(j.prove(st.read(f).toOption.get, Nil, 1), None, f)
+
+  test("the remainders of one unknown by two numbers; a case where what is asked is one value closes by itself"):
+    val t = task(ints("n", "r"), Ask.Find(List("r")), "n mod 11 = 3", "r = (n^2 + 4*n) mod 5")
+    val r = play(t, Move.Cases((0 to 4).map(k => s"n mod 5 = $k").mkString(" or ")))
+    val want = (0 to 54).filter(_ % 11 == 3).map(n => (n * n + 4 * n) % 5).toSet.map(k => s"r = $k")
+    r.outcome match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es.map(_.split(", ").last).toSet, want)
+      case o => fail(s"$o ${verdicts(r)}")
+
+  test("real numbers no fraction is: the answer is proved, and that there are such numbers is shown"):
+    val t = task(reals("a", "b", "s"), Ask.Find(List("s")), "a + b = 11", "a*b = 7", "s = a^3 + b^3")
+    val r = play(t, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 1100"))
+    r.outcome match
+      case Outcome.Solved(a, List(e), _, _) => assertEquals(a, "s = 1100"); assert(e.contains("a ≈ "), e)
+      case o => fail(s"$o ${verdicts(r)}")
+    // no real numbers: never said to be possible
+    val none = play(t.copy(givens = List("a + b = 2", "a*b = 7", "s = a^3 + b^3").map(g => Given(g, g))),
+      Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = -34"), Move.Answer("s = -34"))
+    assert(!none.outcome.isInstanceOf[Outcome.Solved], none.outcome)
+    // a condition the solution breaks, and one it keeps
+    def also(g: String) = play(t.copy(givens = t.givens :+ Given(g, g)), Move.Claim("s = 1100"),
+      Move.Answer("s = 1100")).outcome
+    assert(also("a > 0 and b > a").isInstanceOf[Outcome.Solved])
+    assert(!also("a > 11").isInstanceOf[Outcome.Solved])
+    // another reading under which there are none
+    val other = t.copy(others = List(t.givens :+ Given("", "a > 11")))
+    assert(play(other, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 1100")).outcome
+      .isInstanceOf[Outcome.Unsettled])
+
+  test("a remainder of a sum without brackets is asked about; 'for all' of a statement about any numbers is let be"):
+    val st = Statement(List("n"), okay.proof.Sort.Int)
+    assert(st.read("n^2 + 3*n mod 4 = 1").left.exists(_.contains("brackets")))
+    assert(st.read("(n^2 + 3*n) mod 4 = 1").isRight && st.read("n mod 4 + 1 = 2").isRight)
+    assert(st.read("1 + (n mod 4) = 2").isRight)
+    assertEquals(Statement.unquantified("3 | (n^3 - n) for all integers n"), "3 | (n^3 - n)")
+    assertEquals(Statement.unquantified("for all real x, x*x >= 0"), "x*x >= 0")
+    assertEquals(Statement.unquantified("x*x >= 0 is always true for any x"), "x*x >= 0")
 
   test("a condition quotes the prose; a number of the prose used nowhere is pointed at"):
     val prose = "Ann has 3 more coins than Bob. Together they have 21."

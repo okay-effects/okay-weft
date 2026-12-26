@@ -102,7 +102,9 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     val reply = ask(stepWords, drafted(draft) + viewed(view), moveShape, freely)
     val j = scala.util.Try(Json.fromText(reply)).getOrElse(Json.obj())
     def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
-    val says = s("says")
+    val says = view.task.ask match
+      case Ask.Prove(_) | Ask.Decide(_) => Statement.unquantified(s("says"))
+      case _ => s("says")
     val move = s("do") match
       case "claim" => Move.Claim(says)
       case "cases" => Move.Cases(says)
@@ -119,7 +121,8 @@ object Model:
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->". Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...). No division by an unknown (multiply it out), no other functions, no words, no
-new names: not "n = 7*k + 2 for some k" but n mod 7 = 2."""
+new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a sum in brackets: (n^2 + 3*n) mod 7 = 2. A
+statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
@@ -130,7 +133,8 @@ new names: not "n = 7*k + 2 for some k" but n mod 7 = 2."""
   digit is not 0, "different" numbers differ. Say nothing the text does not say or imply. A quote whose
   condition another one already has gets an empty statement. No remarks in a statement. An order the words give (the
   largest, the middle one, the smallest) is a condition: a < b and b < c.
-- ask: "find" (says: only the names asked, separated by commas: a, b), "prove" or "decide" (says: the
+- ask: "find" (says: only the names asked, separated by commas: a, b; where an expression is asked about, give it a
+  name: an unknown s, a condition s = a^3 + b^3, find s), "prove" or "decide" (says: the
   statement; decide: a yes-or-no question), "max" or "min" (says: the expression).
 $language"""
 
@@ -139,7 +143,7 @@ $language"""
 known fact only if it is proved from what is known.
 Reply with "why" (one or two sentences: what you see and what you try), "do" and "says" (a statement):
 - claim: something that follows from the known facts. Small steps: the judge must find the proof.
-- cases: "a or b or c", which must cover everything. Each case is then its own branch; one that contradicts itself is
+- cases: "a or b or c", which must cover everything. A case where what is asked is proved closes by itself. Each case is then its own branch; one that contradicts itself is
   closed by the judge.
 - suppose: something to see where it leads; a contradiction proves its opposite.
 - conclude: what the open branch comes to; "a contradiction" if it is impossible. A case that leaves one value for
@@ -155,6 +159,8 @@ example against it has a greater value: claim that one next. When the claim is p
 the same with >=.
 "does not follow" comes with an example that fits everything known: look at it. "not proved" means: take a smaller step.
 Never repeat a step that was refused.
+Something always at least 0: write it as a sum of squares and claim that equation, denominators multiplied out; the
+judge knows that a square is not negative. Something about a remainder: cases by the unknown's remainders.
 $language"""
 
   private val draftWords =
@@ -191,6 +197,7 @@ smallest value: the example that reaches it, and why nothing is better."""
       j.field(k).collect { case Json.Arr(xs) => xs.toList }.getOrElse(sys.error(s"no \"$k\""))
     val a = j.field("ask").getOrElse(sys.error("no \"ask\""))
     val says = s(a, "says")
+    val any = Statement.unquantified(says)
     Task(
       text,
       l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")),
@@ -198,8 +205,8 @@ smallest value: the example that reaches it, and why nothing is better."""
       l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty),
       s(a, "kind") match
         case "find" => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
-        case "prove" => Ask.Prove(says)
-        case "decide" => Ask.Decide(says)
+        case "prove" => Ask.Prove(any)
+        case "decide" => Ask.Decide(any)
         case "max" => Ask.Max(says)
         case _ => Ask.Min(says)
     )

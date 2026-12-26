@@ -115,7 +115,10 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
         used.find(f => judge.prove(f, known).isEmpty).map(show).orElse(other.collectFirst {
           case (says, f) if shown.exists(m => examples(f :: pinned(m) ++ definitions).isEmpty) => says
-        })
+        }).orElse(
+          if roots && Real(st.variables).solutions(other.map(_._2) ++ definitions).isEmpty then other.headOption.map(_._1)
+          else None
+        )
       }.nextOption()
     (end match
       case Outcome.Solved(_, _, _, t) => hangs(Some(t))
@@ -262,7 +265,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           )
         }
       case Move.Conclude(t) => s.frames.head.kind match
-          case Kind.Root => (Right(s), Verdict.Unfit("no branch is open: claim it, or answer"))
+          case Kind.Root => step(s, Move.Claim(t))
           case _ if st.read(t).isLeft && t.toLowerCase.matches("(?s).*(impossible|contradict).*") =>
             proved(s, False)(ended(s, _, Verdict.Proved("a contradiction")))
           case _ => read(t)(f => proved(s, f)(t => ended(s, t, Verdict.Proved(show(f)))))
@@ -337,12 +340,22 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def answered(s: State): Option[Outcome] =
     val root = s.copy(frames = s.frames.takeRight(1))
     val whole = asked match
+      // a statement: each time something new is known of the whole task, whether it follows now
+      case Right(Goal.Statement(g, open)) if root.frames.last.facts.length != asOf =>
+        val first = asOf < 0
+        asOf = root.frames.last.facts.length
+        val against = if first && open then examples(Statement.not(g) :: conditions.map(_._2) ++ definitions).headOption
+        else None
+        against.foreach(e => shown = List(e))
+        return against.map(e => Outcome.No(show(e))).orElse(judge.prove(g, known(root), 2).map(Outcome.Yes(_)))
       case Right(Goal.Values(vs)) =>
         root.frames.last.facts.take(3).map(_.thm.concl)
           .filter(f => Statement.options(f).forall(o => gives(vs, o) && valued(vs, o))).map(show)
       case Right(_: Goal.Bound) => s.best.map(_._1).filter(unbeaten(s, _)).map(_.toString).toList
       case _ => Nil
     whole.iterator.flatMap(answer(root, _)._1.left.toOption).nextOption()
+
+  private var asOf = -1
 
   /** the number itself: `x = 3`, where `x + 1 = 4` is a condition as good, and no answer to stop at */
   private def valued(vs: List[V], o: Formula): Boolean = vs.forall(v =>
@@ -371,8 +384,20 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case (_: Kind.Case, Right(Goal.Values(vs))) if vs.forall(m(_).whole) =>
             val f = vs.map(x => Eq(x, literal(x, m(x).n))).reduceRight[Formula](And(_, _))
             judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
-          case _ => noBetter(s, known_, v)
-      case _ => noBetter(s, known_, v)
+          case _ => settledCase(s, known_, v)
+      case ms => (s.frames.head.kind, asked) match
+          // examples without end, and what is asked the same in all of them
+          case (_: Kind.Case, Right(Goal.Values(vs)))
+              if vs.forall(v => ms.map(_(v)).distinct.length == 1 && ms.head(v).whole) =>
+            val f = vs.map(x => Eq(x, literal(x, ms.head(x).n))).reduceRight[Formula](And(_, _))
+            if examples(Statement.not(f) :: known_.map(_.concl)).nonEmpty then (Right(s), v)
+            else judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+          case _ => settledCase(s, known_, v)
+  /** a case where what is asked is so already, or where nothing better is: done */
+  private def settledCase(s: State, known_ : List[Thm], v: Verdict): Next = (s.frames.head.kind, asked) match
+    case (_: Kind.Case, Right(Goal.Statement(g, _))) =>
+      judge.prove(g, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+    case _ => noBetter(s, known_, v)
   private def noBetter(s: State, known_ : List[Thm], v: Verdict): Next =
     (s.frames.head.kind, asked, s.best) match
       case (_: Kind.Case, Right(g: Goal.Bound), Some((n, _))) if !unbeaten(s, n) =>
@@ -484,9 +509,13 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
             else
               proved(s, f) { t =>
                 val es = options.map(o => o -> examples(o :: givens ++ definitions).headOption)
+                val real = if integers.isEmpty && es.exists(_._2.isEmpty) then reals(options) else None
                 def impossible(o: Formula) =
                   judge.prove(False, judge.assume(o) :: (givens ++ definitions).map(judge.assume)).isDefined
-                es.collect { case (o, None) => o } match
+                if real.nonEmpty then
+                  roots = true
+                  (Left(Outcome.Solved(show(f), real.get, rests(t), t)), Verdict.Proved(show(f)))
+                else es.collect { case (o, None) => o } match
                   case out if out.nonEmpty && out.forall(impossible) => bad(
                       "nothing else is possible, but these are not possible either: " +
                         s"${out.map(show).mkString("; ")}. Leave them out and answer the rest"
@@ -510,6 +539,24 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
                 case None =>
                   (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?"))
             }
+
+  /** each option shown possible by real numbers no fraction is: a solution of the conditions, which is one of the
+   * options (that is proved) and cannot be another */
+  private def reals(options: List[Formula]): Option[List[String]] =
+    val found = Real(st.variables).solutions(conditions.map(_._2) ++ definitions)
+    val whose = found.flatMap(m =>
+      options.filter(Real.truth(_, m) != Some(false)) match
+        case List(o) => Some(o -> m)
+        case _ => None)
+    Option.when(options.forall(o => whose.exists(_._1 == o)))(options.map { o =>
+      val m = whose.find(_._1 == o).get._2
+      val said = Statement.parts(o).collect { case Eq(v: V, _) => v }
+      (Statement.parts(o).map(show) ++ st.variables.filterNot(said.contains).map(v => s"${v.name} ≈ ${m(v).about}"))
+        .mkString(", ")
+    })
+
+  /** the end was shown possible by such numbers */
+  private var roots = false
 
   /** the bound an answer states, however its number is written: "14", "x + y = 14" */
   private def bound(g: Goal.Bound, text: String): Either[String, Formula] =
