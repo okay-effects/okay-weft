@@ -174,7 +174,9 @@ divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...), abs(a - b). Say in these words what they are for: between(b, a, c) (b is
 between a and c; "not between": not between(b, a, c)), distinct(a, b, c), exactly 2 of (p, q, r), at least 1 of (p, q),
-at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q). No division by an unknown (multiply it
+at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q); moved(b/2 + 1, b -> b1, a -> a1) (b gives a
+that much: what b has before -> after, then a); groups(p, q, r; one, two, three) (groups of p, q and r members that may
+overlap; one, two, three: how many are in exactly 1, 2, 3 of them). No division by an unknown (multiply it
 out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a
 sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without
 "for all": x*x + y*y >= 2*x*y."""

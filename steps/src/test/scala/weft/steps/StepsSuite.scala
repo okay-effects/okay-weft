@@ -662,6 +662,39 @@ class StepsSuite extends munit.FunSuite:
     assert(Worlds.of(Task("", ints("a", "b"), List(zeros, b), Ask.Find(Nil)), b)
       .exists(w => w.holds && w.values.forall(_._2 == Rat(0))))
 
+  test("what leaves one comes to the other: the amount said once"):
+    val st = Statement(List("a", "a1", "b", "b1"), Sort.Int)
+    def read(s: String) = st.read(s).fold(sys.error, identity)
+    val f = read("moved(b/2 + 1, b -> b1, a -> a1)")
+    val look = Examples(st.variables, st.variables.toSet)
+    for b <- 0 to 9; b1 <- -1 to 5; a1 <- 3 to 12 do
+      val m = st.variables.zip(List(5, a1, b, b1).map(Rat(_))).toMap
+      assertEquals(look.truth(f, m), Some(b % 2 == 0 && b1 == b - b / 2 - 1 && a1 == 5 + b / 2 + 1), s"$b $b1 $a1")
+    assert(st.read("moved(b/2, b1, a1)").left.exists(_.contains("before -> after")))
+    assertEquals(read("(a = 1) <-> (b = 2)"), read("a = 1 <-> b = 2"))
+    assertEquals(read("a + b is divisible by 3"), read("3 | (a + b)"))
+
+  test("groups that overlap: possible just when somebody can be put into them so"):
+    val names = List("p", "q", "r", "one", "two", "three")
+    val st = Statement(names, Sort.Int)
+    val f = st.read("groups(p, q, r; one, two, three)").fold(sys.error, identity)
+    val look = Examples(st.variables, st.variables.toSet)
+    // by hand: how many are in each of the seven parts
+    val parts = (1 to 7).toList
+    def all(n: Int, of: List[Int]): List[Map[Int, Int]] = of match
+      case Nil => List(Map.empty)
+      case x :: rest => (0 to n).toList.flatMap(k => all(n - k, rest).map(_ + (x -> k)))
+    val real = all(4, parts).map(m =>
+      List(1, 2, 4).map(b => parts.filter(x => (x & b) != 0).map(m).sum) ++
+        (1 to 3).map(k => parts.filter(x => Integer.bitCount(x) == k).map(m).sum)).toSet
+    var so = 0
+    for p <- 0 to 4; q <- 0 to 4; r <- 0 to 4; one <- -1 to 4; two <- 0 to 4; three <- 0 to 4; if one + two + three <= 4 do
+      val v = List(p, q, r, one, two, three)
+      val said = look.truth(f, st.variables.zip(v.map(Rat(_))).toMap).contains(true)
+      if said then so += 1
+      assertEquals(said, real(v), v.toString)
+    assertEquals(so, real.size)
+
   test("conditions of the same words are tested as one, within what each unknown can be"):
     val t = Task("", ints("p", "a", "b", "k"), List(Given("21 speak Polish", "p = 21"), Given("Ann lies", "a = b"),
       Given("each 0 or 1", "k = 0 or k = 1"), Given("21 speak Polish.", "p = a + b"), Given("at most Ann", "k <= a")),

@@ -13,7 +13,8 @@ import okay.proof.Term.{Ap, D, I, V}
  * nothing about the task.
  *
  * NOTIONS, so that a formula is written here once and not by who reads the task: `between(b, a, c)`, `distinct(a, b,
- * c)`, `exactly 2 of (p, q, r)` (`at least`, `at most`), `p <-> q` */
+ * c)`, `exactly 2 of (p, q, r)` (`at least`, `at most`), `p <-> q`, `moved(x, a -> a1, b -> b1)` (x goes from a to
+ * b), `groups(p, q, r; one, two, three)` (the sizes of groups, and how many are in exactly 1, 2, 3 of them) */
 final class Statement(val names: List[String], val sort: Sort):
   import Statement.*
 
@@ -188,6 +189,12 @@ final class Statement(val names: List[String], val sort: Sort):
         }.toList match
           case Nil => fail("distinct takes two or more")
           case ps => ps.reduceRight(And(_, _))
+      else if notion("moved") then
+        i += 1
+        moved()
+      else if notion("groups") then
+        i += 1
+        groups()
       else if notion("exactly") then
         i += 1
         val (k, ps) = many()
@@ -213,13 +220,59 @@ final class Statement(val names: List[String], val sort: Sort):
           i = at
           try comparison() catch case outer: Unreadable => throw (if far > i then inner else outer)
       else comparison()
-    private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->")(t)
+    private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->", "<->")(t)
+
+    private def equal(a: E, b: E): Formula =
+      val e = join(a, b)((x, _) => x)
+      Eq(a.over(e.den), b.over(e.den))
+
+    /** WHAT LEAVES ONE COMES TO THE OTHER: the amount is said once, so it cannot be another on the way */
+    private def moved(): Formula =
+      def form = "moved takes the amount, who gives and who gets, each before -> after: moved(x, a -> a1, b -> b1)"
+      def side(): (E, E) =
+        if !skip(",") then fail(form)
+        val before = sum()
+        if !skip("->") then fail(form)
+        (before, sum())
+      need("(")
+      val amount = sum()
+      val (from, left) = side()
+      val (to, more) = side()
+      if !skip(")") then fail(form)
+      And(equal(left, join(from, amount)(sub)), equal(more, join(to, amount)(add)))
+
+    /** GROUPS THAT OVERLAP: their sizes, and how many are in exactly one of them, exactly two, … Such groups exist just
+     * when the memberships add up, and no k groups together have more members than there are places for: who is in j
+     * groups takes at most min(j, k) of the places (Gale and Ryser). So no part of them needs a name */
+    private def groups(): Formula =
+      def form = "groups takes the sizes, then how many are in exactly 1, 2, ... of them: groups(p, q; one, two)"
+      def list(): List[E] =
+        var es = List(sum())
+        while skip(",") do es ::= sum()
+        es.reverse
+      need("(")
+      val sizes = list()
+      if !skip(";") then fail(form)
+      val exactly = list()
+      if !skip(")") || sizes.length != exactly.length || sizes.length < 2 then fail(form)
+      if sizes.length > 5 then fail("more than 5 groups")
+      def total(es: List[E]) = es.reduceLeft((a, b) => join(a, b)(add))
+      def places(k: Int) = total(exactly.zipWithIndex.map((e, j) => E(mul(lit((j + 1).min(k)), e.num), e.den)))
+      def atMost(a: E, b: E) =
+        val e = join(a, b)((x, _) => x)
+        Le(a.over(e.den), b.over(e.den))
+      (equal(total(sizes), places(sizes.length)) :: exactly.map(atMost(E(lit(0)), _)) :::
+        (1 until sizes.length).toList.flatMap(k => sizes.combinations(k).map(s => atMost(total(s), places(k)))))
+        .reduceRight(And(_, _))
 
     private def comparison(): Formula =
       val first = sum()
       if skip("|") then
         val m = mod(sum(), first)
         return Eq(m.rest, lit(0))
+      if skip("divisible") then
+        need("by")
+        return Eq(mod(first, sum()).rest, lit(0))
       if skip("integer") then
         // "n is an integer": nothing new where the unknowns are integers; elsewhere it cannot be said
         // (c/2 is one says that c is even)
