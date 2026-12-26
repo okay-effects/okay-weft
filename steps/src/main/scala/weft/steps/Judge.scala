@@ -344,6 +344,9 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
       )
 
 object Judge:
+  /** two unknowns multiplied, or one by itself */
+  def product(t: Term): Boolean = 
+    nonlinear(Eq(t, if t.free.exists(_.sort == Sort.Dec) then D(0) else I(0)))
   private def branching(f: Formula): Boolean = f match
     case Or(_, _) | Not(And(_, _)) => true
     case And(a, b) => branching(a) || branching(b)

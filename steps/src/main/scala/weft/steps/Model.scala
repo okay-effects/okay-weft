@@ -159,9 +159,9 @@ object Model:
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
-a number, max(a, b, ...), min(a, b, ...). No division by an unknown (multiply it out), no other functions, no words, no
-new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a sum in brackets: (n^2 + 3*n) mod 7 = 2. A
-statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
+a number, max(a, b, ...), min(a, b, ...), abs(a - b). No division by an unknown (multiply it
+out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a
+sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
@@ -240,7 +240,8 @@ smallest value: the example that reaches it, and why nothing is better."""
     val says = s(a, "says")
     val any = Statement.unquantified(says)
     // an empty statement: the quote's condition is in another one
-    val givens = l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty)
+    val givens = l("givens").map(g => Given(s(g, "quote"), s(g, "says")))
+      .filterNot(_.says.matches("(?i)\\(?(empty|none)?\\)?"))
     Task(
       text,
       Reading.whole(l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")), givens),

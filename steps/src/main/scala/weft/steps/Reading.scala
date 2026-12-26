@@ -44,10 +44,31 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
+
+  private val times = raw"(\d+) times".r
+  /** "plus 1 times the square" read as `+ 1 + a^2`: a number that multiplies is added */
+  private def added(t: Task): List[String] = t.givens.flatMap { g =>
+    times.findAllMatchIn(g.quote).map(_.group(1)).toList.distinct.filter { k =>
+      val alone = raw"(?<![*/\d.^(]\s?|mod\s)\b$k\b(?!\s*[*/(\d.^]|\s*[a-zA-Z])"
+      // on its own beside a "+", and nowhere a factor
+      s"\\+\\s*$alone|$alone\\s*\\+".r.findFirstIn(g.says).isDefined &&
+      s"\\b$k\\s*[*(a-zA-Z]|\\*\\s*$k\\b".r.findFirstIn(g.says).isEmpty
+    }.map(k => s"\"${g.quote}\" multiplies by $k (\"$k times ...\"), and \"${g.says}\" adds $k: is that what it says?")
+  }
+
+  /** a condition that holds whatever the numbers are says nothing of the task: "a - b = 2 -> a = b + 2" */
+  private def empty(t: Task): List[String] =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    val judge = Judge()
+    t.givens.filter { g =>
+      g.says.contains("->") && st.read(g.says).exists(f =>
+        judge.prove(f, st.definitions.flatMap(_.says).map(judge.assume), 1).isDefined)
+    }.map(g =>
+      s"\"${g.says}\" is so whatever the numbers are, so it says nothing: what does \"${g.quote}\" say of them?")
 
   /** `v`, or (its fraction cleared) a number of it */
   private def is(t: Term, v: V): Boolean = t match

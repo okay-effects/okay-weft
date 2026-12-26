@@ -472,6 +472,28 @@ class StepsSuite extends munit.FunSuite:
     val once = Task("", ints("a", "r"), List(Given("plus 1 times the square", "r = a^2")), Ask.Find(List("r")))
     assertEquals(Reading.doubts(once), Nil)
 
+  test("|a - b| is said; a factor added, and a condition that says nothing, are asked about"):
+    val st = Statement(List("a", "b"), Sort.Int)
+    assertEquals(st.read("|a - b| = 2"), st.read("abs(a - b) = 2"))
+    assertEquals(st.read("3 | a and 5 | b"), st.read("a mod 3 = 0 and b mod 5 = 0"))
+    val far = task(ints("a", "b"), Ask.Find(List("a", "b")), "|a - b| = 2 and a + b = 10 and a < b")
+    assertEquals(play(far, Move.Claim("a = 4 and b = 6")).outcome.getClass, classOf[Outcome.Solved])
+    def doubts(quote: String, says: String) =
+      Reading.doubts(Task("", ints("a", "b", "r"), List(Given(quote, says)), Ask.Find(List("a", "b", "r")))).length
+    val plus = "The product plus 1 times the square of the first is divided by 8"
+    assertEquals(doubts(plus, "r = (a*b + 1 + a^2) mod 8"), 1)
+    assertEquals(doubts(plus, "r = (a*b + a^2) mod 8"), 0)
+    assertEquals(doubts(plus, "r = (a*b + 1*a^2) mod 8"), 0)
+    assertEquals(doubts("is 3 times the other and 3 more", "a = 3*b + 3"), 0)
+    assertEquals(doubts("one between them", "(a - b = 2 -> b = a - 2) and (b - a = 2 -> a = b - 2)"), 1)
+    assertEquals(doubts("with tea, salt", "a > 0 -> b >= 2"), 0)
+
+  test("a remainder of a product: by the remainders of its unknowns"):
+    val t = task(ints("a", "b", "r"), Ask.Find(List("r")), "a mod 11 = 3", "b mod 12 = 6", "r = (a*b + a^2) mod 9")
+    play(t, Move.Claim("r = 0 or r = 1 or r = 4 or r = 7")).outcome match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es.length, 4)
+      case o => fail(o.toString)
+
   test("money made of whole chests is whole; a half is not"):
     val us = List(Unknown("t", "", true), Unknown("e", "", false), Unknown("h", "", false))
     val gs = List("e = 23*t + 4", "h = t/2").map(Given("", _))

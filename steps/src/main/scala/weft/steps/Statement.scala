@@ -42,7 +42,7 @@ final class Statement(val names: List[String], val sort: Sort):
     val list = s"$name(?:\\s*(?:,\\s*and|,|and)\\s+$name)*"
     val words = (s"($list)\\s+(?:is|are)\\s+(?:both\\s+|all\\s+|an?\\s+)?" +
       raw"(positive|non-?negative|different|distinct)?\s*(integers?|whole numbers?)?(?=\s*(?:$$|[).,;]|and\b|or\b))").r
-    words.replaceAllIn(text, m =>
+    words.replaceAllIn(bars.replaceAllIn(text, "abs($1)"), m =>
       val ns = name.r.findAllIn(m.group(1)).toList
       val sign = Option(m.group(2)).toList.flatMap {
         case "positive" => ns.map(n => s"$n > 0")
@@ -229,6 +229,10 @@ final class Statement(val names: List[String], val sort: Sort):
           while skip(",") do of ::= sum()
           need(")")
           E(pick(of.reverse, t == "max").value)
+        else if t == "abs" && skip("(") then
+          val e = sum()
+          need(")")
+          E(pick(List(E(e.num), E(sub(lit(0), e.num))), most = true).value, e.den)
         else if t == "" then fail("it ends too early")
         else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")})")
 
@@ -253,6 +257,9 @@ object Statement:
   private final class Unreadable(why: String) extends RuntimeException(why, null, false, false)
   private def fail(why: String): Nothing = throw Unreadable(why)
   private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
+
+  /** `|x - y|`: bars in a pair, the first where a number begins; `3 | n` has one */
+  private val bars = raw"(?<=^|[-+*(=<>;,]|and|or|not)\s*\|([^|=<>]+)\|".r
 
   private val token =
     raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,;|≤≥≠·×−∧∨¬→∣])".r

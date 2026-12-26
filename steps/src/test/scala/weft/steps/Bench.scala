@@ -254,7 +254,9 @@ object Bench:
     val reply =
       Main.alone(url, name, tokens)(c.text + (if yesNo then " (For yes answer the number 1, for no 0.)" else ""))
     println(reply.takeRight(400))
-    Main.answers(reply).orElse(elsewhere(reply))
+    Main.answers(reply.replaceAll(raw"\bANS\w*S:", "ANSWERS:")).orElse(elsewhere(reply))
+      // a fraction where whole numbers are asked for is an answer, and a wrong one
+      .map(_.replaceAll(raw"-?\d+\s*/\s*\d+", "-999999"))
       .flatMap(a => scala.util.Try(Json.fromText(a)).toOption).collect { case Json.Arr(xs) =>
         // one number asked: [18] is what [[18]] is
         xs.collect {
@@ -262,6 +264,10 @@ object Bench:
           case Json.Num(n) => List(n.toInt)
         }.toSet
       }.map(said =>
+        // several numbers asked, one answer, written without the inner brackets: [34, 135, 145]
+        val flat = Main.answers(reply).map(raw"-?\d+".r.findAllIn(_).map(_.toInt).toList).getOrElse(Nil)
+        if said.forall(_.length == 1) && c.answers().exists(a => a.length > 1 && a.length == flat.length) then Set(flat)
+        else
         // and so is [[230, 734]], for [[230], [734]]
         if c.answers().exists(_.length == 1) then said.flatMap(_.map(List(_))) else said
       )

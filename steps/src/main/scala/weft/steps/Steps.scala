@@ -371,9 +371,45 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val which =
           if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
         (Right(s), Verdict.NotSo(seen(e) + which))
-      case None => judge.prove(f, known(s)) match
+      case None => judge.prove(f, known(s)).orElse(byRemainders(s, f)) match
           case Some(t) => next(t)
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
+
+  /** of a remainder of a product (`(a*b + a^2) mod 9`): gone through by the remainders of its unknowns, in each of
+   * which it is a number; the kernel joins the cases. Each is proved from the few facts it is about */
+  private def byRemainders(s: State, f: Formula): Option[Thm] =
+    val until = System.nanoTime() + 15_000_000_000L
+    st.definitions.collectFirst {
+      case m: Statement.Mod if Judge.product(m.of) && m.of.free.size <= 2 && m.by.pow(m.of.free.size) <= 400 &&
+          m.of.free.forall(v => integers(v) && st.variables.contains(v)) => m
+    }.flatMap { m =>
+      val xs = m.of.free.toList
+      /** the unknown's remainders, one of which it has; and of each whether the conditions rule it out */
+      val ways = xs.flatMap { x =>
+        st.read((0 until m.by.toInt).map(i => s"${x.name} mod ${m.by} = $i").mkString(" or ")).toOption.flatMap { w =>
+          // the names made for its other remainders speak of it too
+          val names = st.definitions.collect { case d: Statement.Mod if d.of.free == Set(x) => Set(d.times, d.rest) }
+            .foldLeft(Set(x))(_ ++ _)
+          val about = known(s).filter(t => t.concl.free.nonEmpty && t.concl.free.subsetOf(names))
+          val look = Examples(st.variables, integers, st.definitions, budget = 20_000)
+          judge.prove(w, about, 2).map(_ -> Statement.options(w).map { o =>
+            val here = judge.assume(o) :: about
+            o -> (if look.find(here.map(_.concl)).nonEmpty then None else judge.contradiction(here))
+          })
+        }
+      }
+      val from = known(s).filter(t => (t.concl.free & xs.toSet).isEmpty) ++
+        (m :: st.definitions.collect { case d: Statement.Mod if d.by == m.by && xs.contains(d.of) => d })
+          .flatMap(_.says).map(judge.assume)
+      def go(ways: List[(Thm, List[(Formula, Option[Thm])])], from: List[Thm]): Option[Thm] = ways match
+        case _ if System.nanoTime() > until => None
+        case Nil => judge.prove(f, from, 2)
+        case (t, options) :: rest =>
+          val ends = options.iterator.map((o, no) => no.orElse(go(rest, judge.assume(o) :: from)))
+            .takeWhile(_.isDefined).flatten.toList
+          Option.when(ends.length == options.length)(judge.merge(t, ends))
+      if ways.length < xs.length then None else go(ways, from)
+    }
 
   private def claim(s: State, f: Formula): Next =
     if known(s).exists(_.concl == f) then (
