@@ -126,6 +126,20 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
         if agreed then Nil else differ
     settled.copy(others = kept, asks = doubted)
 
+  /** A CONDITION'S WORDS judged in cases of numbers, the condition itself not shown: are they true there? None: the
+   * case does not say enough. (What the condition says of the same cases is `World.holds`) */
+  def judged(t: Task, at: Given, worlds: List[Worlds.World]): List[Option[Boolean]] =
+    val meant = t.unknowns.map(u => u.name -> u.meaning).toMap
+    val cases = worlds.zipWithIndex.map((w, i) =>
+      s"CASE ${i + 1}: ${w.values.map((n, x) => s"$n = $x").mkString(", ")}").mkString("\n")
+    val about = worlds.flatMap(_.values.map(_._1)).distinct.map(n => s"$n: ${meant.getOrElse(n, "")}").mkString("\n")
+    val reply = ask(caseWords, s"TASK:\n${t.text}\n\nNUMBERS\n$about\n\nTHE WORDS: \"${at.quote}\"\n\n$cases",
+      casesShape, 0)
+    val said = scala.util.Try(Json.fromText(reply)).toOption.flatMap(_.field("cases"))
+      .collect { case Json.Arr(xs) => xs.toList }.getOrElse(Nil)
+      .map(_.field("true").collect { case Json.Str("yes") => true; case Json.Str("no") => false })
+    said.padTo(worlds.length, None).take(worlds.length)
+
   /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
   def draft(t: Task): String =
     val d = think(draftWords, s"TASK:\n${t.text}\n\nThe task as conditions:\n${show(t)}").trim
@@ -159,7 +173,9 @@ object Model:
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
-a number, max(a, b, ...), min(a, b, ...), abs(a - b). No division by an unknown (multiply it
+a number, max(a, b, ...), min(a, b, ...), abs(a - b). Say in these words what they are for: between(b, a, c) (b is
+between a and c; "not between": not between(b, a, c)), distinct(a, b, c), exactly 2 of (p, q, r), at least 1 of (p, q),
+at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q). No division by an unknown (multiply it
 out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a
 sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without
 "for all": x*x + y*y >= 2*x*y."""
@@ -179,6 +195,17 @@ sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written
   "prove" or "decide" (says: the statement; decide: only where the text asks for yes or no; "what can it be" is find),
   "max" or "min" (says: the expression alone: 2*x + y).
 $language"""
+
+  private val caseWords =
+    """You are given a task, some words of it, and cases of numbers. Of each case say whether THE WORDS are true in it:
+"yes", "no", or "unknown" where they speak of a number the case does not give. Do NOT solve the task, and judge by these
+words alone: a case may break other words of the task, and is still "yes" if it does not break these. An integer may be
+negative where the words do not forbid it. First "seen": the words worked out with the case's numbers, very short
+("20 - 20/4 = 15, not 14"), then "true"."""
+  private val casesShape: Ty = Ty.Record(List("cases" -> Ty.Many(Ty.Record(List(
+    "seen" -> Ty.Text,
+    "true" -> Ty.Enum(List("yes", "no", "unknown"))
+  )))))
 
   private val stepWords =
     s"""You solve a task ONE SMALL STEP at a time. Nobody knows the answer. A judge checks each step: it becomes a

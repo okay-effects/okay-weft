@@ -272,12 +272,34 @@ object Bench:
         if c.answers().exists(_.length == 1) then said.flatMap(_.map(List(_))) else said
       )
 
+  /** THE MODEL AS A JUDGE OF CASES (`Worlds`): the readings that give the right answer, each condition's worlds put to
+   * the model. What it says otherwise there is a false alarm */
+  private def worlds(c: Case): Unit =
+    val tokens = AtomicInteger(0)
+    val model = Model(Main.chat(url, name, tokens))
+    val read = model.read(c.text)
+    val right = read.flatMap(t => Steps.of(t).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).map(given_(_, t.ask)))
+      .exists(_.contains(c.answers().toSet))
+    val before = tokens.get
+    val t0 = System.nanoTime()
+    println(s"=== ${c.name}\n${c.text}")
+    for t <- read; g <- t.givens do
+      val ws = Worlds.of(t, g)
+      if ws.nonEmpty then
+        val said = model.judged(t, g, ws)
+        val odd = ws.zip(said).filter((w, s) => s != Some(w.holds))
+        println(s"${if right then "RIGHT" else "OTHER"} ${c.name}: ${ws.length} worlds, unknown " +
+          s"${odd.count(_._2.isEmpty)}, otherwise ${odd.count(_._2.nonEmpty)}: ${g.says} <- \"${g.quote}\"")
+        odd.foreach((w, s) => println(s"    ${w.values.map((n, x) => s"$n = $x").mkString(", ")}: the condition " +
+          s"${w.holds}, the words ${s.fold("unknown")(_.toString)}"))
+    println(f"--- ${c.name}: ${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get - before} tokens")
+
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
     // reason: with a seed, tasks of `Reasoned`; harder: of `Harder`
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
-    val names = args.filterNot(a => Set("plain", "hard", "list", "reason", "harder")(a) || a.contains("=")).toSet
+    val names = args.filterNot(a => Set("plain", "hard", "list", "reason", "harder", "worlds")(a) || a.contains("=")).toSet
     var right, wrong, none, ownRight, ownWrong = 0
     val from = set("seed") match
       case Some(seed) =>
@@ -296,6 +318,7 @@ object Bench:
       val t0 = System.nanoTime()
       println(s"=== ${c.name}\n${c.text}")
       if args.contains("list") then println(want)
+      else if args.contains("worlds") then worlds(c)
       else
         val got: Either[String, Option[Set[List[Int]]]] =
           try

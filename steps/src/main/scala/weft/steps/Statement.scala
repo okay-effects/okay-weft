@@ -10,7 +10,10 @@ import okay.proof.Term.{Ap, D, I, V}
  *
  * `n mod 5` is two new names with their definition (`n = 5q + r`, `0 ≤ r < 5`), `max(a, b)` one (`a ≤ m`, `b ≤ m`,
  * `m = a or m = b`): `definitions`, hypotheses that say
- * nothing about the task */
+ * nothing about the task.
+ *
+ * NOTIONS, so that a formula is written here once and not by who reads the task: `between(b, a, c)`, `distinct(a, b,
+ * c)`, `exactly 2 of (p, q, r)` (`at least`, `at most`), `p <-> q` */
 final class Statement(val names: List[String], val sort: Sort):
   import Statement.*
 
@@ -110,7 +113,11 @@ final class Statement(val names: List[String], val sort: Sort):
       if skip(";") && peek != "" && peek != ")" then And(a, statement()) else a
     private def implication(): Formula =
       val a = or()
-      if skip("->") then
+      if skip("<->") then
+        val b = or()
+        if peek == "->" || peek == "<->" then fail("two arrows in one statement: put each in brackets")
+        And(Or(not(a), b), Or(not(b), a))
+      else if skip("->") then
         val b = or()
         if !skip("->") then Or(not(a), b)
         else
@@ -127,19 +134,72 @@ final class Statement(val names: List[String], val sort: Sort):
       if skip("or") then Or(a, or()) else a
     private def and(): Formula =
       val a = atom()
-      if skip("and") || skip(",") then
+      if skip("and") || !listed && skip(",") then
         val b = and()
         spoken += 1
         And(a, b)
       else { spoken = 1; a }
     /** how many statements the last "and" joined */
     private var spoken = 0
+    /** in a list the comma parts its items, and is no "and" */
+    private var listed = false
+    private def within[A](list: Boolean)(read: => A): A =
+      val was = listed
+      listed = list
+      try read finally listed = was
+    private def items[A](read: => A): List[A] =
+      need("(")
+      val all = within(true) {
+        var as = List(read)
+        while skip(",") || skip(";") do as ::= read
+        as.reverse
+      }
+      need(")")
+      all
+    private def notion(t: String): Boolean = peek == t && !names.contains(t)
+    /** `2 of (p, q, r)` */
+    private def many(): (Int, List[Formula]) =
+      val n = number(sum()).filter(_.isValidInt).getOrElse(fail("a number expected: exactly 2 of (...)"))
+      need("of")
+      val ps = items(implication())
+      if ps.length > 8 then fail("more than 8 statements in one list")
+      (n.toInt, ps)
+    private def least(k: Int, ps: List[Formula]): Formula =
+      if k <= 0 then True
+      else if k > ps.length then False
+      else ps.combinations(k).map(_.reduceRight(And(_, _))).reduceRight(Or(_, _))
+
     private def atom(): Formula =
       if skip("not") then not(atom())
+      else if notion("between") then
+        i += 1
+        items(sum()) match
+          case List(x, a, b) =>
+            def less(p: E, q: E) = { val e = join(p, q)((x, _) => x); Lt(p.over(e.den), q.over(e.den)) }
+            Or(And(less(a, x), less(x, b)), And(less(b, x), less(x, a)))
+          case _ => fail("between takes three: between(b, a, c), b between a and c")
+      else if notion("distinct") then
+        i += 1
+        items(sum()).combinations(2).map { ps =>
+          val e = join(ps.head, ps.last)((x, _) => x)
+          not(Eq(ps.head.over(e.den), ps.last.over(e.den)))
+        }.toList match
+          case Nil => fail("distinct takes two or more")
+          case ps => ps.reduceRight(And(_, _))
+      else if notion("exactly") then
+        i += 1
+        val (k, ps) = many()
+        val all = ps.indices.toList.combinations(k.max(0)).map(on =>
+          ps.indices.map(j => if on.contains(j) then ps(j) else not(ps(j))).reduceRight(And(_, _))).toList
+        if k < 0 || all.isEmpty then False else all.reduceRight(Or(_, _))
+      else if notion("at") then
+        i += 1
+        if skip("least") then { val (k, ps) = many(); least(k, ps) }
+        else { need("most"); val (k, ps) = many(); not(least(k + 1, ps)) }
       else if peek == "(" then
         // a statement in brackets, or a number's expression that begins with one: the first that reads
         val at = i
-        try { need("("); val f = statement(); need(")"); if after(peek) then f else fail("an expression") }
+        try { need("("); val f = within(false)(statement()); need(")"); if after(peek) then f else fail("an expression") }
         catch case _: Unreadable => { i = at; comparison() }
       else comparison()
     private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->")(t)
@@ -262,9 +322,11 @@ object Statement:
   private val bars = raw"(?<=^|[-+*(=<>;,]|and|or|not)\s*\|([^|=<>]+)\|".r
 
   private val token =
-    raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,;|≤≥≠·×−∧∨¬→∣])".r
+    raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|<->|<=>|↔|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,;|≤≥≠·×−∧∨¬→∣])".r
   private val same = Map(
     "=>" -> "->",
+    "<=>" -> "<->",
+    "↔" -> "<->",
     "→" -> "->",
     "≤" -> "<=",
     "≥" -> ">=",

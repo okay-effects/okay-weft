@@ -618,6 +618,61 @@ class StepsSuite extends munit.FunSuite:
       case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 1/3"))
       case o => fail(o.toString)
 
+  test("a reading tested on worlds: a slip of the formula shows in a small case the words can judge"):
+    val six = "1 <= f <= 6 and 1 <= e <= 6 and 1 <= d <= 6 and f != e and e != d and f != d"
+    def worlds(says: String) =
+      val at = Given("Eve finished not between Finn and Dan", says)
+      Worlds.of(Task("", ints("f", "e", "d"), List(Given("", six), at), Ask.Find(Nil)), at)
+    def truth(w: Worlds.World) =
+      val m = w.values.toMap
+      def less(a: String, b: String) = m(a).compare(m(b)) < 0
+      !(less("f", "e") && less("e", "d") || less("d", "e") && less("e", "f"))
+    // as it was written once, and led to a wrong answer: "between, or before both"
+    assert(worlds("(f < e -> e < d) and (d < e -> e < f)").exists(w => w.holds != truth(w)))
+    val right = worlds("not between(e, f, d)")
+    assert(right.forall(w => w.holds == truth(w)) && right.map(_.holds).toSet == Set(true, false), right)
+    // too much said: numbers may be negative; a rule with its other half left out
+    val n = Given("n leaves the remainder 9 when divided by 11", "n mod 11 = 9 and n >= 0")
+    assert(Worlds.of(Task("", ints("n"), List(n), Ask.Find(Nil)), n).exists(w => !w.holds && w.values.head._2.n == -2))
+    val b = Given("Ben says that Ann lies", "b = 1 -> a = 0")
+    val zeros = Given("", "0 <= a <= 1 and 0 <= b <= 1")
+    assert(Worlds.of(Task("", ints("a", "b"), List(zeros, b), Ask.Find(Nil)), b)
+      .exists(w => w.holds && w.values.forall(_._2 == Rat(0))))
+
+  test("the model as a judge of cases: the words, not the condition; what it leaves out is unknown"):
+    val at = Given("Ann is older", "a > b")
+    val t = Task("Ann is older than Ben.", ints("a", "b"), List(at), Ask.Find(Nil))
+    var asked = ""
+    val model = Model((_, user, _, _) =>
+      { asked = user; """{"cases": [{"seen": "5 > 3", "true": "yes"}, {"seen": "", "true": "unknown"}]}""" })
+    val ws = List(List("a" -> Rat(5), "b" -> Rat(3)), List("a" -> Rat(1)), List("b" -> Rat(1))).map(Worlds.World(_, true))
+    assertEquals(model.judged(t, at, ws), List(Some(true), None, None))
+    assert(asked.contains("CASE 1: a = 5, b = 3") && !asked.contains("a > b"), asked)
+
+  test("notions: each means what its words say, in every case"):
+    val names = List("x", "y", "z")
+    def same(notion: String, by: (Int, Int, Int) => Boolean) =
+      val st = Statement(names, Sort.Int)
+      val f = st.read(notion).fold(sys.error, identity)
+      val look = Examples(st.variables, st.variables.toSet, st.definitions)
+      for x <- 0 to 3; y <- 0 to 3; z <- 0 to 3 do
+        val m = st.variables.zip(List(x, y, z).map(Rat(_))).toMap
+        assertEquals(look.truth(f, look.remainders(m)), Some(by(x, y, z)), s"$notion at $x, $y, $z")
+    same("between(y, x, z)", (x, y, z) => x < y && y < z || z < y && y < x)
+    same("not between(y, x + 1, z/2)", (x, y, z) => !(x + 1 < y && 2 * y < z || z < 2 * y && y < x + 1))
+    same("distinct(x, y, z)", (x, y, z) => Set(x, y, z).size == 3)
+    same("exactly 2 of (x = 1, y = 1, z = 1)", (x, y, z) => List(x, y, z).count(_ == 1) == 2)
+    same("exactly 0 of (x = 1, y = 1)", (x, y, _) => x != 1 && y != 1)
+    same("at least 2 of (x > 1, (y = 1, z = 1), z = 1 or y = 2)", (x, y, z) =>
+      List(x > 1, y == 1 && z == 1, z == 1 || y == 2).count(identity) >= 2)
+    same("at most 1 of (x = 1, y = 1, z = 1)", (x, y, z) => List(x, y, z).count(_ == 1) <= 1)
+    same("x = 1 <-> exactly 1 of (y = 1, z = 1)", (x, y, z) => (x == 1) == ((y == 1) != (z == 1)))
+    same("z = 1 <-> (x = 1 -> y = 0)", (x, y, z) => (z == 1) == (x != 1 || y == 0))
+    // a task may have such a name itself; a list wants its brackets
+    assert(Statement(List("between", "at"), Sort.Int).read("between + at = 3").isRight)
+    assert(Statement(names, Sort.Int).read("exactly 2 of x = 1").isLeft)
+    assert(Statement(names, Sort.Int).read("x = 1 <-> y = 1 <-> z = 1").isLeft)
+
   test("the engines are a list: the first that finds something, each question with its own kind of answer"):
     val st = Statement(List("x", "y"), Sort.Dec)
     def f(s: String) = st.read(s).toOption.get
