@@ -103,8 +103,11 @@ object Main:
         w => s"THE CERTIFICATE DOES NOT CHECK: $w",
         _ => "the proof checked again from its text"
       )
+      val near =
+        if es.exists(_.contains("≈")) then " (≈: there is such a number, by a change of sign; not the kernel's proof)"
+        else ""
       s"SOLVED: $a\n  nothing else is possible: proved from\n" +
-        s"${rests.map("    " + _).mkString("\n")}\n  possible: ${es.mkString("; ")}\n  $again"
+        s"${rests.map("    " + _).mkString("\n")}\n  possible: ${es.mkString("; ")}$near\n  $again"
     case Outcome.Yes(_) => "PROVED"
     case Outcome.No(e) => s"NO: $e fits every condition"
     case Outcome.Impossible(rests, _) =>
