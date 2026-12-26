@@ -47,11 +47,13 @@ final class Steps private (posed: Posed):
       case _ => None
     says.map(t => (Move.Claim(t), "the search found no other, or none better"))
 
-  /** `plain`: the first step made without the proposer, where it is plain */
-  def solve(next: Proposer, budget: Int = 40, heard: Turn => Unit = _ => (), plain: Boolean = false): Run =
+  /** `plain`: the first step made without the proposer, where it is plain. `freely`: asked where the conditions
+   * contradict each other: an answer found by another route, None if there is none (`Settled`) */
+  def solve(next: Proposer, budget: Int = 40, heard: Turn => Unit = _ => (), plain: Boolean = false,
+      freely: () => Option[String] = () => None): Run =
     @annotation.tailrec
     def go(s: State, left: Int): Run =
-      if left <= 0 then Run(Outcome.GaveUp(s.frames.last.facts.reverse.map(f => show(f.thm.concl))), s.turns.reverse)
+      if left <= 0 then Run(Outcome.Unknown(s.frames.last.facts.reverse.map(f => show(f.thm.concl))), s.turns.reverse)
       else
         val own = if plain then plainly(s) else None
         val (move, why) = own.getOrElse(next(view(s, left)))
@@ -62,11 +64,11 @@ final class Steps private (posed: Posed):
         val turn = Turn(move, why, verdict)
         heard(turn)
         after1 match
-          case Left(end) => Run(settled(end), (turn :: s.turns).reverse)
+          case Left(end) => Run(settled(end, freely), (turn :: s.turns).reverse)
           case Right(n) =>
             go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), if own.isEmpty then left - 1 else left)
     closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1, observed.best)) match
-      case Left(end) => Run(settled(end), Nil)
+      case Left(end) => Run(settled(end, freely), Nil)
       case Right(s) => go(s, budget)
 
   /** the move was made since the last thing learnt, and came to nothing */
@@ -200,8 +202,8 @@ final class Steps private (posed: Posed):
         val against =
           if s.asOf < 0 && open then examples(given_(Statement.not(g))).headOption
           else None
-        return against.map(e => End(Outcome.No(show(e)), List(Statement.not(g))))
-          .orElse(follows(g, known(root)).map(t => End(Outcome.Yes(t))))
+        return against.map(e => End(Outcome.Determined(Answer.No(show(e))), List(Statement.not(g))))
+          .orElse(follows(g, known(root)).map(t => End(Outcome.Determined(Answer.Yes(t)))))
       case Right(Goal.Values(vs)) =>
         root.frames.last.facts.take(3).map(_.thm.concl)
           .filter(f => Statement.options(f).forall(o => gives(vs, o) && valued(vs, o))).map(show)
@@ -243,7 +245,7 @@ final class Steps private (posed: Posed):
   private def contradicted(s: State, no: Thm, v: Verdict): Next =
     s.frames.head.kind match
       case Kind.Root =>
-        (Left(End(Outcome.Impossible(rests(no), no))), Verdict.Proved("the conditions contradict each other"))
+        (Left(End(Outcome.Contradictory(rests(no), no))), Verdict.Proved("the conditions contradict each other"))
       case _ => ended(s, no, v)
   private def closed(s: State): Either[End, State] = after(s, Verdict.Opened(""))._1
 
@@ -299,7 +301,7 @@ final class Steps private (posed: Posed):
       case (Right(Goal.Statement(g, open)), _) => follows(g, known(s)).map(judged).getOrElse(
           examples(given_(Statement.not(g))).headOption match
             case Some(e) if open =>
-              (Left(End(Outcome.No(show(e)), List(Statement.not(g)))), Verdict.NotSo(show(e)))
+              (Left(End(Outcome.Determined(Answer.No(show(e))), List(Statement.not(g)))), Verdict.NotSo(show(e)))
             case Some(e) => (Right(s),
                 Verdict.Unfit(s"what is to be proved is false: ${show(e)} fits every condition and breaks it"))
             case None =>

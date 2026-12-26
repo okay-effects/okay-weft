@@ -12,6 +12,11 @@ class StepsSuite extends munit.FunSuite:
     var left = moves.toList
     val steps = Steps.of(t).fold(sys.error, identity)
     steps.solve(_ => { val m = left.headOption.getOrElse(Move.Drop); left = left.drop(1); (m, "") }, moves.length)
+  extension (o: Outcome)
+    private def solved: Boolean = o match
+      case Outcome.Determined(Answer.Values(_, _, _, _)) => true
+      case _ => false
+    private def yes: Boolean = o match { case Outcome.Determined(Answer.Yes(_)) => true; case _ => false }
   private def verdicts(r: Run) = r.turns.map(_.verdict)
 
   test("statements: read, shown, and refused with a reason"):
@@ -48,7 +53,7 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(0).isInstanceOf[Verdict.NotSo], verdicts(r)(0))
     assertEquals(verdicts(r)(1), Verdict.Proved("3*x = 12"))
     r.outcome match
-      case Outcome.Solved(a, List(e), rests, proof) =>
+      case Outcome.Determined(Answer.Values(a, List(e), rests, proof)) =>
         assertEquals(a, "x = 4 and y = 8"); assertEquals(e, "x = 4, y = 8"); assertEquals(rests.length, 2)
         assert(Certificate.checkAlone(Certificate.of(proof)).isRight, "checked again from its text")
       case o => fail(o.toString)
@@ -58,7 +63,7 @@ class StepsSuite extends munit.FunSuite:
     val r = play(t, Move.Answer("x = 3"), Move.Answer("x = 3 or x = -3"))
     assertEquals(verdicts(r)(0), Verdict.NotSo("x = -3"))
     r.outcome match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 3", "x = -3"))
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es, List("x = 3", "x = -3"))
       case o => fail(o.toString)
 
   test("an answer that adds an impossible value is not accepted"):
@@ -75,7 +80,7 @@ class StepsSuite extends munit.FunSuite:
     )
     assertEquals(verdicts(r)(0), Verdict.NotSo("n = 10, k = 1"))
     assert(verdicts(r)(1).toString.contains("so n = 10"), verdicts(r)(1)) // the one that fits is decided too
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
 
   test("an answer inside a branch is what the branch comes to; the judge says where that leaves one"):
     val t = task(ints("n", "a", "b", "c"), Ask.Find(List("n")), "0 <= n < 100", "n = 5*a + 3", "n = 7*b + 4", "n = 3*c")
@@ -87,7 +92,7 @@ class StepsSuite extends munit.FunSuite:
       Move.Answer("n = 18"),
       Move.Answer("n = 18")
     )
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     assert(verdicts(r).mkString.contains("no branch is open now"), verdicts(r))
 
   test("a product that is zero has a factor that is; a step refused is not judged twice"):
@@ -106,19 +111,19 @@ class StepsSuite extends munit.FunSuite:
     )
     assert(verdicts(r)(4).isInstanceOf[Verdict.NotSo], verdicts(r)(4))
     assert(verdicts(r)(5).isInstanceOf[Verdict.Unfit], verdicts(r)(5))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
 
   test("integers between bounds: a square that is none, and all the squares there are"):
     val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a^2 + b^2 = 325", "a >= 1 and b >= 1", "a < b")
     val r = play(t, Move.Suppose("a = 2"), Move.Claim("a = 1 or a = 6 or a = 10"),
       Move.Answer("(a = 1 and b = 18) or (a = 6 and b = 17) or (a = 10 and b = 15)"))
     assert(verdicts(r)(0).toString.contains("so a != 2"), verdicts(r)(0))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     val d = task(ints("a", "b"), Ask.Find(List("a", "b")), "a^2 - b^2 = 45", "a >= 1 and b >= 1")
     val q = play(d, Move.Claim("a - b >= 1"), Move.Answer("(a = 23 and b = 22) or (a = 9 and b = 6)"),
       Move.Answer("(a = 23 and b = 22) or (a = 9 and b = 6) or (a = 7 and b = 2)"))
     assertEquals(verdicts(q)(1), Verdict.NotSo("a = 7, b = 2"))
-    assert(q.outcome.isInstanceOf[Outcome.Solved], q)
+    assert(q.outcome.solved, q)
 
   test("a case that leaves one value closes by itself; 'impossible' in words is met by an example"):
     val t = task(ints("a", "b", "c"), Ask.Find(List("a", "b", "c")), "a + b + c = 12", "3*a + 5*b + 9*c = 60",
@@ -139,23 +144,23 @@ class StepsSuite extends munit.FunSuite:
       Move.Answer(want.mkString("(", ") or (", ")")))
     assert(verdicts(r)(0).isInstanceOf[Verdict.Proved], verdicts(r)(0))
     assert(verdicts(r)(1).isInstanceOf[Verdict.NotSo], verdicts(r)(1))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     val m = task(ints("a", "b"), Ask.Prove("max(a, b) + min(a, b) = a + b"), "a >= 0")
-    assert(play(m, Move.Answer("")).outcome.isInstanceOf[Outcome.Yes])
+    assert(play(m, Move.Answer("")).outcome.yes)
 
   test("disjunctions nested to the left: claimed, and gone through as cases"):
     val t = task(ints("x", "y"), Ask.Find(List("x")), "0 <= x <= 2", "x != 0", "y = x")
     val r = play(t, Move.Claim("(x <= 1 and y = 0) -> x = 0"), Move.Cases("(x = 0 or x = 1) or x = 2"),
       Move.Conclude("x = 1"), Move.Conclude("x = 2"), Move.Answer("x = 1 or x = 2"))
     assert(verdicts(r)(0).isInstanceOf[Verdict.Proved], verdicts(r)(0))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
 
   test("a product of unknowns: found and proved, and in bounded time"):
     val t = task(ints("n", "m"), Ask.Find(List("n")), "n * m = 182", "m = n + 1", "n >= 1", "m >= 1")
     val t0 = System.nanoTime()
     val r = play(t, Move.Claim("n^2 + n = 182"), Move.Claim("n = 12"), Move.Answer("n = 13"))
     assert(verdicts(r)(1).isInstanceOf[Verdict.NotSo], verdicts(r)(1))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     assert((System.nanoTime() - t0) / 1e9 < 15, "slow")
 
   test("a supposition that contradicts itself proves the opposite; a conclusion under it stays conditional"):
@@ -163,7 +168,7 @@ class StepsSuite extends munit.FunSuite:
     val t = task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10", "y >= 5")
     val r = play(t, Move.Suppose("x > 5"))
     assert(verdicts(r)(0).toString.contains("so x <= 5"), verdicts(r)(0))
-    assert(play(t.copy(ask = Ask.Prove("x <= 5"))).outcome.isInstanceOf[Outcome.Yes])
+    assert(play(t.copy(ask = Ask.Prove("x <= 5"))).outcome.yes)
     val c = play(
       task(ints("x", "y"), Ask.Find(List("x")), "x + y = 10"),
       Move.Suppose("x > 3"),
@@ -193,7 +198,9 @@ class StepsSuite extends munit.FunSuite:
     assert(verdicts(r)(0).isInstanceOf[Verdict.NotSo], "8 is not the largest")
     assert(verdicts(r)(1).isInstanceOf[Verdict.Open], "10 is a bound, not reached")
     r.outcome match
-      case Outcome.Solved(a, es, _, _) => assertEquals(a, "x + y <= 9"); assertEquals(es, List("x = 4, y = 5"))
+      case Outcome.Determined(Answer.Values(a, es, _, _)) =>
+        assertEquals(a, "x + y <= 9")
+        assertEquals(es, List("x = 4, y = 5"))
       case o => fail(o.toString)
 
   test("two readings compared: the same said otherwise, and a difference with its example"):
@@ -207,30 +214,30 @@ class StepsSuite extends munit.FunSuite:
   test("readings in dispute: an answer that hangs on the disputed condition is not given as the answer"):
     val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 5", "a*b = 6")
     val both = Move.Answer("(a = 2 and b = 3) or (a = 3 and b = 2)")
-    assert(play(t, both).outcome.isInstanceOf[Outcome.Solved])
+    assert(play(t, both).outcome.solved)
     def with_(says: String) = t.copy(others = List(t.givens :+ Given("", says)))
-    assert(play(with_("a < b"), both).outcome.isInstanceOf[Outcome.Unsettled], "breaks an example")
-    assert(play(with_("a >= 0"), both).outcome.isInstanceOf[Outcome.Solved], "changes nothing")
+    assert(play(with_("a < b"), both).outcome.isInstanceOf[Outcome.Open], "breaks an example")
+    assert(play(with_("a >= 0"), both).outcome.solved, "changes nothing")
     val s = t.copy(givens = t.givens :+ Given("", "a < b"), others = List(t.givens))
-    assert(play(s, Move.Answer("a = 2 and b = 3")).outcome.isInstanceOf[Outcome.Unsettled], "the proof uses it")
+    assert(play(s, Move.Answer("a = 2 and b = 3")).outcome.isInstanceOf[Outcome.Open], "the proof uses it")
     // the same condition written otherwise: what hangs on it is seen by meaning
     val u = task(ints("a", "b"), Ask.Find(List("a")), "0 <= a <= 5 and a = b", "a - b >= 1 or b >= a + 1")
-    assert(play(u, Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
-    assert(play(u.copy(others = List(u.givens.take(1))), Move.Drop).outcome.isInstanceOf[Outcome.Unsettled])
+    assert(play(u, Move.Drop).outcome.isInstanceOf[Outcome.Contradictory])
+    assert(play(u.copy(others = List(u.givens.take(1))), Move.Drop).outcome.isInstanceOf[Outcome.Open])
     val same = List(Given("", "a = b and a >= 0 and a <= 5"), Given("", "a != b"))
-    assert(play(u.copy(others = List(same)), Move.Drop).outcome.isInstanceOf[Outcome.Impossible])
+    assert(play(u.copy(others = List(same)), Move.Drop).outcome.isInstanceOf[Outcome.Contradictory])
 
   test("a value that cannot be is named, and a linear bound over many whole numbers is proved"):
     val n = task(ints("n", "a", "b", "c"), Ask.Find(List("n")), "100 <= n <= 600", "n = 9*a + 5", "n = 10*b + 6",
       "n = 8*c")
     val r = play(n, Move.Answer("n = 176 or n = 248 or n = 536"), Move.Answer("n = 176 or n = 536"))
     assert(verdicts(r)(0).toString.contains("not possible either: n = 248."), verdicts(r)(0))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     val b = task(ints("t", "s", "a"), Ask.Max("25*t + 28*s + 11*a"), "5*t + 5*s + 12*a <= 49",
       "9*t + 7*s + 10*a <= 61", "t >= 0 and s >= 0 and a >= 0")
-    assert(play(b, Move.Answer("224")).outcome.isInstanceOf[Outcome.Solved])
+    assert(play(b, Move.Answer("224")).outcome.solved)
     val c = task(ints("a", "b", "c"), Ask.Min("a + b + c"), "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
-    assert(play(c, Move.Answer("21")).outcome.isInstanceOf[Outcome.Solved])
+    assert(play(c, Move.Answer("21")).outcome.solved)
 
   test("the best example so far is shown to the proposer"):
     val t = task(ints("x", "y"), Ask.Max("x + y"), "x + 2*y <= 14", "3*x + y <= 18", "x >= 0", "y >= 0")
@@ -249,7 +256,7 @@ class StepsSuite extends munit.FunSuite:
     var best = Option.empty[String]
     val r = Steps.of(load).toOption.get.solve(v => { best = v.best; (Move.Answer(all.max.toString), "") }, 1)
     assert(best.exists(_.contains(s"= ${all.max})")), best)
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     val least = task(ints("a", "b", "c"), Ask.Min("a + b + c"),
       "5*a + 11*b + 12*c = 248", "a >= 0 and b >= 0 and c >= 0")
     Steps.of(least).toOption.get.solve(v => { best = v.best; (Move.Drop, "") }, 1)
@@ -272,14 +279,14 @@ class StepsSuite extends munit.FunSuite:
     val r = play(t, Move.Suppose("x <= 2"), Move.Claim("x + y <= 9"))
     assert(verdicts(r)(1).toString.contains("in every case"), verdicts(r)(1))
     assert(verdicts(r)(1).toString.contains("the whole answer"), "nothing is left to say")
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
 
   test("a remainder and bounds: the values are counted out, and proved to be all"):
     val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 700", "n mod 11 = 4", "n mod 20 = 9")
     // the first step is plain, and nobody is asked for a move
     def alone(t: Task) = Steps.of(t).fold(sys.error, identity)
       .solve(_ => fail("a proposer was needed"), 1, plain = true).outcome match
-        case Outcome.Solved(_, es, _, _) => es
+        case Outcome.Determined(Answer.Values(_, es, _, _)) => es
         case o => fail(o.toString)
     val all = (100 to 700).filter(n => n % 11 == 4 && n % 20 == 9).toList
     assertEquals(alone(t), all.map(n => s"n = $n"))
@@ -294,7 +301,7 @@ class StepsSuite extends munit.FunSuite:
       "(n mod 10 = 3 and n mod 7 = 5 and n mod 9 = 2) -> n mod 630 = 173")
     val from = System.nanoTime()
     val r = play(t, Move.Answer("n = 173 or n = 803"))
-    assert(r.outcome.isInstanceOf[Outcome.Solved], r)
+    assert(r.outcome.solved, r)
     assert(System.nanoTime() - from < 3e9.toLong)
 
   test("an outvoted reading that lost a number it quotes is put right there, and doubted no less elsewhere"):
@@ -309,8 +316,8 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(Reading.repaired(List(slip, real), t), real :: good)
     assertEquals(Reading.repaired(List(real), t), List(real))
     def end(others: List[Given]) = play(t.copy(others = List(Reading.repaired(others, t))), Move.Answer("10")).outcome
-    assert(end(List(slip)).isInstanceOf[Outcome.Solved])
-    assert(end(List(slip, real)).isInstanceOf[Outcome.Unsettled], "the real doubt is kept")
+    assert(end(List(slip)).solved)
+    assert(end(List(slip, real)).isInstanceOf[Outcome.Open], "the real doubt is kept")
 
   private def reals(ns: String*) = ns.toList.map(Unknown(_, "", false))
 
@@ -318,8 +325,9 @@ class StepsSuite extends munit.FunSuite:
     // 5x^2 - 6xy + 3y^2 = 5(x - 3y/5)^2 + 6y^2/5
     val t = task(reals("x", "y"), Ask.Decide("5*x*x + 3*y*y >= 6*x*y"))
     val r = play(t, Move.Claim("5*(5*x*x + 3*y*y - 6*x*y) = (5*x - 3*y)*(5*x - 3*y) + 6*y*y"))
-    assert(r.outcome.isInstanceOf[Outcome.Yes], r)
-    assertEquals(play(t.copy(ask = Ask.Decide("5*x*x + y*y >= 5*x*y"))).outcome, Outcome.No("x = 1, y = 2"))
+    assert(r.outcome.yes, r)
+    assertEquals(play(t.copy(ask = Ask.Decide("5*x*x + y*y >= 5*x*y"))).outcome,
+      Outcome.Determined(Answer.No("x = 1, y = 2")))
     // nothing false of squares
     val j = Judge(); val st = Statement(List("x", "y"), okay.proof.Sort.Dec)
     for f <- List("x*x > 0", "x*x >= x", "x*x + y*y > x*y", "x*x*x >= 0", "x*x >= 1 or y*y >= 1") do
@@ -330,15 +338,15 @@ class StepsSuite extends munit.FunSuite:
     val r = play(t, Move.Cases((0 to 4).map(k => s"n mod 5 = $k").mkString(" or ")))
     val want = (0 to 54).filter(_ % 11 == 3).map(n => (n * n + 4 * n) % 5).toSet.map(k => s"r = $k")
     r.outcome match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es.map(_.split(", ").last).toSet, want)
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es.map(_.split(", ").last).toSet, want)
       case o => fail(s"$o ${verdicts(r)}")
 
   test("a doubt of the other reading that changes no value answered does not hold it back; one that does, does"):
     val t = task(ints("n", "r"), Ask.Find(List("r")), "n mod 6 = 1", "r = (n*n) mod 4")
     def end(other: String) = play(t.copy(others = List(t.givens :+ Given("", other))),
       Move.Cases("n mod 4 = 0 or n mod 4 = 1 or n mod 4 = 2 or n mod 4 = 3")).outcome
-    assert(end("n >= 0").isInstanceOf[Outcome.Solved], end("n >= 0"))
-    assert(end("r > 1").isInstanceOf[Outcome.Unsettled], end("r > 1"))
+    assert(end("n >= 0").solved, end("n >= 0"))
+    assert(end("r > 1").isInstanceOf[Outcome.Open], end("r > 1"))
 
   test("what is asked, however it is written"):
     val ns = List("a", "b", "s")
@@ -369,18 +377,18 @@ class StepsSuite extends munit.FunSuite:
       assert(!it.hasNext); t
     val wrong = read(no, yes, no, yes)
     assertEquals(wrong.asks, List(Ask.Find(List("r"))))
-    assert(play(wrong).outcome.isInstanceOf[Outcome.Unsettled], play(wrong))
+    assert(play(wrong).outcome.isInstanceOf[Outcome.Open], play(wrong))
     val right = read(no, yes, yes, yes)
     assertEquals((right.ask, right.asks), (Ask.Find(List("r")), Nil))
-    assert(play(right, Move.Claim("r = 1")).outcome.isInstanceOf[Outcome.Solved])
+    assert(play(right, Move.Claim("r = 1")).outcome.solved)
     assertEquals(read(yes, yes).asks, Nil)
 
   test("a name another reading has no use for is no doubt; what it says of others is"):
     val t = task(ints("a", "s"), Ask.Decide("s mod 4 != 2"), "s = a^2")
     def end(others: String*) = play(t.copy(others = List(others.toList.map(Given("", _)))),
       Move.Cases("a mod 2 = 0 or a mod 2 = 1"))
-    assert(end("a >= 0 or a < 0").outcome.isInstanceOf[Outcome.Yes], end("a >= 0 or a < 0"))
-    assert(end("s = a^2 + 1").outcome.isInstanceOf[Outcome.Unsettled])
+    assert(end("a >= 0 or a < 0").outcome.yes, end("a >= 0 or a < 0"))
+    assert(end("s = a^2 + 1").outcome.isInstanceOf[Outcome.Open])
 
   test("the examples there are, shown first; not where they are many"):
     var found = List.empty[String]
@@ -398,21 +406,23 @@ class StepsSuite extends munit.FunSuite:
     val t = task(reals("a", "b", "s"), Ask.Find(List("s")), "a + b = 11", "a*b = 7", "s = a^3 + b^3")
     val r = play(t, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 11*(11*11 - 3*7)"))
     r.outcome match
-      case Outcome.Solved(a, List(e), _, _) => assertEquals(a, "s = 1100"); assert(e.contains("a ≈ "), e)
+      case Outcome.Determined(Answer.Values(a, List(e), _, _)) =>
+        assertEquals(a, "s = 1100")
+        assert(e.contains("a ≈ "), e)
       case o => fail(s"$o ${verdicts(r)}")
     // no real numbers: never said to be possible
     val none = play(t.copy(givens = List("a + b = 2", "a*b = 7", "s = a^3 + b^3").map(g => Given(g, g))),
       Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = -34"), Move.Answer("s = -34"))
-    assert(!none.outcome.isInstanceOf[Outcome.Solved], none.outcome)
+    assert(!none.outcome.solved, none.outcome)
     // a condition the solution breaks, and one it keeps
     def also(g: String) = play(t.copy(givens = t.givens :+ Given(g, g)), Move.Claim("s = 1100"),
       Move.Answer("s = 1100")).outcome
-    assert(also("a > 0 and b > a").isInstanceOf[Outcome.Solved])
-    assert(!also("a > 11").isInstanceOf[Outcome.Solved])
+    assert(also("a > 0 and b > a").solved)
+    assert(!also("a > 11").solved)
     // another reading under which there are none
     val other = t.copy(others = List(t.givens :+ Given("", "a > 11")))
     assert(play(other, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 1100")).outcome
-      .isInstanceOf[Outcome.Unsettled])
+      .isInstanceOf[Outcome.Open])
 
   test("a remainder of a sum without brackets is asked about; 'for all' of a statement about any numbers is let be"):
     val st = Statement(List("n"), okay.proof.Sort.Int)
@@ -445,9 +455,9 @@ class StepsSuite extends munit.FunSuite:
     assert(play(
       task(ints("n"), Ask.Find(List("n")), "n mod 4 = 1", "n is even"),
       Move.Drop
-    ).outcome.isInstanceOf[Outcome.Impossible])
+    ).outcome.isInstanceOf[Outcome.Contradictory])
     val no = play(task(ints("n"), Ask.Decide("n*n > n"), "n >= 0"), Move.Answer(""))
-    assertEquals(no.outcome, Outcome.No("n = 0"))
+    assertEquals(no.outcome, Outcome.Determined(Answer.No("n = 0")))
 
   test("two statements with '->' stay two; 'c/2 is an integer' says that c is even"):
     val st = Statement(List("a", "b", "c"), Sort.Int)
@@ -478,7 +488,7 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(st.read("|a - b| = 2"), st.read("abs(a - b) = 2"))
     assertEquals(st.read("3 | a and 5 | b"), st.read("a mod 3 = 0 and b mod 5 = 0"))
     val far = task(ints("a", "b"), Ask.Find(List("a", "b")), "|a - b| = 2 and a + b = 10 and a < b")
-    assertEquals(play(far, Move.Claim("a = 4 and b = 6")).outcome.getClass, classOf[Outcome.Solved])
+    assert(play(far, Move.Claim("a = 4 and b = 6")).outcome.solved)
     def doubts(quote: String, says: String) =
       Reading.doubts(Task("", ints("a", "b", "r"), List(Given(quote, says)), Ask.Find(List("a", "b", "r")))).length
     val plus = "The product plus 1 times the square of the first is divided by 8"
@@ -492,7 +502,7 @@ class StepsSuite extends munit.FunSuite:
   test("a remainder of a product: by the remainders of its unknowns"):
     val t = task(ints("a", "b", "r"), Ask.Find(List("r")), "a mod 11 = 3", "b mod 12 = 6", "r = (a*b + a^2) mod 9")
     play(t, Move.Claim("r = 0 or r = 1 or r = 4 or r = 7")).outcome match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es.length, 4)
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es.length, 4)
       case o => fail(o.toString)
 
   test("money made of whole chests is whole; a half is not"):
@@ -504,15 +514,18 @@ class StepsSuite extends munit.FunSuite:
     def alone(t: Task) = Steps.of(t).fold(sys.error, identity)
       .solve(_ => (Move.Drop, ""), 1, plain = true)
     val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 12", "a*b = 35", "a < b")
-    assert(alone(t).outcome.isInstanceOf[Outcome.Solved])
+    assert(alone(t).outcome.solved)
     val most = task(ints("a", "b"), Ask.Max("5*a + 4*b"), "6*a + 5*b <= 47", "a >= 0; b >= 0; a <= 4")
-    assertEquals(alone(most).outcome match { case Outcome.Solved(a, _, _, _) => a; case o => o.toString },
+    assertEquals(
+      alone(most).outcome match
+        case Outcome.Determined(Answer.Values(a, _, _, _)) => a
+        case o => o.toString,
       "5*a + 4*b <= 38")
 
   test("values one by one: a chain of equations, unknowns of few values; as the model wrote them, in one step"):
     def alone(t: Task) = Steps.of(t).fold(sys.error, identity).solve(_ => (Move.Drop, ""), 1, plain = true).outcome
     def one(t: Task, says: String) = alone(t) match
-      case Outcome.Solved(a, _, _, proof) =>
+      case Outcome.Determined(Answer.Values(a, _, _, proof)) =>
         assertEquals(a.filterNot("()".contains(_)), says)
         assert(Certificate.checkAlone(Certificate.of(proof)).isRight)
       case o => fail(o.toString)
@@ -555,7 +568,7 @@ class StepsSuite extends munit.FunSuite:
       "e + f = 10",
       "not ((b < f and f < c) or (c < f and f < b))"
     )) match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es.length, 4)
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es.length, 4)
       case o => fail(o.toString)
 
   test("values one by one, against going through them all: nothing false is proved, little is missed"):
@@ -585,29 +598,39 @@ class StepsSuite extends munit.FunSuite:
     println(s"tree: proved $proved, an example against $refused, neither $missed")
     assert(proved > 20, proved); assert(missed <= 3, missed)
 
-  test("no answer is possible: the model alone must find none either"):
-    val r = play(task(ints("x"), Ask.Find(List("x")), "x > 3", "x < 2"), Move.Drop)
-    assert(Main.confirmed(r, "so none.\nANSWERS: [ ]").outcome.isInstanceOf[Outcome.Impossible])
-    val doubted = Main.confirmed(r, "ANSWERS: [[7]]")
-    assertEquals(doubted.outcome, Outcome.Disputed("[[7]]", r.outcome))
+  test("no answer is possible: another route must find none either; asked only then"):
+    def end(t: Task, reply: => String) = Steps.of(t).fold(sys.error, identity)
+      .solve(_ => (Move.Drop, ""), 1, freely = () => Main.freely(reply))
+    val none = task(ints("x"), Ask.Find(List("x")), "x > 3", "x < 2")
+    assert(end(none, "so none.\nANSWERS: [ ]").outcome.isInstanceOf[Outcome.Contradictory])
+    val doubted = end(none, "ANSWERS: [[7]]")
+    doubted.outcome match
+      case Outcome.Open(Doubt.Freely(other), Outcome.Contradictory(_, _)) => assertEquals(other, "[[7]]")
+      case o => fail(o.toString)
     assert(!Main.proved(Right(doubted)))
-    val other = play(task(ints("x"), Ask.Find(List("x")), "x = 3"), Move.Drop)
-    assertEquals(Main.confirmed(other, sys.error("not asked")), other)
+    assert(end(task(ints("x"), Ask.Find(List("x")), "x = 3"), sys.error("not asked")).outcome.solved)
+
+  test("open: the other reading, and an example of what it allows beside the answer"):
+    val t = task(ints("x"), Ask.Find(List("x")), "x > 3", "x < 5")
+    play(t.copy(others = List(List(Given("", "x > 3"), Given("", "x <= 5")))), Move.Answer("x = 4")).outcome match
+      case Outcome.Open(Doubt.Read(c, other), end) =>
+        assertEquals(c, "x < 5"); assertEquals(other, Some("x = 5")); assert(end.solved)
+      case o => fail(o.toString)
 
   test("of any amounts the best is at a corner, whatever its fractions"):
     val t = task(reals("r", "g", "b"), Ask.Max("11*r + 7*g + 13*b"),
       "2*r + 7*g + 5*b <= 42; 9*r + 2*g + 8*b <= 78; 2*r + 3*g + 4*b <= 69", "r >= 0; g >= 0; b >= 0")
     play(t, Move.Claim("11*r + 7*g + 13*b <= 120")).outcome match
-      case Outcome.Solved(_, List(e), _, _) => assert(e.contains("r = 54/29"), e)
+      case Outcome.Determined(Answer.Values(_, List(e), _, _)) => assert(e.contains("r = 54/29"), e)
       case o => fail(o.toString)
     // whole chests, a rule with "or": the best is not found by going up from any example
     val whole = task(ints("a", "b", "c", "d", "e"), Ask.Max("e"),
       "13*a + 4*b + 11*c + 10*d <= 84; 9*a + 6*b + 12*c + 4*d <= 89; a + b + c + d <= 10",
       "a >= 0; b >= 0; c >= 0; d >= 0", "a > 0 -> d >= 2", "e = 32*a + 12*b + 26*c + 22*d")
-    assertEquals(play(whole, Move.Claim("e <= 208")).outcome.getClass, classOf[Outcome.Solved])
+    assert(play(whole, Move.Claim("e <= 208")).outcome.solved)
     // better without end: no best is shown
     val free = task(reals("r", "g"), Ask.Max("r + g"), "r <= 5; g >= 0")
-    assert(!play(free, Move.Claim("r + g <= 5")).outcome.isInstanceOf[Outcome.Solved])
+    assert(!play(free, Move.Claim("r + g <= 5")).outcome.solved)
 
   test("rationals: exact, a third is a third"):
     val r = play(
@@ -615,7 +638,7 @@ class StepsSuite extends munit.FunSuite:
       Move.Answer("3*x = 1")
     )
     r.outcome match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 1/3"))
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es, List("x = 1/3"))
       case o => fail(o.toString)
 
   test("a reading tested on worlds: a slip of the formula shows in a small case the words can judge"):
@@ -645,7 +668,8 @@ class StepsSuite extends munit.FunSuite:
     var asked = ""
     val model = Model((_, user, _, _) =>
       { asked = user; """{"cases": [{"seen": "5 > 3", "true": "yes"}, {"seen": "", "true": "unknown"}]}""" })
-    val ws = List(List("a" -> Rat(5), "b" -> Rat(3)), List("a" -> Rat(1)), List("b" -> Rat(1))).map(Worlds.World(_, true))
+    val ws = List(List("a" -> Rat(5), "b" -> Rat(3)), List("a" -> Rat(1)), List("b" -> Rat(1)))
+      .map(Worlds.World(_, true))
     assertEquals(model.judged(t, at, ws), List(Some(true), None, None))
     assert(asked.contains("CASE 1: a = 5, b = 3") && !asked.contains("a > b"), asked)
 

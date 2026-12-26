@@ -25,30 +25,34 @@ private[steps] final class Settled(posed: Posed):
 
   /** THE END HOLDS HOWEVER THE TEXT WAS READ: every condition the proof uses follows from each of the other readings,
    * and what was shown possible (each value answered) is possible under it too, by an example of its own. Judged by
-   * meaning: the same condition is written in many ways */
-  def apply(end: End): Outcome =
-    def hangs(proof: Option[Thm]): Option[String] =
-      others.iterator.flatMap { other =>
-        val fs = other.map(_._2) ++ definitions
-        val known = fs.map(judge.assume)
-        val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
-        def possible(f: Formula) =
-          examples(f :: fs).nonEmpty || end.roots && engines.find(Question.Roots(fs)).nonEmpty
-        used.find(f => follows(f, known).isEmpty).map(show).orElse(
-          if end.shown.forall(possible) then None
-          // the condition of the other reading that this one does not make: it is what the answer hangs on
-          else other.find((_, f) => follows(f, conditions.map(c => judge.assume(c._2))).isEmpty)
-            .orElse(other.headOption).map(_._1))
-      }.nextOption()
-    (end.outcome match
-      case Outcome.Solved(_, _, _, t) => hangs(Some(t))
-      case Outcome.Yes(t) => hangs(Some(t))
-      case Outcome.Impossible(_, t) => hangs(Some(t))
-      case Outcome.No(_) => hangs(None)
+   * meaning: the same condition is written in many ways.
+   *
+   * NO ANSWER IS POSSIBLE, as the text was read: proved, and yet a slip of the reading ends so too. `freely`: what is
+   * found by another route, that has no reading to share the slip with; None: no answer either */
+  def apply(end: End, freely: () => Option[String]): Outcome =
+    val doubt = end.outcome match
+      case Outcome.Determined(Answer.Values(_, _, _, t)) => hangs(end, Some(t)).orElse(question)
+      case Outcome.Determined(Answer.Yes(t)) => hangs(end, Some(t)).orElse(question)
+      case Outcome.Determined(Answer.No(_)) => hangs(end, None).orElse(question)
+      case Outcome.Contradictory(_, t) => hangs(end, Some(t)).orElse(question).orElse(freely().map(Doubt.Freely(_)))
       case _ => None
-    ).orElse(task.asks.headOption.map(a => s"the question: ${Reading.ask(a)}").filter(_ => ended(end.outcome)))
-      .fold(end.outcome)(Outcome.Unsettled(_, end.outcome))
+    doubt.fold(end.outcome)(Outcome.Open(_, end.outcome))
 
-  private def ended(o: Outcome): Boolean = o match
-    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) | Outcome.Disputed(_, _) => false
-    case _ => true
+  private def question: Option[Doubt] =
+    task.asks.headOption.map(a => Doubt.Read(s"the question: ${Reading.ask(a)}", None))
+
+  private def hangs(end: End, proof: Option[Thm]): Option[Doubt] =
+    others.iterator.flatMap { other =>
+      val fs = other.map(_._2) ++ definitions
+      val known = fs.map(judge.assume)
+      val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
+      def possible(f: Formula) =
+        examples(f :: fs).nonEmpty || end.roots && engines.find(Question.Roots(fs)).nonEmpty
+      used.find(f => follows(f, known).isEmpty).map(show).orElse(
+        if end.shown.forall(possible) then None
+        // the condition of the other reading that this one does not make: it is what the answer hangs on
+        else other.find((_, f) => follows(f, conditions.map(c => judge.assume(c._2))).isEmpty)
+          .orElse(other.headOption).map(_._1)
+      ).map(says =>
+        Doubt.Read(says, proof.flatMap(t => examples(Statement.not(t.concl) :: fs).headOption).map(show)))
+    }.nextOption()

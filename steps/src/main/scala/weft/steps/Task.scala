@@ -66,22 +66,37 @@ final case class View(task: Task, facts: List[(String, String)], branches: List[
  * another. The solver is a plain machine: state and move in, state and verdict out.) */
 type Proposer = View => (Move, String)
 
-enum Outcome:
-  /** proved, and each value it gives shown possible by an example; `rests`: the conditions the proof used */
-  case Solved(answer: String, examples: List[String], rests: List[String], proof: Thm)
+/** what is known in every way the conditions can be true, and what stands for it */
+enum Answer:
+  /** proved that nothing else is possible, and each value it gives shown possible by an example; `rests`: the
+   * conditions the proof used */
+  case Values(says: String, examples: List[String], rests: List[String], proof: Thm)
   case Yes(proof: Thm)
 
   /** an example fits the conditions and breaks what was asked */
   case No(example: String)
 
-  /** the conditions contradict each other */
-  case Impossible(rests: List[String], proof: Thm)
+/** why an end is not given as the answer */
+enum Doubt:
+  /** another reading of the text does not say (or alone says) `condition`; `other`: an example that fits that reading
+   * and not this end: with the end's own example, the question to ask of the user */
+  case Read(condition: String, other: Option[String])
 
-  /** `end` was reached, and it is another one where the text is read with (or without) `condition` */
-  case Unsettled(condition: String, end: Outcome)
-  /** the conditions contradict each other as they were read, and the model, solving freely, finds `other`: one of the
-   * two is wrong, and more often than not the reading */
-  case Disputed(other: String, end: Outcome)
-  case GaveUp(known: List[String])
+  /** no answer is possible as the text was read, and the model, solving freely, finds `other` */
+  case Freely(other: String)
+
+/** THE FOUR WAYS A TASK ENDS */
+enum Outcome:
+  /** the same in every way the conditions can be true, however the text was read */
+  case Determined(answer: Answer)
+
+  /** the conditions contradict each other */
+  case Contradictory(rests: List[String], proof: Thm)
+
+  /** it came to `end`, and that hangs on a doubt: more than one answer is still possible */
+  case Open(doubt: Doubt, end: Outcome)
+
+  /** neither proved nor refuted: what is known so far, never a guess */
+  case Unknown(known: List[String])
 
 final case class Run(outcome: Outcome, turns: List[Turn])

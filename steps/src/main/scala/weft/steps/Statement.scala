@@ -175,7 +175,9 @@ final class Statement(val names: List[String], val sort: Sort):
         i += 1
         items(sum()) match
           case List(x, a, b) =>
-            def less(p: E, q: E) = { val e = join(p, q)((x, _) => x); Lt(p.over(e.den), q.over(e.den)) }
+            def less(p: E, q: E) =
+              val e = join(p, q)((x, _) => x)
+              Lt(p.over(e.den), q.over(e.den))
             Or(And(less(a, x), less(x, b)), And(less(b, x), less(x, a)))
           case _ => fail("between takes three: between(b, a, c), b between a and c")
       else if notion("distinct") then
@@ -199,7 +201,11 @@ final class Statement(val names: List[String], val sort: Sort):
       else if peek == "(" then
         // a statement in brackets, or a number's expression that begins with one: the first that reads
         val at = i
-        try { need("("); val f = within(false)(statement()); need(")"); if after(peek) then f else fail("an expression") }
+        try
+          need("(")
+          val f = within(false)(statement())
+          need(")")
+          if after(peek) then f else fail("an expression")
         catch case _: Unreadable => { i = at; comparison() }
       else comparison()
     private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->")(t)

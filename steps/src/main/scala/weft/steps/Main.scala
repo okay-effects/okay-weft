@@ -81,33 +81,28 @@ object Main:
 
   /** the run came to an end that is proved */
   def proved(r: Either[String, Run]): Boolean = r.exists(_.outcome match
-    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) | Outcome.Disputed(_, _) => false
-    case _ => true)
+    case Outcome.Determined(_) | Outcome.Contradictory(_, _) => true
+    case _ => false)
 
   private lazy val client = HttpClient.newHttpClient()
 
-  /** NO ANSWER IS POSSIBLE, as the text was read: proved, and yet a slip of the reading ends so too. Asked of the model
-   * alone, which has no reading to share the slip with: it must find none either. `alone`: its reply to the text */
-  def confirmed(r: Run, alone: => String): Run = r.outcome match
-    case end: Outcome.Impossible =>
-      val other = answers(alone).getOrElse("no answer it could state")
-      if other.filterNot(_.isWhitespace) == "[]" then r else r.copy(outcome = Outcome.Disputed(other, end))
-    case _ => r
+  /** the answer in a reply of the model alone; None where it says that none is possible */
+  def freely(reply: String): Option[String] =
+    Some(answers(reply).getOrElse("no answer it could state")).filter(_.filterNot(_.isWhitespace) != "[]")
 
-  def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
-    model.read(text).flatMap(solve(_, model, budget, out))
-
-  def solve(task: Task, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
+  /** `alone`: the reply of the model solving freely, asked for only where the conditions contradict each other */
+  def solve(task: Task, model: Model, budget: Int, out: String => Unit, alone: => String): Either[String, Run] =
     Steps.of(task).map(_.solve(
       model.propose(model.draft(task)),
       budget,
       t =>
         out(s"  ${Model.say(t.move)}    (${t.why})\n      ${Model.say(t.verdict)}"),
-      plain = true
+      plain = true,
+      freely = () => freely(alone)
     ))
 
   def told(r: Run): String = r.outcome match
-    case Outcome.Solved(a, es, rests, p) =>
+    case Outcome.Determined(Answer.Values(a, es, rests, p)) =>
       val again = Certificate.checkAlone(Certificate.of(p)).fold(
         w => s"THE CERTIFICATE DOES NOT CHECK: $w",
         _ => "the proof checked again from its text"
@@ -117,17 +112,18 @@ object Main:
         else ""
       s"SOLVED: $a\n  nothing else is possible: proved from\n" +
         s"${rests.map("    " + _).mkString("\n")}\n  possible: ${es.mkString("; ")}$near\n  $again"
-    case Outcome.Yes(_) => "PROVED"
-    case Outcome.No(e) => s"NO: $e fits every condition"
-    case Outcome.Impossible(rests, _) =>
+    case Outcome.Determined(Answer.Yes(_)) => "PROVED"
+    case Outcome.Determined(Answer.No(e)) => s"NO: $e fits every condition"
+    case Outcome.Contradictory(rests, _) =>
       s"THE CONDITIONS CONTRADICT EACH OTHER:\n${rests.map("    " + _).mkString("\n")}"
-    case Outcome.Unsettled(c, end) =>
-      s"NOT SETTLED: the text may or may not say \"$c\", and the answer hangs on it. Read as it was:\n" +
+    case Outcome.Open(Doubt.Read(c, other), end) =>
+      s"NOT SETTLED: the text may or may not say \"$c\", and the answer hangs on it. " +
+        other.fold("")(e => s"Read otherwise, this is possible: $e. ") + "Read as it was:\n" +
         told(Run(end, r.turns))
-    case Outcome.Disputed(other, end) =>
+    case Outcome.Open(Doubt.Freely(other), end) =>
       s"NOT SETTLED: as the text was read, no answer is possible; solved freely, the model finds $other. " +
         s"One of these conditions may be read wrongly:\n${told(Run(end, r.turns))}"
-    case Outcome.GaveUp(known) => s"NOT SOLVED. Known so far:\n${known.map("    " + _).mkString("\n")}"
+    case Outcome.Unknown(known) => s"NOT SOLVED. Known so far:\n${known.map("    " + _).mkString("\n")}"
 
   def main(args: Array[String]): Unit =
     val given_ = args.mkString(" ")
@@ -144,13 +140,13 @@ object Main:
       println,
       thinking(url, name, tokens)
     )
-    val r = solve(text, model, sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40), println)
-      .map(confirmed(_, alone(url, name, tokens)(text)))
+    val budget = sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40)
+    lazy val free = alone(url, name, tokens)(text)
+    val r = model.read(text).flatMap(solve(_, model, budget, println, free))
     println(r.fold(why => s"NOT READ: $why", told))
     if !proved(r) then
-      val reply = alone(url, name, tokens)(text)
       println(
-        s"\nNOT PROVED, the model's own answer (it may be wrong): ${answers(reply).getOrElse(reply.takeRight(600))}"
+        s"\nNOT PROVED, the model's own answer (it may be wrong): ${answers(free).getOrElse(free.takeRight(600))}"
       )
     println(
       f"${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get} tokens written, ${r.fold(_ => 0, _.turns.length)} steps"

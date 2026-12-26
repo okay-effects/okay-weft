@@ -232,10 +232,10 @@ object Bench:
 
   /** the answers a run gives, each its numbers in the order asked; None: it gives none */
   private def given_(run: Run, ask: Ask): Option[Set[List[Int]]] = run.outcome match
-    case Outcome.Impossible(_, _) => Some(Set.empty)
-    case Outcome.Yes(_) => Some(Set(List(1)))
-    case Outcome.No(_) => Some(Set(List(0)))
-    case Outcome.Solved(a, es, _, _) => Some(ask match
+    case Outcome.Contradictory(_, _) => Some(Set.empty)
+    case Outcome.Determined(Answer.Yes(_)) => Some(Set(List(1)))
+    case Outcome.Determined(Answer.No(_)) => Some(Set(List(0)))
+    case Outcome.Determined(Answer.Values(a, es, _, _)) => Some(ask match
         case Ask.Find(names) => es.map(e =>
             val at = e.split(", ").map(_.split(" = ")).filter(_.length == 2).map(p => p(0) -> p(1).toInt).toMap
             names.map(at)
@@ -299,7 +299,8 @@ object Bench:
     // reason: with a seed, tasks of `Reasoned`; harder: of `Harder`
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
-    val names = args.filterNot(a => Set("plain", "hard", "list", "reason", "harder", "worlds")(a) || a.contains("=")).toSet
+    val modes = Set("plain", "hard", "list", "reason", "harder", "worlds")
+    val names = args.filterNot(a => modes(a) || a.contains("=")).toSet
     var right, wrong, none, ownRight, ownWrong = 0
     val from = set("seed") match
       case Some(seed) =>
@@ -327,7 +328,7 @@ object Bench:
               val model = Model(Main.chat(url, name, tokens), println, Main.thinking(url, name, tokens))
               model.read(c.text).flatMap(t =>
                 def freely = Main.alone(url, name, tokens)(c.text)
-                Main.solve(t, model, 25, println).map(Main.confirmed(_, freely)).map { r =>
+                Main.solve(t, model, 25, println, freely).map { r =>
                   println(Main.told(r)); given_(r, t.ask)
                 }
               )

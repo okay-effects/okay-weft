@@ -8,9 +8,9 @@ import okay.proof.Term.{D, I, V}
  * is to be judged by the SENTENCE it was made from ("Eve is 3rd, Finn 1st, Dan 2nd: is it so that Eve finished not
  * between them?"), which is another work than to write a formula: a slip of the one is not the slip of the other.
  *
- * The cases are not any: each comparison in the condition is put just at its edge (equal, one more, one less), in a case
- * where the whole hangs on it. So a wrong sign, number or name shows itself in one of them. And what the condition does
- * not forbid is shown too, two the same or a number below 0: so does a part left out. */
+ * The cases are not any: each comparison in the condition is put just at its edge (equal, one more, one less), in a
+ * case where the whole hangs on it. So a wrong sign, number or name shows itself in one of them. And what the
+ * condition does not forbid is shown too, two the same or a number below 0: so does a part left out. */
 object Worlds:
   /** the numbers of the condition's own unknowns, and whether the condition holds there */
   final case class World(values: List[(String, Rat)], holds: Boolean)

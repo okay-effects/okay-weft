@@ -24,10 +24,10 @@ private[steps] final class Answers(posed: Posed):
   /** `t`, an answer `read` and proved: the end, if it is possible too */
   def shown(t: Thm): Either[Verdict, End] =
     def solved(es: List[Map[V, Rat]], of: List[Formula]) =
-      Right(End(Outcome.Solved(show(t.concl), es.map(show), rests(t), t), of))
+      Right(End(Outcome.Determined(Answer.Values(show(t.concl), es.map(show), rests(t), t)), of))
     asked match
       case Left(why) => Left(Verdict.Unfit(why))
-      case Right(_: Goal.Statement) => Right(End(Outcome.Yes(t)))
+      case Right(_: Goal.Statement) => Right(End(Outcome.Determined(Answer.Yes(t))))
       case Right(_: Goal.Bound) =>
         val reached = t.concl match { case Le(a, b) => Eq(a, b); case g => g }
         examples(given_(reached)) match
@@ -38,7 +38,8 @@ private[steps] final class Answers(posed: Posed):
         val es = options.map(o => o -> examples(given_(o)).headOption)
         val real = if integers.isEmpty && es.exists(_._2.isEmpty) then reals(options) else None
         def impossible(o: Formula) = follows(False, given_(o).map(judge.assume)).isDefined
-        if real.nonEmpty then Right(End(Outcome.Solved(show(t.concl), real.get, rests(t), t), options, roots = true))
+        if real.nonEmpty then
+          Right(End(Outcome.Determined(Answer.Values(show(t.concl), real.get, rests(t), t)), options, roots = true))
         else
           es.collect { case (o, None) => o } match
             case out if out.nonEmpty && out.forall(impossible) => Left(Verdict.Unfit(
