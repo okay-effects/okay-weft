@@ -303,7 +303,10 @@ object Bench:
             else
               val model = Model(Main.chat(url, name, tokens), println, Main.thinking(url, name, tokens))
               model.read(c.text).flatMap(t =>
-                Main.solve(t, model, 25, println).map { r => println(Main.told(r)); given_(r, t.ask) }
+                def freely = Main.alone(url, name, tokens)(c.text)
+                Main.solve(t, model, 25, println).map(Main.confirmed(_, freely)).map { r =>
+                  println(Main.told(r)); given_(r, t.ask)
+                }
               )
           catch case e: Exception => Left(e.toString)
         val verdict = got match

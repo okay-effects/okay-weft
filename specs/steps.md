@@ -93,6 +93,13 @@ for nothing, a proof of 0.05 s took 6.4 s. An example against a claim is looked 
 Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
 shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
 
+Where that finds nothing within a second, `OneByOne` goes the way one goes by hand: an equation with one unknown left
+gives its value, which is put into every other fact; then an unknown of few values, or a fact with `or`, is gone through
+by cases, the narrowest first. A chain of equations, a table of places, a ring of liars end so in a second or two.
+
+A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely, finds none
+either; else the end is `Disputed` and the conditions are shown: a slip of the reading ends in the same way.
+
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 
 `steps/Test/runMain weft.steps.Bench [plain] seed=… each=…`: random tasks of eight families (`Unseen`), a seed a set.
@@ -180,6 +187,7 @@ of `Reasoned`. The next change is measured on another.
 ## Parts
 
 `Statement` (text ↔ formula), `Judge` (proofs by cases over okay-proof's arithmetic), `Examples` (exact search, for
-examples), `Real` (that a real solution exists, by a change of sign),
+examples), `Corners` (the best of linear conditions), `OneByOne` (values one by one),
+`Real` (that a real solution exists, by a change of sign),
 `Steps` (a machine: state and move in, state and verdict out; the proposer is a function), `Reading`, `Model`
 (what asks a language model), `Main`.

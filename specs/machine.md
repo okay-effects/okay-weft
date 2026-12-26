@@ -127,10 +127,15 @@ As effects: `Read`, `Propose`, `Find`, `Judge`, `AskUser`. The machine is one pr
 
 Four improvements follow, the first two with no model at all:
 
-1. **Values one by one** (an engine): an equation with one unknown left gives its value, proved and put into the rest;
-   an unknown of few values is gone through by cases, the narrowest first. The proof is made of small theorems. The model
-   is asked for a step only after this.
-2. **A contradiction is no answer to "find"**: it is a question about the reading.
+1. **Values one by one** (an engine; BUILT 2026-12-26, `OneByOne`): an equation with one unknown left gives its value,
+   proved and put into the rest; an unknown of few values is gone through by cases, the narrowest first. The proof is made
+   of small theorems. The model is asked for a step only after this. With exact readings and no model, 42 of 42 liars,
+   places and marbles of seed 213 were proved in one step, 1.0 s in the middle, 1.9 s at most. How many unanswered tasks
+   this ends, only a fresh set with the model will say.
+2. **A contradiction is checked by another route** (BUILT, `Main.confirmed`; not measured with the model). It may be the
+   right end: in the logs it was so in 57 runs, of tasks made to have no answer, and wrong in 4. So the model is asked
+   the task once more, freely, with no reading to share the slip with; unless it too finds no answer, the end is
+   `Disputed`: not an answer, and the conditions in doubt are shown.
 3. **Notions instead of formulas**: the language gets names with one definition each: `between(e, f, d)`,
    `distinct(...)`, `exactly 2 of (...)`, `says(b, ...)`, `p <-> q`. The model names what the words name; the machine
    writes the formula. In this set it wrote "a liar's words are false" by hand for each speaker, and "exactly 2" as a

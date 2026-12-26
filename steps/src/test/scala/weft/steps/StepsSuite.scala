@@ -508,6 +508,88 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(alone(most).outcome match { case Outcome.Solved(a, _, _, _) => a; case o => o.toString },
       "5*a + 4*b <= 38")
 
+  test("values one by one: a chain of equations, unknowns of few values; as the model wrote them, in one step"):
+    def alone(t: Task) = Steps.of(t).fold(sys.error, identity).solve(_ => (Move.Drop, ""), 1, plain = true).outcome
+    def one(t: Task, says: String) = alone(t) match
+      case Outcome.Solved(a, _, _, proof) =>
+        assertEquals(a.filterNot("()".contains(_)), says)
+        assert(Certificate.checkAlone(Certificate.of(proof)).isRight)
+      case o => fail(o.toString)
+    one(
+      task(
+        ints("a", "b", "c", "a1", "b1", "c1", "a2", "b2", "c2", "a3", "b3", "c3", "a4", "b4", "c4", "a5", "b5", "c5"),
+        Ask.Find(List("a", "b", "c")),
+        "a1 = a - a/4 - 2 and b1 = b + a/4 + 2 and c1 = c",
+        "a2 = a1 and b2 = b1 + c1/3 + 5 and c2 = c1 - c1/3 - 5",
+        "a3 = a2 + b2/4 + 4 and b3 = b2 - b2/4 - 4 and c3 = c2",
+        "a4 = a3 + b3/2 + 6 and b4 = b3 - b3/2 - 6 and c4 = c3",
+        "a5 = a4 - a4/2 - 2 and b5 = b4 + a4/2 + 2 and c5 = c4",
+        "a5 = 88 and b5 = 165 and c5 = 89",
+        "a >= 0 and b >= 0 and c >= 0",
+        "a mod 4 = 0; c1 mod 3 = 0; b2 mod 4 = 0; b3 mod 2 = 0; a4 mod 2 = 0"
+      ),
+      "a = 52 and b = 149 and c = 141"
+    )
+    one(
+      task(
+        ints("a", "b", "c", "d", "e"),
+        Ask.Find(List("a", "b", "c", "d", "e")),
+        "0 <= a <= 1 and 0 <= b <= 1 and 0 <= c <= 1 and 0 <= d <= 1 and 0 <= e <= 1",
+        "(a = 1 -> d = e) and (a = 0 -> d != e)",
+        "(b = 1 -> (5 - (a + b + c + d + e)) = 2) and (b = 0 -> (5 - (a + b + c + d + e)) != 2)",
+        "(c = 1 -> (e = 1 -> a = 0)) and (c = 0 -> not(e = 1 -> a = 0))",
+        "(d = 1 -> (5 - (a + b + c + d + e)) = 3) and (d = 0 -> (5 - (a + b + c + d + e)) != 3)",
+        "(e = 1 -> (d = 1 -> a = 0)) and (e = 0 -> not(d = 1 -> a = 0))"
+      ),
+      "a = 0 and b = 1 and c = 1 and d = 0 and e = 1"
+    )
+    val six = List("a", "b", "c", "d", "e", "f")
+    alone(task(
+      ints(six*),
+      Ask.Find(six),
+      six.map(x => s"1 <= $x <= 6").mkString(" and "),
+      six.combinations(2).map(p => s"${p(0)} != ${p(1)}").mkString(" and "),
+      "abs(c - f) = 2",
+      "c < f",
+      "e + f = 10",
+      "not ((b < f and f < c) or (c < f and f < b))"
+    )) match
+      case Outcome.Solved(_, es, _, _) => assertEquals(es.length, 4)
+      case o => fail(o.toString)
+
+  test("values one by one, against going through them all: nothing false is proved, little is missed"):
+    val rnd = scala.util.Random(11)
+    var proved, missed, refused = 0
+    for _ <- 1 to 150 do
+      def c = rnd.between(-3, 4)
+      def atom = s"$c*x + $c*y + $c*z ${Seq("=", "<=", "!=")(rnd.nextInt(3))} ${rnd.between(-6, 7)}"
+      val st = Statement(List("x", "y", "z"), Sort.Int)
+      val known = List("0 <= x <= 3", "0 <= y <= 3", "0 <= z <= 3", atom, s"$atom or $atom", s"(x + y) mod 3 = $c")
+        .flatMap(s => st.read(s).toOption)
+      val goal = st.read(s"$atom or $atom").toOption.get
+      val look = Examples(st.variables, st.variables.toSet, st.definitions)
+      val follows = (for x <- 0 to 3; y <- 0 to 3; z <- 0 to 3 yield
+        val m = look.remainders(st.variables.zip(List(x, y, z).map(Rat(_))).toMap)
+        !known.forall(look.truth(_, m).contains(true)) || look.truth(goal, m).contains(true)).forall(identity)
+      val j = Judge(Kernel(Theory.empty))
+      val from = known ++ st.definitions.flatMap(_.says)
+      OneByOne(j, st.variables, st.variables.toSet, st.definitions, 5).prove(goal, from.map(j.assume)) match
+        case Some(t) =>
+          assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
+          assert(t.hyps.subsetOf(from.toSet)); proved += 1
+        case None => if follows then missed += 1 else refused += 1
+    println(s"one by one: proved $proved, does not follow $refused, follows and not found $missed")
+    assert(proved > 20, proved); assert(missed <= 3, missed)
+
+  test("no answer is possible: the model alone must find none either"):
+    val r = play(task(ints("x"), Ask.Find(List("x")), "x > 3", "x < 2"), Move.Drop)
+    assert(Main.confirmed(r, "so none.\nANSWERS: [ ]").outcome.isInstanceOf[Outcome.Impossible])
+    val doubted = Main.confirmed(r, "ANSWERS: [[7]]")
+    assertEquals(doubted.outcome, Outcome.Disputed("[[7]]", r.outcome))
+    assert(!Main.proved(Right(doubted)))
+    val other = play(task(ints("x"), Ask.Find(List("x")), "x = 3"), Move.Drop)
+    assertEquals(Main.confirmed(other, sys.error("not asked")), other)
+
   test("of any amounts the best is at a corner, whatever its fractions"):
     val t = task(reals("r", "g", "b"), Ask.Max("11*r + 7*g + 13*b"),
       "2*r + 7*g + 5*b <= 42; 9*r + 2*g + 8*b <= 78; 2*r + 3*g + 4*b <= 69", "r >= 0; g >= 0; b >= 0")

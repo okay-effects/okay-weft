@@ -82,6 +82,9 @@ enum Outcome:
 
   /** `end` was reached, and it is another one where the text is read with (or without) `condition` */
   case Unsettled(condition: String, end: Outcome)
+  /** the conditions contradict each other as they were read, and the model, solving freely, finds `other`: one of the
+   * two is wrong, and more often than not the reading */
+  case Disputed(other: String, end: Outcome)
   case GaveUp(known: List[String])
 
 final case class Run(outcome: Outcome, turns: List[Turn])
@@ -143,7 +146,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       .fold(end)(Outcome.Unsettled(_, end))
 
   private def ended(o: Outcome): Boolean = o match
-    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) => false
+    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) | Outcome.Disputed(_, _) => false
     case _ => true
 
   /** what an end was shown possible by an example of: each value answered, the bound reached, the statement broken */
@@ -360,6 +363,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               )
             case _ => (Right(s), Verdict.Unfit(s"you are inside \"${s.frames.head.about}\": conclude it first"))
 
+  private def oneByOne = OneByOne(judge, st.variables, integers, st.definitions, seconds = 15)
+
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
     examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
@@ -371,7 +376,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val which =
           if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
         (Right(s), Verdict.NotSo(seen(e) + which))
-      case None => judge.prove(f, known(s)).orElse(byRemainders(s, f)) match
+      case None => judge.prove(f, known(s), 1).orElse(oneByOne.prove(f, known(s)))
+          .orElse(judge.prove(f, known(s))).orElse(byRemainders(s, f)) match
           case Some(t) => next(t)
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 

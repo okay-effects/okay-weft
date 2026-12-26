@@ -161,7 +161,8 @@ divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...), abs(a - b). No division by an unknown (multiply it
 out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a
-sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
+sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without
+"for all": x*x + y*y >= 2*x*y."""
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.

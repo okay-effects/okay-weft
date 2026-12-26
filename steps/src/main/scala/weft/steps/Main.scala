@@ -81,10 +81,18 @@ object Main:
 
   /** the run came to an end that is proved */
   def proved(r: Either[String, Run]): Boolean = r.exists(_.outcome match
-    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) => false
+    case Outcome.GaveUp(_) | Outcome.Unsettled(_, _) | Outcome.Disputed(_, _) => false
     case _ => true)
 
   private lazy val client = HttpClient.newHttpClient()
+
+  /** NO ANSWER IS POSSIBLE, as the text was read: proved, and yet a slip of the reading ends so too. Asked of the model
+   * alone, which has no reading to share the slip with: it must find none either. `alone`: its reply to the text */
+  def confirmed(r: Run, alone: => String): Run = r.outcome match
+    case end: Outcome.Impossible =>
+      val other = answers(alone).getOrElse("no answer it could state")
+      if other.filterNot(_.isWhitespace) == "[]" then r else r.copy(outcome = Outcome.Disputed(other, end))
+    case _ => r
 
   def solve(text: String, model: Model, budget: Int, out: String => Unit): Either[String, Run] =
     model.read(text).flatMap(solve(_, model, budget, out))
@@ -116,6 +124,9 @@ object Main:
     case Outcome.Unsettled(c, end) =>
       s"NOT SETTLED: the text may or may not say \"$c\", and the answer hangs on it. Read as it was:\n" +
         told(Run(end, r.turns))
+    case Outcome.Disputed(other, end) =>
+      s"NOT SETTLED: as the text was read, no answer is possible; solved freely, the model finds $other. " +
+        s"One of these conditions may be read wrongly:\n${told(Run(end, r.turns))}"
     case Outcome.GaveUp(known) => s"NOT SOLVED. Known so far:\n${known.map("    " + _).mkString("\n")}"
 
   def main(args: Array[String]): Unit =
@@ -134,6 +145,7 @@ object Main:
       thinking(url, name, tokens)
     )
     val r = solve(text, model, sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40), println)
+      .map(confirmed(_, alone(url, name, tokens)(text)))
     println(r.fold(why => s"NOT READ: $why", told))
     if !proved(r) then
       val reply = alone(url, name, tokens)(text)

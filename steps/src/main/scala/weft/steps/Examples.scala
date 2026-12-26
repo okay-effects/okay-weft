@@ -11,6 +11,8 @@ final case class Rat private (n: BigInt, d: BigInt):
   def *(o: Rat) = Rat(n * o.n, d * o.d)
   def /(o: Rat) = Rat(n * o.d, d * o.n)
   def whole: Boolean = d == 1
+  def floor: BigInt = (n - n.mod(d)) / d
+  def ceil: BigInt = -(Rat.zero - this).floor
   def compare(o: Rat): Int = (n * o.d).compare(o.n * d)
   override def toString = if d == 1 then n.toString else s"$n/$d"
 object Rat:
@@ -67,8 +69,12 @@ final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Def
     // rounds of growing size: the smallest examples first
     val sizes = List(4, 12, 40, 150, 1000)
     val it = sizes.iterator
-    while out.length < most && left > 0 && it.hasNext do
+    val bounds = all.filter(integers).map(v => v -> range(parts, v)).toMap
+    // a round that went through every value there is leaves nothing for a larger one
+    var more = true
+    while more && out.length < most && left > 0 && it.hasNext do
       val size = it.next()
+      more = false
       val stop = left - budget / sizes.length
       def go(m0: Values): Unit =
         left -= 1
@@ -83,12 +89,24 @@ final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Def
                 case Some(_) =>
                   // the unknown in the most formulas next
                   val v = all.filterNot(m.contains).maxBy(v => parts.count(_.free.contains(v)))
-                  values(size, integers(v)).takeWhile(_ => left > stop && out.length < most).foreach(x =>
+                  val (lo, hi) = bounds.getOrElse(v, (None, None))
+                  if !(lo.exists(_ >= -size) && hi.exists(_ <= size)) then more = true
+                  values(size, integers(v)).filter(x =>
+                    lo.forall(n => x.n >= n * x.d) && hi.forall(n => x.n <= n * x.d)
+                  ).takeWhile(_ => left > stop && out.length < most).foreach(x =>
                     go(m.updated(v, x))
                   )
           }
       go(Map.empty)
+      if left <= stop then more = true
     out
+
+  /** the bounds said outright of a whole unknown */
+  private def range(parts: List[Formula], v: V): (Option[BigInt], Option[BigInt]) =
+    def n(t: Term) = Option.when(t.free.isEmpty)(value(t, Map.empty)).flatten
+    val los = parts.collect { case Le(a, `v`) => n(a).map(_.ceil); case Lt(a, `v`) => n(a).map(_.floor + 1) }.flatten
+    val his = parts.collect { case Le(`v`, a) => n(a).map(_.floor); case Lt(`v`, a) => n(a).map(_.ceil - 1) }.flatten
+    (los.maxOption, his.minOption)
 
   private def values(size: Int, integer: Boolean): Iterator[Rat] =
     val whole = Iterator(0) ++ Iterator.from(1).takeWhile(_ <= size).flatMap(i => Iterator(i, -i))

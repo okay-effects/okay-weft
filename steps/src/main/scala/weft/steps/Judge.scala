@@ -13,7 +13,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
   import Judge.*
   private val lemmas = Lemmas(kernel)
 
-  private def get(r: Rule): Thm = kernel.derive(r).fold(why => throw Refused(why), identity)
+  private[steps] def get(r: Rule): Thm = kernel.derive(r).fold(why => throw Refused(why), identity)
   def assume(f: Formula): Thm = get(Rule.Assume(f))
 
   /** a proof of `goal` from `known` found in the time given, or none */
@@ -65,6 +65,9 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     val whole = into(e, target)
     if !whole.hyps.contains(t.concl) then whole else get(Rule.ImpE(get(Rule.ImpI(t.concl, whole)), t))
 
+  /** `t`, one of the options of `target` (or a contradiction), as `target` */
+  def weaken(t: Thm, target: Formula): Thm = into(t, target)
+
   /** `t` as one of the disjuncts of `target`; from a contradiction, anything */
   private def into(t: Thm, target: Formula): Thm =
     if t.concl == target then t
@@ -78,6 +81,17 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
   private def within(f: Formula, of: Formula): Boolean = f == of || (of match
     case Or(a, b) => within(f, a) || within(f, b)
     case _ => false)
+
+  /** conjunctions and negations taken apart */
+  def opened(t: Thm): List[Thm] = t.concl match
+    case And(_, _) => opened(get(Rule.AndE1(t))) ++ opened(get(Rule.AndE2(t)))
+    case Not(Not(_)) => opened(get(Rule.Classic(t)))
+    case Not(Or(a, b)) =>
+      val na = get(Rule.NotI(a, get(Rule.NotE(t, get(Rule.OrI1(assume(a), b))))))
+      val nb = get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.OrI2(a, assume(b)))))))
+      opened(na) ++ opened(nb)
+    case True => Nil
+    case _ => List(t)
 
   private final class Search(until: Long):
     private var left = splits
@@ -203,17 +217,6 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
             // several ways: chosen again in each case
             .orElse(split(if puts.length > 1 then open else puts.head))
         }
-
-    /** conjunctions and negations taken apart */
-    private def opened(t: Thm): List[Thm] = t.concl match
-      case And(_, _) => opened(get(Rule.AndE1(t))) ++ opened(get(Rule.AndE2(t)))
-      case Not(Not(_)) => opened(get(Rule.Classic(t)))
-      case Not(Or(a, b)) =>
-        val na = get(Rule.NotI(a, get(Rule.NotE(t, get(Rule.OrI1(assume(a), b))))))
-        val nb = get(Rule.NotI(b, get(Rule.NotE(t, get(Rule.OrI2(a, assume(b)))))))
-        opened(na) ++ opened(nb)
-      case True => Nil
-      case _ => List(t)
 
     /** an unknown of a product with several equations for it (its remainders by 7 and by 13): each first, once */
     private def openings(open: List[Thm]): List[List[Thm]] =
