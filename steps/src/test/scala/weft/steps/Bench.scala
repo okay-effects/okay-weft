@@ -233,6 +233,8 @@ object Bench:
   /** the answers a run gives, each its numbers in the order asked; None: it gives none */
   private def given_(run: Run, ask: Ask): Option[Set[List[Int]]] = run.outcome match
     case Outcome.Impossible(_, _) => Some(Set.empty)
+    case Outcome.Yes(_) => Some(Set(List(1)))
+    case Outcome.No(_) => Some(Set(List(0)))
     case Outcome.Solved(a, es, _, _) => Some(ask match
         case Ask.Find(names) => es.map(e =>
             val at = e.split(", ").map(_.split(" = ")).map(p => p(0) -> p(1).toInt).toMap
@@ -242,7 +244,9 @@ object Bench:
     case _ => None
 
   private def plain(c: Case, tokens: AtomicInteger): Option[Set[List[Int]]] =
-    val reply = Main.alone(url, name, tokens)(c.text)
+    val yesNo = Reasoned.yesNo(c.name.takeWhile(_ != '-'))
+    val reply =
+      Main.alone(url, name, tokens)(c.text + (if yesNo then " (For yes answer the number 1, for no 0.)" else ""))
     println(reply.takeRight(400))
     Main.answers(reply)
       .flatMap(a => scala.util.Try(Json.fromText(a)).toOption).collect { case Json.Arr(xs) =>
@@ -258,13 +262,15 @@ object Bench:
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
+    // reason: with a seed, tasks of `Reasoned`
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
-    val names = args.filterNot(a => Set("plain", "hard", "list")(a) || a.contains("=")).toSet
+    val names = args.filterNot(a => Set("plain", "hard", "list", "reason")(a) || a.contains("=")).toSet
     var right, wrong, none, ownRight, ownWrong = 0
     val from = set("seed") match
       case Some(seed) =>
-        val all = Unseen.cases(seed.toInt, set("each").fold(4)(_.toInt))
+        val each = set("each").fold(4)(_.toInt)
+        val all = if args.contains("reason") then Reasoned.cases(seed.toInt, each) else Unseen.cases(seed.toInt, each)
         set("part").map(_.split("/").map(_.toInt)).fold(all) { p =>
           all.zipWithIndex.collect { case (c, i) if i % p(1) == p(0) - 1 => c }
         }
