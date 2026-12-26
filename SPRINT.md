@@ -24,10 +24,11 @@
   nested cases of `never` (676 s once). New seeds: the spent ones are listed in specs/steps.md.
 - [x] Harder families (`Harder`), one search tree, the engines as one list. Seeds 227 and 223, 72 tasks: steps 66 right,
   1 wrong, 5 no answer; the model alone 60 right, 11 wrong, 1 none. In `main`. (DONE 2026-12-26)
-- [x] Notions (`between`, `exactly 2 of`), four outcomes, three mends of the reading. Seed 229, 48 tasks: 43 right, 2
-  wrong, 3 none; the version before on the same 42, 2, 4; the model alone 41, 7, 0. (DONE 2026-12-26)
-- [ ] Two more notions, for the two wrong answers of seed 229: "gives" (what leaves one comes to the other) and people
-  counted by groups. Then a new seed.
+- [x] Notions (`between`, `exactly 2 of`), four outcomes, three mends of the reading. Seed 229, 48 tasks: 44 right, 1
+  wrong, 3 none; the version before on the same 42, 2, 4; the model alone 42, 6, 0 (after a wrong key was mended). (DONE 2026-12-26)
+- [x] Two more notions, "gives" (`moved`) and people counted by groups (`groups`). Seed 233: no gain, see specs/steps.md.
+  (DONE 2026-12-26)
+- [ ] Tasks of others (GSM8K, MATH levels 4-5; `Bench file=...`): what the solver is worth outside its own families.
 - [x] A reading tested on worlds: the model's false alarms counted, 12 of 45 right conditions; not used in reading, see
   specs/steps.md. (DONE 2026-12-26)
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.

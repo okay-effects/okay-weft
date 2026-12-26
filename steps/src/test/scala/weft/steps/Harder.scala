@@ -145,9 +145,9 @@ object Harder:
     )
   )
 
-  private def twos(n: Int, a: Int, b: Int, c: Int, d: Int): List[Int] =
+  private[steps] def twos(n: Int, a: Int, b: Int, c: Int, d: Int): List[Int] =
     for
-      t <- r(d, a.min(b).min(c)); ab <- r(0, a.min(b) - t); ac <- r(0, a.min(c) - t - ab); bc <- r(0, b.min(c) - t)
+      t <- r(d, a.min(b).min(c)); ab <- r(0, a.min(b) - t); ac <- r(0, (a - t - ab).min(c - t)); bc <- r(0, b.min(c) - t)
       if ab + bc + t <= b && ac + bc + t <= c && a + b + c - ab - ac - bc - 2 * t == n
     yield ab + ac + bc
 

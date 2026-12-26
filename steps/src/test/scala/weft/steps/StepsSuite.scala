@@ -670,6 +670,7 @@ class StepsSuite extends munit.FunSuite:
     for b <- 0 to 9; b1 <- -1 to 5; a1 <- 3 to 12 do
       val m = st.variables.zip(List(5, a1, b, b1).map(Rat(_))).toMap
       assertEquals(look.truth(f, m), Some(b % 2 == 0 && b1 == b - b / 2 - 1 && a1 == 5 + b / 2 + 1), s"$b $b1 $a1")
+    assert(st.read("moved(b/2, b -> b1, a -> a)").left.exists(_.contains("another name")))
     assert(st.read("moved(b/2, b1, a1)").left.exists(_.contains("before -> after")))
     assertEquals(read("(a = 1) <-> (b = 2)"), read("a = 1 <-> b = 2"))
     assertEquals(read("a + b is divisible by 3"), read("3 | (a + b)"))
@@ -694,6 +695,17 @@ class StepsSuite extends munit.FunSuite:
       if said then so += 1
       assertEquals(said, real(v), v.toString)
     assertEquals(so, real.size)
+
+  test("the bench's own answers for groups that overlap: as the notion has them"):
+    val names = List("e", "one", "three")
+    val st = Statement(names, Sort.Int)
+    for (n, a, b, c, d) <- List((32, 31, 20, 26, 3), (34, 33, 11, 26, 4), (31, 30, 23, 29, 4), (28, 19, 14, 25, 3)) do
+      val f = st.read(s"groups($a, $b, $c; one, e, three) and one + e + three = $n and three >= $d")
+        .fold(sys.error, identity)
+      val look = Examples(st.variables, st.variables.toSet)
+      val fits = for e <- 0 to n; three <- d to n - e
+        if look.truth(f, st.variables.zip(List(e, n - e - three, three).map(Rat(_))).toMap).contains(true) yield e
+      assertEquals(Harder.twos(n, a, b, c, d).toSet, fits.toSet, s"$n $a $b $c $d")
 
   test("conditions of the same words are tested as one, within what each unknown can be"):
     val t = Task("", ints("p", "a", "b", "k"), List(Given("21 speak Polish", "p = 21"), Given("Ann lies", "a = b"),
