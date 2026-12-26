@@ -215,6 +215,9 @@ reasoning ones: `cargo`, `hands`, `implies`, `liars`, `mix`, `overlap`, `places`
 
 | set | who | right | wrong | no answer | median, mean time |
 |---|---|---|---|---|---|
+| **seed 229, 48 tasks** | the model alone | 41 | 7 | 0 | 57, 60 s |
+| | steps, the one tree | 42 | 2 | 4 | 40, 52 s |
+| | **steps, with notions and four outcomes** | **43** | **2** | 3 | 41, 55 s |
 | **seed 227, 48 tasks, the one tree** | the model alone | 41 | 7 | 0 | 58, 62 s |
 | | **steps** | **42** | **1** | 5 | 49, 68 s |
 | **seed 223, 24 tasks of `cargo`, `mix`, `residues` only** | the model alone | 19 | 4 | 1 | 67, 82 s |
@@ -236,7 +239,16 @@ The five with no answer: a helper name shifted by one between readings (hands-1)
 reading (hands-4), a syntax slip told with the wrong reason (liars-1), a slip in one reading (overlap-1), a quote not
 word for word (overlap-3). The first, third and last are mended after this set.
 
-In these 120 tasks the model never split into cases nor supposed anything: the tree does it. It made a claim of its own
+**Seed 229, the same tasks by both versions**: six differ, three better with notions and two worse, one from no answer to
+a wrong one; within what one run to another gives, so no gain is shown. What can be told apart: places-6, "not between"
+written by hand and wrong, is right with the notion, as are all six of `places`. The two wrong of the new version are
+readings again. hands-2: "Ben gives Ann half, and 1 more" as `b - b/2 - 1` left and `+ b/2 - 1` come, in both readings.
+overlap-3: an equation worked out in the head (and wrongly) in place of what the words say; the model alone gave the
+same wrong answer. The older version gave none there, as a quote not word for word had it refuse the reading: letting
+such quotes be has its price. Next of the kind of `between`: a notion for "gives" (what leaves one comes to the other)
+and one for people counted by groups.
+
+In the 120 tasks of seeds 227, 223, 113 and 73 the model never split into cases nor supposed anything: the tree does it. It made a claim of its own
 in a few tasks only.
 
 ### What did not help, and what is left
@@ -249,7 +261,7 @@ cases until the steps ran out (1).
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
-of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227 of `Harder`.
+of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229 of `Harder`.
 The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
