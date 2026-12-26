@@ -448,6 +448,43 @@ class StepsSuite extends munit.FunSuite:
     val no = play(task(ints("n"), Ask.Decide("n*n > n"), "n >= 0"), Move.Answer(""))
     assertEquals(no.outcome, Outcome.No("n = 0"))
 
+  test("two statements with '->' stay two; 'c/2 is an integer' says that c is even"):
+    val st = Statement(List("a", "b", "c"), Sort.Int)
+    def s(t: String) = st.read(t).map(Statement.show(_, st.definitions))
+    assertEquals(s("a = 1 -> b = c; a = 0 -> b != c"), s("(a = 1 -> b = c) and (a = 0 -> b != c)"))
+    assertEquals(s("a = 1 -> (b = 0; c = 1);"), s("a = 1 -> (b = 0 and c = 1)"))
+    assert(s("a = 1 -> b = c and a = 0 -> b != c").left.exists(_.contains("brackets")))
+    assertEquals(s("c/2 is an integer"), Right("(c mod 2) = 0"))
+
+  test("a quantity worked out and used nowhere is asked about; '1 times' loses no number"):
+    def t(second: String) = Task("", ints("b", "c", "b1", "c1", "b2"),
+      List(Given("", "b1 = b/2 - 4 and c1 = c + b/2 + 4"), Given("", s"b2 = $second + c1/3 + 2; b2 = 40; c1 >= 0")),
+      Ask.Find(List("b", "c")))
+    assertEquals(Reading.doubts(t("b")).map(_.take(5)), List("b1 is"))
+    assertEquals(Reading.doubts(t("b1")), Nil)
+    val once = Task("", ints("a", "r"), List(Given("plus 1 times the square", "r = a^2")), Ask.Find(List("r")))
+    assertEquals(Reading.doubts(once), Nil)
+
+  test("money made of whole chests is whole; a half is not"):
+    val us = List(Unknown("t", "", true), Unknown("e", "", false), Unknown("h", "", false))
+    val gs = List("e = 23*t + 4", "h = t/2").map(Given("", _))
+    assertEquals(Reading.whole(us, gs).map(_.integer), List(true, true, false))
+
+  test("of any amounts the best is at a corner, whatever its fractions"):
+    val t = task(reals("r", "g", "b"), Ask.Max("11*r + 7*g + 13*b"),
+      "2*r + 7*g + 5*b <= 42; 9*r + 2*g + 8*b <= 78; 2*r + 3*g + 4*b <= 69", "r >= 0; g >= 0; b >= 0")
+    play(t, Move.Claim("11*r + 7*g + 13*b <= 120")).outcome match
+      case Outcome.Solved(_, List(e), _, _) => assert(e.contains("r = 54/29"), e)
+      case o => fail(o.toString)
+    // whole chests, a rule with "or": the best is not found by going up from any example
+    val whole = task(ints("a", "b", "c", "d", "e"), Ask.Max("e"),
+      "13*a + 4*b + 11*c + 10*d <= 84; 9*a + 6*b + 12*c + 4*d <= 89; a + b + c + d <= 10",
+      "a >= 0; b >= 0; c >= 0; d >= 0", "a > 0 -> d >= 2", "e = 32*a + 12*b + 26*c + 22*d")
+    assertEquals(play(whole, Move.Claim("e <= 208")).outcome.getClass, classOf[Outcome.Solved])
+    // better without end: no best is shown
+    val free = task(reals("r", "g"), Ask.Max("r + g"), "r <= 5; g >= 0")
+    assert(!play(free, Move.Claim("r + g <= 5")).outcome.isInstanceOf[Outcome.Solved])
+
   test("rationals: exact, a third is a third"):
     val r = play(
       Task("", List(Unknown("x", "", false)), List(Given("", "x/2 + x = 0.5")), Ask.Find(List("x"))),

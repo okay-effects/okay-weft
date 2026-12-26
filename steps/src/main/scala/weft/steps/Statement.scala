@@ -22,7 +22,7 @@ final class Statement(val names: List[String], val sort: Sort):
   def read(text: String): Either[String, Formula] =
     try
       val p = Parser(tokens(said(text)))
-      val f = p.implication()
+      val f = p.statement()
       p.end()
       Right(f)
     catch case e: Unreadable => Left(s"\"$text\": ${e.getMessage}")
@@ -42,7 +42,7 @@ final class Statement(val names: List[String], val sort: Sort):
     val list = s"$name(?:\\s*(?:,\\s*and|,|and)\\s+$name)*"
     val words = (s"($list)\\s+(?:is|are)\\s+(?:both\\s+|all\\s+|an?\\s+)?" +
       raw"(positive|non-?negative|different|distinct)?\s*(integers?|whole numbers?)?(?=\s*(?:$$|[).,;]|and\b|or\b))").r
-    words.replaceAllIn(text.replace(";", " and "), m =>
+    words.replaceAllIn(text, m =>
       val ns = name.r.findAllIn(m.group(1)).toList
       val sign = Option(m.group(2)).toList.flatMap {
         case "positive" => ns.map(n => s"$n > 0")
@@ -104,9 +104,18 @@ final class Statement(val names: List[String], val sort: Sort):
       if !skip(t) then fail(s"'$t' expected" + (if peek == "" then " at the end" else s" before '$peek'"))
     def end(): Unit = if i < ts.length then fail(s"not understood from '$peek' on")
 
-    def implication(): Formula =
+    /** `a; b`: two statements, each whole: `x = 1 -> y = 2; x = 0 -> y = 3` */
+    def statement(): Formula =
+      val a = implication()
+      if skip(";") && peek != "" && peek != ")" then And(a, statement()) else a
+    private def implication(): Formula =
       val a = or()
-      if skip("->") then Or(not(a), implication()) else a
+      if skip("->") then
+        val b = or()
+        // "x -> y and z -> w" is meant as two, and would be read as one
+        if peek == "->" then fail("two '->' in one statement: put each in brackets, (a -> b) and (c -> d)")
+        Or(not(a), b)
+      else a
     private def or(): Formula =
       val a = and()
       if skip("or") then Or(a, or()) else a
@@ -118,10 +127,10 @@ final class Statement(val names: List[String], val sort: Sort):
       else if peek == "(" then
         // a statement in brackets, or a number's expression that begins with one: the first that reads
         val at = i
-        try { need("("); val f = implication(); need(")"); if after(peek) then f else fail("an expression") }
+        try { need("("); val f = statement(); need(")"); if after(peek) then f else fail("an expression") }
         catch case _: Unreadable => { i = at; comparison() }
       else comparison()
-    private def after(t: String): Boolean = Set("", ")", "or", "and", ",", "->")(t)
+    private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->")(t)
 
     private def comparison(): Formula =
       val first = sum()
@@ -130,7 +139,9 @@ final class Statement(val names: List[String], val sort: Sort):
         return Eq(m.rest, lit(0))
       if skip("integer") then
         // "n is an integer": nothing new where the unknowns are integers; elsewhere it cannot be said
-        return if sort == Sort.Int then Eq(lit(0), lit(0))
+        // (c/2 is one says that c is even)
+        return if sort == Sort.Int then
+          if first.den == 1 then Eq(lit(0), lit(0)) else Eq(mod(E(first.num), E(lit(first.den))).rest, lit(0))
         else fail("'is an integer' cannot be said of a real number here")
       if Set("even", "odd")(peek) then
         val m = mod(first, E(lit(2)))
@@ -232,7 +243,7 @@ object Statement:
   private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
 
   private val token =
-    raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,|≤≥≠·×−∧∨¬→∣])".r
+    raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,;|≤≥≠·×−∧∨¬→∣])".r
   private val same = Map(
     "=>" -> "->",
     "→" -> "->",

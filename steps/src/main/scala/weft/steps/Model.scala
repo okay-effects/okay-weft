@@ -16,7 +16,32 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     first(text).flatMap { a =>
       log("reading 1:\n" + show(a))
       settle(a, again(a), 2, Nil, Nil)
-    }
+    }.flatMap(consistent)
+
+  /** CONDITIONS THAT CONTRADICT EACH OTHER are a task with no answer, or a slip two readings share: looked for once,
+   * and what is found counts only if a reading not told of it says the same. An outvoted reading that contradicts
+   * itself is no doubt of one that does not */
+  private def consistent(t: Task): Either[String, Task] =
+    if !Reading.contradicts(t, t.givens) then Right(t.copy(others = t.others.filterNot(Reading.contradicts(t, _))))
+    else
+      log("the conditions contradict each other: read once more")
+      def same(a: Task, b: Task) = Reading.compare(a, b).exists(_.isEmpty)
+      val mended = attempt(
+        readingWords,
+        s"TASK:\n${t.text}\n\nUse exactly these unknowns:\n${unknowns(t)}\n\nThis reading was made:\n${show(t)}\n" +
+          "Its conditions contradict each other, so nothing could be the answer. Go through them one by one: does " +
+          "each say what its words say, and go on from the right quantity? Write it again, corrected, or the same if " +
+          "the task really has no answer.",
+        2
+      )(j => task(t.text, j).copy(unknowns = t.unknowns))
+      mended match
+        case Right(m) if !same(m, t) =>
+          log("mended:\n" + show(m))
+          again(t) match
+            case Right(b) if same(b, m) => Right(m)
+            case Right(b) if same(b, t) => Right(t)
+            case _ => Left("the task's reading is not settled: read one way its conditions contradict each other")
+        case _ => Right(t)
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
     def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
@@ -213,11 +238,12 @@ smallest value: the example that reaches it, and why nothing is better."""
     val a = j.field("ask").getOrElse(sys.error("no \"ask\""))
     val says = s(a, "says")
     val any = Statement.unquantified(says)
+    // an empty statement: the quote's condition is in another one
+    val givens = l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty)
     Task(
       text,
-      l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")),
-      // an empty statement: the quote's condition is in another one
-      l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty),
+      Reading.whole(l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")), givens),
+      givens,
       s(a, "kind") match
         // "decide: find r" is no yes-or-no question
         case k if k == "find" || says.startsWith("find ") => Ask.Find(named(says, l("unknowns").map(s(_, "name"))))

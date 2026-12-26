@@ -126,7 +126,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val fs = other.map(_._2) ++ definitions
         val known = fs.map(judge.assume)
         val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
-        def possible(f: Formula) = examples(f :: fs).nonEmpty || roots && Real(st.variables).solutions(fs).nonEmpty
+        def possible(f: Formula) = reaching(f :: fs).nonEmpty || roots && Real(st.variables).solutions(fs).nonEmpty
         used.find(f => judge.prove(f, known).isEmpty).map(show).orElse(
           if shown.forall(possible) then None
           // the condition of the other reading that this one does not make: it is what the answer hangs on
@@ -181,6 +181,23 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case None if by == 1 && !st.variables.forall(_.sort == Sort.Int) => go(at, 0, rising = false)
           case None => at
     go(from, 1, rising = true)
+
+  /** the best there is, where the conditions are linear: worked out exactly (`Corners`). An observation too: that
+   * nothing is better is still to be proved */
+  private def exact(g: Goal.Bound): Option[(Rat, String)] =
+    val look = Examples(st.variables, integers, st.definitions, budget = 20_000)
+    Corners.best(st.variables, integers, conditions.map(_._2) ++ definitions, look, g.e, g.most).flatMap(valued(g, _))
+      // none: they may be better without end
+      .filter(b => beyond(g, b._1, 1).forall(f => look.find(f :: conditions.map(_._2) ++ definitions).isEmpty))
+  private def corners(fs: List[Formula]): List[Map[V, Rat]] =
+    if integers.nonEmpty || st.variables.exists(_.sort == Sort.Int) then Nil
+    else
+      val look = Examples(st.variables, integers, st.definitions)
+      Corners(st.variables, fs).getOrElse(Nil).filter(m => fs.forall(look.truth(_, m).contains(true)))
+
+  /** an example of `fs`, be it one of fractions no search by size comes to */
+  private def reaching(fs: List[Formula]): Option[Map[V, Rat]] =
+    examples(fs).headOption.orElse(corners(fs).headOption)
 
   /** better than `n` by `by` at least; by 0: better at all */
   private def beyond(g: Goal.Bound, n: Rat, by: BigInt): Option[Formula] =
@@ -249,7 +266,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case Left(end) => Run(settled(end), (turn :: s.turns).reverse)
           case Right(n) => go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), left - 1)
     val best = asked.toOption.collect { case g: Goal.Bound => g }
-      .flatMap(g => fitting(True).flatMap(valued(g, _)).map(climbed(g, _)))
+      .flatMap(g => exact(g).orElse(fitting(True).flatMap(valued(g, _)).map(climbed(g, _))))
     closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1, best)) match
       case Left(end) => Run(settled(end), Nil)
       case Right(s) => go(s, budget)
@@ -574,7 +591,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
           case Left(why) => bad(why)
           case Right(f) => proved(s, f) { t =>
               val reached = f match { case Le(a, b) => Eq(a, b); case g => g }
-              examples(reached :: givens ++ definitions).headOption match
+              reaching(reached :: givens ++ definitions) match
                 case Some(m) => solved(t, List(m), List(reached))
                 case None =>
                   (Right(s), Verdict.Open("the bound is proved, but no example reaches it: is there a better one?"))

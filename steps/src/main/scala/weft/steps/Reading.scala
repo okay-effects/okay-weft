@@ -1,7 +1,8 @@
 package weft.steps
 
-import okay.proof.{Formula, Sort}
+import okay.proof.{Fns, Formula, Sort, Term}
 import okay.proof.Formula.*
+import okay.proof.Term.V
 
 /** THE READING CHECKED: the one place the kernel cannot vouch for — whether the formulas say what the prose says. What
  * can be checked is: each condition quotes the prose; each number of the prose is used; and a second reading, made
@@ -30,7 +31,8 @@ object Reading:
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
     unquoted ++ form ++ unused
 
-  private def numbers(s: String): Set[String] = number.findAllIn(s).toSet
+  /** ("1 times the square" is the square: no number is lost) */
+  private def numbers(s: String): Set[String] = number.findAllIn(s.replaceAll(raw"\b1 times\b", "")).toSet
 
   /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read
    * as 40 of both */
@@ -43,7 +45,52 @@ object Reading:
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
   def doubts(t: Task): List[String] = careless(t.givens, asked(t.ask)).map((g, ns) =>
-    s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?")
+    s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
+    idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
+      "something else, or is one missing?")
+
+  /** `v`, or (its fraction cleared) a number of it */
+  private def is(t: Term, v: V): Boolean = t match
+    case Term.Ap(fn, List(k, x)) if fn == Fns.mul || fn == Fns.dmul => k.free.isEmpty && x == v
+    case x => x == v
+
+  /** names worked out and then not used: "b1 = b - 4", and what follows goes on from b again */
+  private def idle(t: Task): List[String] = t.ask match
+    case Ask.Find(asked) =>
+      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+      val atoms = t.givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts)
+      st.variables.filterNot(v => asked.contains(v.name)).filter { v =>
+        // "b1 >= 0" ties it to nothing
+        atoms.filter(f => f.free.contains(v) && (f.free.size > 1 || f.isInstanceOf[Eq])) match
+          case List(Eq(a, b)) => is(a, v) || is(b, v)
+          case _ => false
+      }.map(_.name)
+    case _ => Nil
+
+  /** a sum of money, called real, that is 23 times a count of chests and so on, is whole as they are. One unknown not
+   * whole makes all the task's numbers fractions for the judge, and what holds of whole chests only is not provable */
+  def whole(unknowns: List[Unknown], givens: List[Given]): List[Unknown] =
+    val names = unknowns.map(_.name)
+    val st = Statement(names, Sort.Int)
+    val fs = givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts)
+    def go(integer: Set[String]): Set[String] =
+      val more = fs.flatMap {
+        case Eq(a, b) => List(a -> b, b -> a).collect {
+            case (v: V, t) if names.contains(v.name) && t.free.forall(x => integer(x.name)) => v.name
+          }
+        case _ => Nil
+      }.filterNot(integer)
+      if more.isEmpty then integer else go(integer ++ more)
+    val are = go(unknowns.filter(_.integer).map(_.name).toSet)
+    unknowns.map(u => u.copy(integer = are(u.name)))
+
+  /** the conditions cannot all hold: so the task has no answer, or it is misread */
+  def contradicts(t: Task, givens: List[Given], judge: Judge = Judge()): Boolean =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    val fs = givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
+    val ints = st.variables.zip(t.unknowns).collect { case (v, u) if u.integer => v }.toSet
+    Examples(st.variables, ints, st.definitions).find(fs).isEmpty &&
+    judge.contradiction(fs.map(judge.assume)).isDefined
 
   /** AN OUTVOTED READING, its slips put right: where it quotes a number and lost it, and the settled reading has it,
    * the settled reading's conditions on the numbers of that quote stand instead. All else it says is still a doubt */
