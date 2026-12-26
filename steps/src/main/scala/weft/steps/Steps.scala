@@ -250,12 +250,24 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   private def rests(t: Thm): List[String] =
     conditions.collect { case (q, f) if t.hyps.contains(f) => s"${show(f)}  (\"$q\")" }
 
-  def solve(next: Proposer, budget: Int = 40, heard: Turn => Unit = _ => ()): Run =
+  /** THE FIRST STEP is plain, where the search has found examples: that there are no others, or none better. Made here,
+   * judged as any step; a better one shown against it is taken in its place. Not proved, the proposer goes on */
+  private def plainly(s: State): Option[(Move, String)] =
+    val says = asked match
+      case Right(_: Goal.Values) if s.turns.isEmpty && found.nonEmpty => Some(found.map(f => s"($f)").mkString(" or "))
+      case Right(g: Goal.Bound) if s.turns.length < 3 && s.turns.forall(_.verdict.isInstanceOf[Verdict.NotSo]) =>
+        s.best.flatMap((n, _) => bound(g, n.toString).toOption).map(show)
+      case _ => None
+    says.map(t => (Move.Claim(t), "the search found no other, or none better"))
+
+  /** `plain`: the first step made without the proposer, where it is plain */
+  def solve(next: Proposer, budget: Int = 40, heard: Turn => Unit = _ => (), plain: Boolean = false): Run =
     @annotation.tailrec
     def go(s: State, left: Int): Run =
       if left <= 0 then Run(Outcome.GaveUp(s.frames.last.facts.reverse.map(f => show(f.thm.concl))), s.turns.reverse)
       else
-        val (move, why) = next(view(s, left))
+        val own = if plain then plainly(s) else None
+        val (move, why) = own.getOrElse(next(view(s, left)))
         val (after1, verdict) =
           if refused(s, move) then
             (Right(s), Again)
@@ -264,7 +276,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         heard(turn)
         after1 match
           case Left(end) => Run(settled(end), (turn :: s.turns).reverse)
-          case Right(n) => go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), left - 1)
+          case Right(n) =>
+            go(n.copy(turns = turn :: s.turns, best = better(s.best, move)), if own.isEmpty then left - 1 else left)
     val best = asked.toOption.collect { case g: Goal.Bound => g }
       .flatMap(g => exact(g).orElse(fitting(True).flatMap(valued(g, _)).map(climbed(g, _))))
     closed(State(List(Frame("", givenFacts.reverse, Kind.Root)), Nil, 1, best)) match

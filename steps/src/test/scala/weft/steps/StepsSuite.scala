@@ -453,7 +453,14 @@ class StepsSuite extends munit.FunSuite:
     def s(t: String) = st.read(t).map(Statement.show(_, st.definitions))
     assertEquals(s("a = 1 -> b = c; a = 0 -> b != c"), s("(a = 1 -> b = c) and (a = 0 -> b != c)"))
     assertEquals(s("a = 1 -> (b = 0; c = 1);"), s("a = 1 -> (b = 0 and c = 1)"))
-    assert(s("a = 1 -> b = c and a = 0 -> b != c").left.exists(_.contains("brackets")))
+    assertEquals(s("a = 1 -> b = c and a = 0 -> b != c"), s("(a = 1 -> b = c) and (a = 0 -> b != c)"))
+    assertEquals(
+      s("(a = 1) -> ((b = 1) -> (c = 0)) and (a = 0) -> not ((b = 1) -> (c = 0))"),
+      s("(a = 1 -> (b = 1 -> c = 0)) and (a = 0 -> (b = 1 and c != 0))")
+    )
+    // where the second begins is not plain
+    assert(s("a = 1 -> b = c and b = 2 and a = 0 -> b != c").left.exists(_.contains("brackets")))
+    assert(s("a = 1 -> b = 1 -> c = 1").left.exists(_.contains("brackets")))
     assertEquals(s("c/2 is an integer"), Right("(c mod 2) = 0"))
 
   test("a quantity worked out and used nowhere is asked about; '1 times' loses no number"):
@@ -469,6 +476,15 @@ class StepsSuite extends munit.FunSuite:
     val us = List(Unknown("t", "", true), Unknown("e", "", false), Unknown("h", "", false))
     val gs = List("e = 23*t + 4", "h = t/2").map(Given("", _))
     assertEquals(Reading.whole(us, gs).map(_.integer), List(true, true, false))
+
+  test("the first step, where the search has found the answer: made without the proposer, judged as any"):
+    def alone(t: Task) = Steps.of(t).fold(sys.error, identity)
+      .solve(_ => (Move.Drop, ""), 1, plain = true)
+    val t = task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 12", "a*b = 35", "a < b")
+    assert(alone(t).outcome.isInstanceOf[Outcome.Solved])
+    val most = task(ints("a", "b"), Ask.Max("5*a + 4*b"), "6*a + 5*b <= 47", "a >= 0; b >= 0; a <= 4")
+    assertEquals(alone(most).outcome match { case Outcome.Solved(a, _, _, _) => a; case o => o.toString },
+      "5*a + 4*b <= 38")
 
   test("of any amounts the best is at a corner, whatever its fractions"):
     val t = task(reals("r", "g", "b"), Ask.Max("11*r + 7*g + 13*b"),

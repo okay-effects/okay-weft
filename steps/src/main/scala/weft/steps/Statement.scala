@@ -112,16 +112,28 @@ final class Statement(val names: List[String], val sort: Sort):
       val a = or()
       if skip("->") then
         val b = or()
-        // "x -> y and z -> w" is meant as two, and would be read as one
-        if peek == "->" then fail("two '->' in one statement: put each in brackets, (a -> b) and (c -> d)")
-        Or(not(a), b)
+        if !skip("->") then Or(not(a), b)
+        else
+          // "x -> y and z -> w" is two statements; of longer ones it is not plain where the second begins
+          b match
+            case And(y, z) if spoken == 2 && peek != "" => And(Or(not(a), y), Or(not(z), last()))
+            case _ => fail("two '->' in one statement: put each in brackets, (a -> b) and (c -> d)")
       else a
+    private def last(): Formula =
+      val f = or()
+      if peek == "->" then fail("three '->' in one statement: put each in brackets, (a -> b) and (c -> d)") else f
     private def or(): Formula =
       val a = and()
       if skip("or") then Or(a, or()) else a
     private def and(): Formula =
       val a = atom()
-      if skip("and") || skip(",") then And(a, and()) else a
+      if skip("and") || skip(",") then
+        val b = and()
+        spoken += 1
+        And(a, b)
+      else { spoken = 1; a }
+    /** how many statements the last "and" joined */
+    private var spoken = 0
     private def atom(): Formula =
       if skip("not") then not(atom())
       else if peek == "(" then

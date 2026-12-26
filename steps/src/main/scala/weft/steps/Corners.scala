@@ -28,8 +28,8 @@ object Corners:
         Some(go(from, choices, need).distinct)
 
   /** THE BEST THERE IS under linear conditions, some of them joined by "or", some unknowns whole: the best corner;
-   * where it is not whole, or breaks an "or", the parts it falls into, each by itself, those that cannot be better left out.
-   * An example all the same: that nothing is better is not proved here (and better without end is not seen) */
+   * where it is not whole, or breaks an "or", the parts it falls into, each by itself, those that cannot be better left
+   * out.   * An example all the same: that nothing is better is not proved here (and better without end is not seen) */
   def best(vs: List[V], integers: Set[V], fs: List[Formula], look: Examples, of: Term, larger: Boolean,
       millis: Int = 3000): Option[Map[V, Rat]] =
     val until = System.nanoTime() + millis * 1_000_000L

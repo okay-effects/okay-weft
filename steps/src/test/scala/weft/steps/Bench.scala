@@ -284,7 +284,7 @@ object Bench:
           all.zipWithIndex.collect { case (c, i) if i % p(1) == p(0) - 1 => c }
         }
       case None => if args.contains("hard") then cases.dropWhile(_.name != "nineteen") else cases
-    for c <- from if names.isEmpty || names(c.name) do
+    for c <- from if names.isEmpty || names(c.name) || names(c.name.takeWhile(_ != '-')) do
       val want = c.answers().toSet
       val tokens = AtomicInteger(0)
       val t0 = System.nanoTime()

@@ -94,7 +94,8 @@ object Main:
       model.propose(model.draft(task)),
       budget,
       t =>
-        out(s"  ${Model.say(t.move)}    (${t.why})\n      ${Model.say(t.verdict)}")
+        out(s"  ${Model.say(t.move)}    (${t.why})\n      ${Model.say(t.verdict)}"),
+      plain = true
     ))
 
   def told(r: Run): String = r.outcome match
