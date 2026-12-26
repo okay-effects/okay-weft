@@ -116,7 +116,7 @@ finds none either: a slip of the reading ends in the same way.
 the task, and written out as a formula here, once. "Not between" was once written by hand as "between, or before both", and
 the answer was wrong.
 
-## A reading tested on worlds (`Worlds`; built, not used in reading yet)
+## A reading tested on worlds (`Worlds`; built, not used in reading)
 
 For each condition small cases of numbers are made in which it holds and in which it does not: every comparison put just
 at its edge where the whole hangs on it; both sides of an "if" together; numbers below 0 and two the same, where nothing
@@ -124,8 +124,17 @@ forbids them. The model is then to judge the WORDS in each case, the condition n
 
 Without the model, by slips put into right readings of the logs, at most 12 cases for a condition: of 1101 slips in the
 condition itself 1026 are shown by some case (93 %), 54 end in "the case does not say", 21 are missed, most of them one
-bound left out of a long list. A wrong name (302) always ends in "does not say". How often the model judges a right
-condition's case wrongly is not known yet, and decides whether it can be used.
+bound left out of a long list. A wrong name (302) always ends in "does not say". 
+
+With the model (seed 221, 16 tasks, the 14 it read; the 45 conditions of readings that gave the right answer, 319
+cases): it judges 32 cases (10 %) otherwise than the right condition does, never "does not say", and 12 of the 45
+conditions (27 %) get at least one such alarm. None of them in `cargo`, `implies`, `places` ("not between" too),
+`residues`; they are in the words of liars, in sums of several numbers, and where the words quoted say less than the
+condition ("Of 43 guests" for "none is negative"). Too many to refuse a reading for one, and 10 to 90 s a task: so
+reading does not use it. The first try was worse by faults of the test itself: held to a form the model wrote an empty
+list; cases outside what an unknown can be; two conditions of the same words judged apart (`Worlds.together`).
+
+What it may serve for: two readings that differ, asked only of a case where they do; not built.
 
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 

@@ -143,7 +143,7 @@ Four improvements follow, the first two with no model at all:
    `distinct(...)`, `exactly 2 of (...)`, `says(b, ...)`, `p <-> q`. The model names what the words name; the machine
    writes the formula. In this set it wrote "a liar's words are false" by hand for each speaker, and "exactly 2" as a
    remainder. This is §3.5 made smaller: what is shared by classes is the notion, so a class may need no form at all.
-4. **A reading tested on worlds** (the cases are BUILT, `Worlds`, see steps.md; not used yet). For each
+4. **A reading tested on worlds** (the cases are BUILT, `Worlds`, see steps.md; an alarm on 27 % of right conditions, so not used). For each
    condition the search makes a small case that fits it and one that breaks it,
    and the model is asked of the SENTENCE alone: "Eve is 2nd, Finn 1st, Dan 3rd: is it true that Eve finished not
    between Finn and Dan?" Yes or no against what the condition says. To judge a case is another task than to write a
