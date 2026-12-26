@@ -276,16 +276,17 @@ class StepsSuite extends munit.FunSuite:
 
   test("a remainder and bounds: the values are counted out, and proved to be all"):
     val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 700", "n mod 11 = 4", "n mod 20 = 9")
-    // known before the first step, and shown possible: the task is over
-    val r = play(t)
-    val all = (100 to 700).filter(n => n % 11 == 4 && n % 20 == 9).map(n => s"n = $n").toList
-    r.outcome match
-      case Outcome.Solved(_, es, _, _) => assertEquals(es, all)
-      case o => fail(o.toString)
-    // not all that is asked is known by it: it goes on
+    // the first step is plain, and nobody is asked for a move
+    def alone(t: Task) = Steps.of(t).fold(sys.error, identity)
+      .solve(_ => fail("a proposer was needed"), 1, plain = true).outcome match
+        case Outcome.Solved(_, es, _, _) => es
+        case o => fail(o.toString)
+    val all = (100 to 700).filter(n => n % 11 == 4 && n % 20 == 9).toList
+    assertEquals(alone(t), all.map(n => s"n = $n"))
+    // and an unknown told by it
     val more = t.copy(unknowns = ints("n", "k"), ask = Ask.Find(List("n", "k")),
       givens = t.givens :+ Given("", "k = n - 9"))
-    assert(play(more, Move.Claim("n > 0")).outcome.isInstanceOf[Outcome.GaveUp])
+    assertEquals(alone(more), all.map(n => s"n = $n, k = ${n - 9}"))
 
   test("facts with 'or' that are not needed do not stand in the way of a proof"):
     val t = task(ints("n"), Ask.Find(List("n")), "100 <= n <= 1300", "n mod 10 = 3", "n mod 7 = 5", "n mod 9 = 2",

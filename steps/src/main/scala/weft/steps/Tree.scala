@@ -197,7 +197,8 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
     }
 
   /** the fewest cases there are: the values of an integer between its bounds, a fact with `or`; the two halves of a
-   * wide range; at last a `≠`, less or more. With the fact it stands for */
+   * wide range. At last what says little of any value, and is settled by itself where the values are gone through: an
+   * `or` with a `≠` in it, and a `≠`, less or more. With the fact it stands for */
   private def narrowest(facts: List[Thm]): Option[(Thm, Thm)] =
     val within = ranges(facts)
     val ranged = names.filter(_.sort == Sort.Int).flatMap { v =>
@@ -215,11 +216,13 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
     // remainders that others hang on, before those others
     val first = ranged.zip(names.filter(v => v.sort == Sort.Int && within.contains(v)))
       .collect { case (x, v) if leading(v) => x }.minByOption(_._1)
-    val ors = facts.collect { case t if t.concl.isInstanceOf[Or] =>
-      (BigInt(Statement.options(t.concl).length), () => Some(t)) }
+    val (weak, strong) = facts.filter(_.concl.isInstanceOf[Or]).map(t => t -> Statement.options(t.concl))
+      .partition(_._2.exists { case Not(Eq(_, _)) => true; case _ => false })
+    def ors(of: List[(Thm, List[Formula])]) = of.map((t, options) => (BigInt(options.length), () => Some(t)))
     def unequal = facts.iterator.collect { case t @ Known(Not(Eq(a, b))) => t -> Or(Lt(a, b), Lt(b, a)) }
       .flatMap((t, f) => judge.prove(f, List(t), 1).map(_ -> t)).nextOption()
-    first.orElse((ranged ++ ors).minByOption(_._1)).fold(unequal)(_._2().map(t => t -> t))
+    first.orElse((ranged ++ ors(strong)).minByOption(_._1)).orElse(ors(weak).minByOption(_._1))
+      .fold(unequal)(_._2().map(t => t -> t))
 
 object Tree:
   /** `lo ≤ v` by the fact `below`, `v ≤ hi` by `above` */

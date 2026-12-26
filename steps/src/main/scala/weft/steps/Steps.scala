@@ -130,10 +130,10 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val known = fs.map(judge.assume)
         val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
         def possible(f: Formula) = reaching(f :: fs).nonEmpty || roots && Real(st.variables).solutions(fs).nonEmpty
-        used.find(f => judge.prove(f, known).isEmpty).map(show).orElse(
+        used.find(f => follows(f, known).isEmpty).map(show).orElse(
           if shown.forall(possible) then None
           // the condition of the other reading that this one does not make: it is what the answer hangs on
-          else other.find((_, f) => judge.prove(f, conditions.map(c => judge.assume(c._2))).isEmpty)
+          else other.find((_, f) => follows(f, conditions.map(c => judge.assume(c._2))).isEmpty)
             .orElse(other.headOption).map(_._1))
       }.nextOption()
     (end match
@@ -374,6 +374,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     named()
     Tree(judge, st.variables, integers, st.definitions)
 
+  private def follows(f: Formula, known: List[Thm]): Option[Thm] =
+    tree.prove(f, known) match { case Tree.Found.Proved(t) => Some(t); case _ => None }
+
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
     def against(e: Map[V, Rat]): Next =
@@ -392,9 +395,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       case Tree.Found.Against(e) => against(e)
       case Tree.Found.Open => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
           case Some(e) => against(e)
-          case None => judge.prove(f, known(s)) match
-              case Some(t) => next(t)
-              case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
+          case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   /** A REMAINDER OF A PRODUCT (`(a*b + a^2) mod 9`) goes by the remainders of its unknowns: they are given names, and
    * the tree goes through them as through any unknowns of few values. An unknown told by an equation, by what tells it */
@@ -423,7 +424,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       // what holds outside the branch too is known there: it is not lost, nor to be proved in each of the others
       val root = s.copy(frames = s.frames.takeRight(1))
       def outside = Option.when(s.frames.length > 1 && examples(Statement.not(f) :: known(root).map(_.concl)).isEmpty)(
-        judge.prove(f, known(root), 2)
+        follows(f, known(root))
       ).flatten
       outside match
         case Some(t) => after(s.learnOutside(t), Verdict.Proved(s"${show(f)} (in every case, not only here)"))
@@ -452,7 +453,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val against = if first && open then examples(Statement.not(g) :: conditions.map(_._2) ++ definitions).headOption
         else None
         against.foreach(_ => shown = List(Statement.not(g)))
-        return against.map(e => Outcome.No(show(e))).orElse(judge.prove(g, known(root), 2).map(Outcome.Yes(_)))
+        return against.map(e => Outcome.No(show(e))).orElse(follows(g, known(root)).map(Outcome.Yes(_)))
       case Right(Goal.Values(vs)) =>
         root.frames.last.facts.take(3).map(_.thm.concl)
           .filter(f => Statement.options(f).forall(o => gives(vs, o) && valued(vs, o))).map(show)
@@ -475,20 +476,16 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   )
 
   private def went(before: State, verdict: Verdict): Next =
-    val (s, v) = counted(before).fold((before, verdict))(t =>
-      (before.learn(t), verdict match
-        case Verdict.Proved(w) => Verdict.Proved(s"$w; so ${show(t.concl)}")
-        case Verdict.Opened(w) if w.nonEmpty => Verdict.Opened(s"$w; so ${show(t.concl)}")
-        case _ => verdict))
+    val (s, v) = (before, verdict)
     val known_ = known(s)
     examples(known_.map(_.concl), 2) match
-      case Nil => judge.contradiction(known_) match
+      case Nil => follows(False, known_) match
           case None => (Right(s), v)
           case Some(no) => contradicted(s, no, v)
       case List(m) => (s.frames.head.kind, asked) match
           case (_: Kind.Case, Right(Goal.Values(vs))) if vs.forall(m(_).whole) =>
             val f = vs.map(x => Eq(x, literal(x, m(x).n))).reduceRight[Formula](And(_, _))
-            judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+            follows(f, known_).fold((Right(s), v): Next)(ended(s, _, v))
           case _ => settledCase(s, known_, v)
       case ms => (s.frames.head.kind, asked) match
           // examples without end, and what is asked the same in all of them
@@ -496,44 +493,19 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               if vs.forall(v => ms.map(_(v)).distinct.length == 1 && ms.head(v).whole) =>
             val f = vs.map(x => Eq(x, literal(x, ms.head(x).n))).reduceRight[Formula](And(_, _))
             if examples(Statement.not(f) :: known_.map(_.concl)).nonEmpty then (Right(s), v)
-            else judge.prove(f, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+            else follows(f, known_).fold((Right(s), v): Next)(ended(s, _, v))
           case _ => settledCase(s, known_, v)
   /** a case where what is asked is so already, or where nothing better is: done */
   private def settledCase(s: State, known_ : List[Thm], v: Verdict): Next = (s.frames.head.kind, asked) match
     case (_: Kind.Case, Right(Goal.Statement(g, _))) =>
-      judge.prove(g, known_, 2).fold((Right(s), v): Next)(ended(s, _, v))
+      follows(g, known_).fold((Right(s), v): Next)(ended(s, _, v))
     case _ => noBetter(s, known_, v)
   private def noBetter(s: State, known_ : List[Thm], v: Verdict): Next =
     (s.frames.head.kind, asked, s.best) match
       case (_: Kind.Case, Right(g: Goal.Bound), Some((n, _))) if !unbeaten(s, n) =>
-        bound(g, n.toString).toOption.flatMap(judge.prove(_, known_, 2)).fold((Right(s), v): Next)(ended(s, _, v))
+        bound(g, n.toString).toOption.flatMap(follows(_, known_)).fold((Right(s), v): Next)(ended(s, _, v))
       case _ => (Right(s), v)
 
-  /** THE VALUES COUNTED OUT: an integer between known bounds, with a remainder known, is one of a few numbers. They are
-   * written down by going through the range, and known because that they are all is proved */
-  private def counted(s: State): Option[Thm] =
-    val known_ = known(s)
-    val facts = known_.flatMap(t => Statement.parts(t.concl))
-    val look = Examples(st.variables, integers, st.definitions)
-    st.variables.iterator.filter(integers).flatMap { x =>
-      def of(m: Statement.Mod) = m.of.free == Set(x) && facts.exists {
-        case Eq(a, b) => Set(a, b).contains(m.rest) && (a.free ++ b.free).size == 1
-        case _ => false
-      }
-      val los = facts.collect { case Le(Term.I(n), `x`) => n; case Lt(Term.I(n), `x`) => n + 1 }
-      val his = facts.collect { case Le(`x`, Term.I(n)) => n; case Lt(`x`, Term.I(n)) => n - 1 }
-      if los.isEmpty || his.isEmpty || his.min - los.max > 20_000 ||
-        !st.definitions.exists { case m: Statement.Mod => of(m); case _ => false }
-      then None
-      else
-        val ns = (los.max to his.min).iterator.filter { n =>
-          val m = look.remainders(Map(x -> Rat(n)))
-          facts.forall(look.truth(_, m) != Some(false))
-        }.take(9).toList
-        val fs = ns.map(n => Eq(x, literal(x, n)): Formula)
-        if ns.isEmpty || ns.length > 8 || known_.exists(t => Statement.options(t.concl).forall(fs.contains)) then None
-        else judge.prove(fs.reduceRight(Or(_, _)), known_, 2)
-    }.nextOption()
   private def literal(x: V, n: BigInt): Term = if x.sort == Sort.Int then Term.I(n) else Term.D(BigDecimal(n))
   private def contradicted(s: State, no: Thm, v: Verdict): Next =
     s.frames.head.kind match
@@ -593,7 +565,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
       (Left(Outcome.Solved(show(t.concl), es.map(show), rests(t), t)), Verdict.Proved(show(t.concl)))
     asked match
       case Left(why) => bad(why)
-      case Right(Goal.Statement(g, open)) => judge.prove(g, known(s)) match
+      case Right(Goal.Statement(g, open)) => follows(g, known(s)) match
           case Some(t) => (Left(Outcome.Yes(t)), Verdict.Proved(show(g)))
           case None => examples(Statement.not(g) :: givens ++ definitions).headOption match
               case Some(e) if open =>
@@ -616,7 +588,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
                 val es = options.map(o => o -> examples(o :: givens ++ definitions).headOption)
                 val real = if integers.isEmpty && es.exists(_._2.isEmpty) then reals(options) else None
                 def impossible(o: Formula) =
-                  judge.prove(False, judge.assume(o) :: (givens ++ definitions).map(judge.assume)).isDefined
+                  follows(False, judge.assume(o) :: (givens ++ definitions).map(judge.assume)).isDefined
                 if real.nonEmpty then
                   roots = true
                   shown = options
