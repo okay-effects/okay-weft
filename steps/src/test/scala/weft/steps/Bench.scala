@@ -262,15 +262,18 @@ object Bench:
 
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
-    // reason: with a seed, tasks of `Reasoned`
+    // reason: with a seed, tasks of `Reasoned`; harder: of `Harder`
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
-    val names = args.filterNot(a => Set("plain", "hard", "list", "reason")(a) || a.contains("=")).toSet
+    val names = args.filterNot(a => Set("plain", "hard", "list", "reason", "harder")(a) || a.contains("=")).toSet
     var right, wrong, none, ownRight, ownWrong = 0
     val from = set("seed") match
       case Some(seed) =>
         val each = set("each").fold(4)(_.toInt)
-        val all = if args.contains("reason") then Reasoned.cases(seed.toInt, each) else Unseen.cases(seed.toInt, each)
+        val all =
+          if args.contains("reason") then Reasoned.cases(seed.toInt, each)
+          else if args.contains("harder") then Harder.cases(seed.toInt, each)
+          else Unseen.cases(seed.toInt, each)
         set("part").map(_.split("/").map(_.toInt)).fold(all) { p =>
           all.zipWithIndex.collect { case (c, i) if i % p(1) == p(0) - 1 => c }
         }

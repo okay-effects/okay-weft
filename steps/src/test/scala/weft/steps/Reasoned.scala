@@ -97,4 +97,4 @@ object Reasoned:
       Case(s"$name-$i", text, () => answers)
 
   /** asked for yes or no */
-  val yesNo: Set[String] = Set("always", "never", "form")
+  val yesNo: Set[String] = Set("always", "never", "form", "implies")
