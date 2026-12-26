@@ -134,15 +134,15 @@ Four improvements follow, the first two with no model at all:
    liars, places and marbles of seed 213 were proved in one step, 1.0 s in the middle, 1.9 s at most. How many
    unanswered
    tasks this ends, only a fresh set with the model will say.
-2. **A contradiction is checked by another route** (BUILT, `Main.confirmed`; not measured with the model). It may be the
+2. **A contradiction is checked by another route** (BUILT, now in `Settled`; not measured with the model). It may be the
    right end: in the logs it was so in 57 runs, of tasks made to have no answer, and wrong in 4. So the model is asked
    the task once more, freely, with no reading to share the slip with; unless it too finds no answer, the end is
    `Disputed`: not an answer, and the conditions in doubt are shown.
-3. **Notions instead of formulas**: the language gets names with one definition each: `between(e, f, d)`,
+3. **Notions instead of formulas** (BUILT 2026-12-26 but for `says`, which is `p <-> q`; not measured): the language gets names with one definition each: `between(e, f, d)`,
    `distinct(...)`, `exactly 2 of (...)`, `says(b, ...)`, `p <-> q`. The model names what the words name; the machine
    writes the formula. In this set it wrote "a liar's words are false" by hand for each speaker, and "exactly 2" as a
    remainder. This is §3.5 made smaller: what is shared by classes is the notion, so a class may need no form at all.
-4. **A reading tested on worlds.** For each condition the search makes a small case that fits it and one that breaks it,
+4. **A reading tested on worlds** (the cases are BUILT, `Worlds`, see steps.md; not used yet). For each condition the search makes a small case that fits it and one that breaks it,
    and the model is asked of the SENTENCE alone: "Eve is 2nd, Finn 1st, Dan 3rd: is it true that Eve finished not
    between Finn and Dan?" Yes or no against what the condition says. To judge a case is another task than to write a
    formula, so the mistakes should be less shared. Not known: how often the model judges a case wrongly.
@@ -152,11 +152,10 @@ Four improvements follow, the first two with no model at all:
 Each step is useful by itself, deletes something, and is not merged if it answers worse.
 
 0. Improvements 1 and 2 of §7, then the measure of `steps` on fresh harder sets; merge.
-1. **The core out of `steps`**: state, evidence, four outcomes, `find`. No new ability. (Done 2026-12-26: the search and
+1. **The core out of `steps`**: state, evidence, four outcomes, `find`. No new ability. Done 2026-12-26: the search and
    the proof are one tree, `Judge` only makes steps, the limits are counts, nothing mutable outside the state, the
-   engines are a list of handlers of one typed `Question`. Left: the evidence kinds and the four outcomes.) Guard: the
-   suite of `steps`, and
-   the answers on spent seeds as before.
+   engines are a list of handlers of one typed `Question`, a task ends in one of the four ways. Left: the evidence as
+   one type (now a theorem, or an example).
 2. **The test of the idea: `Statements` and `Assignment`** as forms over the core. Guard: on some thousands of generated
    tasks the same outcomes as the present solvers, and the tasks of `loop` no worse in answers and time. Then delete the
    two solvers. If a proof takes seconds where the enumeration took milliseconds, `Exhausted` is the engine there; if

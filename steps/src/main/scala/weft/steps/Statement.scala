@@ -206,7 +206,12 @@ final class Statement(val names: List[String], val sort: Sort):
           val f = within(false)(statement())
           need(")")
           if after(peek) then f else fail("an expression")
-        catch case _: Unreadable => { i = at; comparison() }
+        catch case inner: Unreadable =>
+          // of the two ways it was read, the reason of the one that came farther: "'s' is not one of the unknowns",
+          // not "')' expected"
+          val far = i
+          i = at
+          try comparison() catch case outer: Unreadable => throw (if far > i then inner else outer)
       else comparison()
     private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->")(t)
 

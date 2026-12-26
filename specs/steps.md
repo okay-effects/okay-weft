@@ -103,9 +103,29 @@ the result does not depend on what else the machine does.
 Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
 shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
 
-A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely, finds
-none
-either; else the end is `Disputed` and the conditions are shown: a slip of the reading ends in the same way.
+A task ends in one of four ways: `Determined` (values, yes, no), `Contradictory`, `Open` (it came to an end that hangs on
+a doubt: the condition in doubt and an example of what else is possible, which is the question to ask), `Unknown`.
+
+The end must hold however the text was read: it follows from each of the other readings, and what it gives is possible
+there. A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely,
+finds none either: a slip of the reading ends in the same way.
+
+## Notions
+
+`between(b, a, c)`, `distinct(a, b, c)`, `exactly 2 of (p, q, r)`, `at least`, `at most`, `p <-> q`: said by who reads the
+task, and written out as a formula here, once. "Not between" was once written by hand as "between, or before both", and
+the answer was wrong.
+
+## A reading tested on worlds (`Worlds`; built, not used in reading yet)
+
+For each condition small cases of numbers are made in which it holds and in which it does not: every comparison put just
+at its edge where the whole hangs on it; both sides of an "if" together; numbers below 0 and two the same, where nothing
+forbids them. The model is then to judge the WORDS in each case, the condition not shown (`Model.judged`).
+
+Without the model, by slips put into right readings of the logs, at most 12 cases for a condition: of 1101 slips in the
+condition itself 1026 are shown by some case (93 %), 54 end in "the case does not say", 21 are missed, most of them one
+bound left out of a long list. A wrong name (302) always ends in "does not say". How often the model judges a right
+condition's case wrongly is not known yet, and decides whether it can be used.
 
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
 
@@ -211,4 +231,5 @@ proved. With the model it is not measured yet.
 - `Steps`: the machine alone, state and move in, state and verdict out; the proposer is a function. It stands on `Posed`
   (the task as the kernel is told it), `Observed` (what the engines see before a step), `Answers` (an answer judged),
   `Settled` (the end against the other readings).
+- `Worlds`: cases of numbers a reading is tested on.
 - `Reading`, `Model` (what asks a language model), `Main`.

@@ -697,6 +697,28 @@ class StepsSuite extends munit.FunSuite:
     assert(Statement(names, Sort.Int).read("exactly 2 of x = 1").isLeft)
     assert(Statement(names, Sort.Int).read("x = 1 <-> y = 1 <-> z = 1").isLeft)
 
+  test("an answer that follows from the other reading too: the names on the way to it given otherwise"):
+    val gs = List("a1 = a + 5", "a2 = 2*a1", "a2 = 30").map(Given("", _))
+    val other = List("a1 = a + 5", "a3 = 2*a1", "a3 = 30").map(Given("", _))
+    val t = Task("", ints("a", "a1", "a2", "a3"), gs, Ask.Find(List("a")), List(other))
+    assert(play(t, Move.Answer("a = 10")).outcome.solved)
+    val apart = t.copy(others = List(other.init :+ Given("", "a3 = 40")))
+    assert(play(apart, Move.Answer("a = 10")).outcome.isInstanceOf[Outcome.Open])
+
+  test("the reason a statement is not read: the one met farthest on, in brackets too"):
+    val st = Statement(List("c"), Sort.Int)
+    assert(st.read("(c = 1 -> s = 2) and (c = 0 -> s != 2)").left.exists(_.contains("'s' is not one of the unknowns")))
+    assert(st.read("(c + 1)*2 = 4").isRight && st.read("((c + 1)*2 = 4)").isRight)
+
+  test("a quote that is not of the text: asked for again, and let be the last time"):
+    val reply = """{"unknowns": [{"name": "x", "meaning": "", "kind": "integer"}],
+      "givens": [{"quote": "x is 3", "says": "x = 3"}, {"quote": "(implied)", "says": "x >= 0"}],
+      "ask": {"kind": "find", "says": "x"}}"""
+    var asked = 0
+    val model = Model((_, _, _, _) => { asked += 1; reply })
+    assertEquals(model.read("x is 3").map(_.givens.length), Right(2))
+    assert(asked > 2, asked)
+
   test("the engines are a list: the first that finds something, each question with its own kind of answer"):
     val st = Statement(List("x", "y"), Sort.Dec)
     def f(s: String) = st.read(s).toOption.get

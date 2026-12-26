@@ -15,11 +15,17 @@ object Reading:
   private val number = raw"\d+(?:[.,]\d+)?".r
 
   /** what is wrong with a reading by itself, each in words for the one who made it */
-  def faults(t: Task): List[String] =
+  def faults(t: Task): List[String] = unquoted(t) ++ unread(t)
+
+  /** quotes the text does not have. A form only: what a condition says is judged by a second reading */
+  def unquoted(t: Task): List[String] =
     val prose = plain(t.text)
-    val unquoted = t.givens.filterNot(g => plain(g.quote).nonEmpty && prose.contains(plain(g.quote)))
+    t.givens.filterNot(g => plain(g.quote).nonEmpty && prose.contains(plain(g.quote)))
       .map(g => s"the quote \"${g.quote}\" is not in the task's text: quote its exact words " +
         "(for a condition only implied, the words that imply it)")
+
+  /** statements that are none, numbers of the text left out */
+  def unread(t: Task): List[String] =
     val used = (t.givens.flatMap(g => List(g.quote, g.says)) :+ (t.ask match
       case Ask.Find(ns) => ""
       case Ask.Prove(s) => s
@@ -29,7 +35,7 @@ object Reading:
     val out = number.findAllIn(t.text).toList.distinct.filterNot(used)
     val unused = Option.when(out.nonEmpty)(s"the text's number(s) ${out.mkString(", ")} are in no condition")
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
-    unquoted ++ form ++ unused
+    form.toList ++ unused
 
   /** ("1 times the square" is the square: no number is lost) */
   private def numbers(s: String): Set[String] = number.findAllIn(s.replaceAll(raw"\b1 times\b", "")).toSet

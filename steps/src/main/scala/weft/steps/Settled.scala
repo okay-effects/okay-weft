@@ -23,9 +23,10 @@ private[steps] final class Settled(posed: Posed):
       fs ++ names.map(f => show(f) -> f)
     }
 
-  /** THE END HOLDS HOWEVER THE TEXT WAS READ: every condition the proof uses follows from each of the other readings,
-   * and what was shown possible (each value answered) is possible under it too, by an example of its own. Judged by
-   * meaning: the same condition is written in many ways.
+  /** THE END HOLDS HOWEVER THE TEXT WAS READ: it follows from each of the other readings, itself or by every condition
+   * its proof uses, and what was shown possible (each value answered) is possible under it too, by an example of its
+   * own. Judged by meaning: the same condition is written in many ways, and names on the way to the answer (Cleo's
+   * marbles after the third giving) are given otherwise.
    *
    * NO ANSWER IS POSSIBLE, as the text was read: proved, and yet a slip of the reading ends so too. `freely`: what is
    * found by another route, that has no reading to share the slip with; None: no answer either */
@@ -48,7 +49,8 @@ private[steps] final class Settled(posed: Posed):
       val used = conditions.map(_._2).filter(f => proof.exists(_.hyps.contains(f))).flatMap(Statement.parts)
       def possible(f: Formula) =
         examples(f :: fs).nonEmpty || end.roots && engines.find(Question.Roots(fs)).nonEmpty
-      used.find(f => follows(f, known).isEmpty).map(show).orElse(
+      def loose = used.find(f => follows(f, known).isEmpty).map(show)
+      (if proof.exists(t => follows(t.concl, known).isDefined) then None else loose).orElse(
         if end.shown.forall(possible) then None
         // the condition of the other reading that this one does not make: it is what the answer hangs on
         else other.find((_, f) => follows(f, conditions.map(c => judge.assume(c._2))).isEmpty)

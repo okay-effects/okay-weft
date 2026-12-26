@@ -48,7 +48,8 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       val reply = ask(system, user + said, taskShape, 0)
       val made =
         scala.util.Try(make(Json.fromText(reply))).toEither.left.map(e => s"not the JSON asked for: ${e.getMessage}")
-      val wrong = made.fold(List(_), Reading.faults)
+      // the last time a quote not of the text is let be: right readings were lost for "(implied: not negative)"
+      val wrong = made.fold(List(_), if n <= 1 then Reading.unread else Reading.faults)
       val doubts = if doubted || wrong.nonEmpty then Nil else made.fold(_ => Nil, Reading.doubts)
       if doubts.nonEmpty then
         log(s"reading doubted: ${doubts.mkString("; ")}")
