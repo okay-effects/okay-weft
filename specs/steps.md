@@ -257,6 +257,27 @@ not used once; an example is in the prompt since, not measured.
 In the 120 tasks of seeds 227, 223, 113 and 73 the model never split into cases nor supposed anything: the tree does it. It made a claim of its own
 in a few tasks only.
 
+### Tasks of others (2026-12-26)
+
+`Bench [plain] file=… seed=1 each=24`: drawn from public sets by the seed, the rule said beforehand (`Bench.foreign`),
+none put aside after a look at it.
+
+| set | who | right | wrong | no answer | median, mean time |
+|---|---|---|---|---|---|
+| GSM8K (school), 24 | the model alone | 22 | 2 | 0 | 9, 9 s |
+| | steps | 13 | 1 | 10 | 31, 37 s |
+| MATH levels 4-5 (competitions), 24 | the model alone | 23 | 1 | 0 | 21, 38 s |
+| | steps | 1 | 0 | 23 | 64, 125 s |
+
+**Outside its own families the solver is worth much less, and the model alone much more.** These sets are public and may
+have been in the model's training; that is not known. The solver's one wrong answer (gsm-22) is the model's too, 600 for
+"tickets cost 50% more than the supplies. How much does travel cost?" where the key adds the supplies.
+
+Why no answer: on GSM8K all ten were not READ, mostly as only the quantity asked for was named and the rest said in
+words ("total distance is 12 miles"). On MATH the language of conditions has no word for the task: arrangements, sums
+over divisors, roots, high powers, "for all x", functions. That is not mended by a notion or two: such tasks are not for
+this solver, and the model's own answer is given, marked as not proved (right in 22 of those 23).
+
 ### What did not help, and what is left
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and

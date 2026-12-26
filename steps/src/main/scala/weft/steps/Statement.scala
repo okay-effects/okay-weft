@@ -360,7 +360,8 @@ final class Statement(val names: List[String], val sort: Sort):
           need(")")
           E(pick(List(E(e.num), E(sub(lit(0), e.num))), most = true).value, e.den)
         else if t == "" then fail("it ends too early")
-        else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")})")
+        else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")}): add the quantity to them, a name of one " +
+          "word, or write the condition with their names, no words")
 
 object Statement:
   /** a name made for what the language of formulas has no word for, and what is said of it */

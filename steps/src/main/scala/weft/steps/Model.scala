@@ -184,8 +184,9 @@ sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written
 
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
-- unknowns: every quantity needed to state the task: a short name (one word), its meaning, and whether it is an integer
-  (a count of things is) or a real number.
+- unknowns: every quantity the conditions speak of, not only the one asked for; one whose number the text gives has a
+  name here too, and a condition that gives it (price = 700). A short name (one word), its meaning, and whether it is an
+  integer (a count of things is) or a real number. No condition may use a name or a word that is not here.
 - givens: one condition for each thing the text says, with the exact words of the text it comes from (copied, not
   changed), and the statement. Also what the words imply: a count is not negative, a digit is from 0 to 9, a leading
   digit is not 0, "different" numbers differ. Say nothing the text does not say or imply: an integer can be negative
