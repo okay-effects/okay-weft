@@ -28,7 +28,10 @@
   wrong, 3 none; the version before on the same 42, 2, 4; the model alone 42, 6, 0 (after a wrong key was mended). (DONE 2026-12-26)
 - [x] Two more notions, "gives" (`moved`) and people counted by groups (`groups`). Seed 233: no gain, see specs/steps.md.
   (DONE 2026-12-26)
-- [ ] Tasks of others (GSM8K, MATH levels 4-5; `Bench file=...`): what the solver is worth outside its own families.
+- [x] Tasks of others (GSM8K, MATH levels 4-5; `Bench file=...`). GSM8K 13 of 24 at first, 31 of 36 other ones once every
+  quantity is to be named (the model alone 35); MATH 1 of 24: out of the language's reach. (DONE 2026-12-26)
+- [ ] `Harder` on a new seed with this prompt, then `steps` into `main`.
+- [ ] A word for what changes step by step (what a quantity is after a step): `hands`, and three of five GSM8K failures.
 - [x] A reading tested on worlds: the model's false alarms counted, 12 of 45 right conditions; not used in reading, see
   specs/steps.md. (DONE 2026-12-26)
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.

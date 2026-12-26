@@ -278,6 +278,12 @@ words ("total distance is 12 miles"). On MATH the language of conditions has no 
 over divisors, roots, high powers, "for all x", functions. That is not mended by a notion or two: such tasks are not for
 this solver, and the model's own answer is given, marked as not proved (right in 22 of those 23).
 
+**Every quantity named** (the prompt and the reason given back changed; GSM8K seed 2, 36 other tasks, all on one build):
+before 23 right, 0 wrong, 13 none; after **31, 0, 5**; the model alone 35, 1, 0. Of the five left three tell of something
+that changes from day to day or step to step (gsm-6, gsm-17, gsm-33: `c = c - 4`), as `hands` does: what a quantity is
+AFTER a step has no word in the language, and the reader makes up names for it. The other two: people in rows (gsm-7),
+a proportion (gsm-16). The families made here were not run again with this prompt.
+
 ### What did not help, and what is left
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
