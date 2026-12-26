@@ -60,7 +60,7 @@ final case class Turn(move: Move, why: String, verdict: Verdict)
 
 /** what the proposer sees */
 final case class View(task: Task, facts: List[(String, String)], branches: List[String], turns: List[Turn], left: Int,
-    best: Option[String] = None)
+    best: Option[String] = None, found: List[String] = Nil)
 
 /** THE PROPOSER: the next step from what is known, and why. A model, a person, a script — it is trusted for nothing.
  * (A function, not an effect: the judge runs a program of its own for each proof, and one program is not run inside
@@ -104,7 +104,16 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
 
   /** the other readings made of the text, by those who differed */
   private lazy val others: List[List[(String, Formula)]] =
-    task.others.map(_.flatMap(g => st.read(g.says).toOption.toList.flatMap(Statement.parts).map(f => show(f) -> f)))
+    task.others.map { gs =>
+      val fs = gs.flatMap(g => st.read(g.says).toOption.toList.flatMap(Statement.parts).map(f => show(f) -> f))
+      val speaks = fs.flatMap(_._2.free).toSet
+      // a name this reading has no use for ("s, their sum") is no doubt of what it was made to stand for
+      val names = conditions.map(_._2).flatMap(Statement.parts).collect {
+        case f @ Eq(v: V, t) if !speaks(v) && !t.free(v) => v -> f
+        case f @ Eq(t, v: V) if !speaks(v) && !t.free(v) => v -> f
+      }.distinctBy(_._1).map(_._2)
+      fs ++ names.map(f => show(f) -> f)
+    }
 
   /** THE END HOLDS HOWEVER THE TEXT WAS READ: every condition the proof uses follows from each of the other readings,
    * and what was shown possible (each value answered) is possible under it too, by an example of its own. Judged by
@@ -191,8 +200,24 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     s.frames.reverse.collect { case f if f.about.nonEmpty => f.about },
     s.turns.reverse,
     left,
-    s.best.map((n, e) => if unbeaten(s, n) then s"$e. It is PROVED that nothing is better: answer $n" else e)
+    s.best.map((n, e) => if unbeaten(s, n) then s"$e. It is PROVED that nothing is better: answer $n" else e),
+    found
   )
+
+  /** WHAT FITS, FIRST, then the proof that nothing else does: the values of what is asked in examples of the conditions,
+   * each search with those met left out. None where they are many. An observation: there may be others */
+  private lazy val found: List[String] = asked match
+    case Right(Goal.Values(vs)) =>
+      def also(met: List[Formula]): List[Formula] =
+        if met.length > 8 then Nil
+        else
+          examples(met.map(Statement.not) ++ conditions.map(_._2) ++ definitions).headOption match
+            case Some(m) if vs.forall(m(_).whole) =>
+              also(met :+ vs.map(v => Eq(v, literal(v, m(v).n)): Formula).reduceRight(And(_, _)))
+            case Some(_) => Nil
+            case None => met
+      also(Nil).map(show)
+    case _ => Nil
 
   /** the best value met is a bound proved for the whole task */
   private def unbeaten(s: State, n: Rat): Boolean = asked match

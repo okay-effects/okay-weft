@@ -337,6 +337,35 @@ class StepsSuite extends munit.FunSuite:
     assert(end("n >= 0").isInstanceOf[Outcome.Solved], end("n >= 0"))
     assert(end("r > 1").isInstanceOf[Outcome.Unsettled], end("r > 1"))
 
+  test("what is asked, however it is written"):
+    val ns = List("a", "b", "s")
+    for w <- List("s", "find s", "s = a^3 + b^3", "s where s is their sum", "unknown s", "s, a condition s = a + b") do
+      assertEquals(Model.named(w, ns), List("s"), w)
+    assertEquals(Model.named("a, b", ns), List("a", "b")); assertEquals(Model.named("a, b and s", ns), ns)
+    assertEquals(Model.named("a and b, in this order", ns), List("a", "b"))
+    // not a name: refused, not guessed
+    assertNotEquals(Model.named("a + b", ns), List("a")); assertNotEquals(Model.named("a*b", ns), List("a"))
+    assertEquals(Model.expression("the largest s"), "s"); assertEquals(Model.expression("the expression l*w"), "l*w")
+    assertEquals(Model.expression("max(a, b)"), "max(a, b)"); assertEquals(Model.expression("2*x + y"), "2*x + y")
+    val t = task(reals("l", "w", "s"), Ask.Max("s"), "2*l + 3*w = 12", "s = l*w")
+    assertEquals(Reading.compare(t, t.copy(ask = Ask.Max("l*w"))), Right(Nil))
+    assert(Reading.compare(t, t.copy(ask = Ask.Max("l + w"))).exists(_.nonEmpty))
+
+  test("a name another reading has no use for is no doubt; what it says of others is"):
+    val t = task(ints("a", "s"), Ask.Decide("s mod 4 != 2"), "s = a^2")
+    def end(others: String*) = play(t.copy(others = List(others.toList.map(Given("", _)))),
+      Move.Cases("a mod 2 = 0 or a mod 2 = 1"))
+    assert(end("a >= 0 or a < 0").outcome.isInstanceOf[Outcome.Yes], end("a >= 0 or a < 0"))
+    assert(end("s = a^2 + 1").outcome.isInstanceOf[Outcome.Unsettled])
+
+  test("the examples there are, shown first; not where they are many"):
+    var found = List.empty[String]
+    def look(t: Task) = Steps.of(t).toOption.get.solve(v => { found = v.found; (Move.Drop, "") }, 1)
+    look(task(ints("a", "b"), Ask.Find(List("a", "b")), "a*b = 6*(a + b)", "1 <= a and a <= b"))
+    assertEquals(found.toSet, Set((7, 42), (8, 24), (9, 18), (10, 15), (12, 12)).map((a, b) => s"a = $a and b = $b"))
+    look(task(ints("a", "b"), Ask.Find(List("a", "b")), "a + b = 100", "1 <= a and a <= b"))
+    assertEquals(found, Nil)
+
   test("of several things claimed at once the wrong one is named"):
     val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x + y = 9", "x - y = 1"), Move.Claim("2*x = 10 and y = 5"))
     assertEquals(verdicts(r).head, Verdict.NotSo("x = 5, y = 4 [not so there: y = 5]"))

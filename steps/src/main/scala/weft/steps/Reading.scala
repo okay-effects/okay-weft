@@ -61,7 +61,7 @@ object Reading:
     def read(t: Task): Either[String, List[(String, Formula)]] =
       val rs = t.givens.map(g => st.read(g.says).map(g.says -> _))
       rs.collectFirst { case Left(w) => w }.toLeft(rs.collect { case Right(x) => x })
-    for a <- read(first); b <- read(second); asks <- sameAsk(first.ask, second.ask, st, judge) yield
+    for a <- read(first); b <- read(second); asks <- sameAsk(first.ask, second.ask, st, judge, List(a, b).map(_.map(_._2))) yield
       val defs = st.definitions.flatMap(_.says)
       val ints = st.variables.zip(first.unknowns).collect { case (v, u) if u.integer => v }.toSet
       def missing(from: List[(String, Formula)], of: List[(String, Formula)], byFirst: Boolean) =
@@ -73,9 +73,13 @@ object Reading:
         }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)
 
-  private def sameAsk(a: Ask, b: Ask, st: Statement, judge: Judge): Either[String, List[Difference]] =
+  /** the same question, said in the names of either reading: "the largest s" is "the largest l*w" where s = l*w */
+  private def sameAsk(a: Ask, b: Ask, st: Statement, judge: Judge,
+      givens: List[List[Formula]]): Either[String, List[Difference]] =
     def differ = List(Difference(s"the question is ${ask(a)}, not ${ask(b)}", byFirst = true, None))
-    def eq(x: Either[String, Formula]) = x.map(f => if judge.prove(f, Nil).isDefined then Nil else differ)
+    def eq(x: Either[String, Formula]) = x.map(f =>
+      def follows(g: List[Formula]) = judge.prove(f, (g ++ st.definitions.flatMap(_.says)).map(judge.assume), 2).isDefined
+      if givens.exists(follows) then Nil else differ)
     def both(p: String, q: String) =
       for x <- st.read(p); y <- st.read(q) yield And(Or(Statement.not(x), y), Or(Statement.not(y), x))
     (a, b) match

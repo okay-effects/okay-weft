@@ -136,7 +136,8 @@ statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
   largest, the middle one, the smallest) is a condition: a < b and b < c.
 - ask: "find" (says: only the names asked, separated by commas: a, b; where an expression is asked about, give it a
   name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r), "prove" or "decide" (says: the
-  statement; decide: a yes-or-no question), "max" or "min" (says: the expression).
+  statement; decide: a yes-or-no question), "max" or "min" (says: the expression alone:
+  2*x + y).
 $language"""
 
   private val stepWords =
@@ -206,12 +207,29 @@ smallest value: the example that reaches it, and why nothing is better."""
       l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty),
       s(a, "kind") match
         // "decide: find r" is no yes-or-no question
-        case k if k == "find" || says.startsWith("find ") => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
+        case k if k == "find" || says.startsWith("find ") => Ask.Find(named(says, l("unknowns").map(s(_, "name"))))
         case "prove" => Ask.Prove(any)
         case "decide" => Ask.Decide(any)
-        case "max" => Ask.Max(says)
-        case _ => Ask.Min(says)
+        case "max" => Ask.Max(expression(says))
+        case _ => Ask.Min(expression(says))
     )
+
+  /** the names asked for: "a, b", "find s", "s = a^3 + b^3", "s where s is their sum"; of anything else, the words */
+  def named(says: String, unknowns: List[String]): List[String] =
+    val text = says.trim.replaceFirst("(?i)^find\\s+", "").replaceFirst("(?i)^(?:the |an )?(?:unknowns? |values? of )?", "")
+    val name = unknowns.sortBy(-_.length).map(java.util.regex.Pattern.quote).mkString("(?:", "|", ")")
+    // "s, a condition s = a + b": that "a" is the article, a word follows it
+    val next = s"$name(?=\\s*(?:$$|[,.;=(:]|and\\b|where\\b|with\\b|such\\b|in\\b))"
+    val list = s"($name(?:\\s*(?:,\\s*and|,|and)\\s+$next|,$next)*)\\s*(?:$$|=(?!=)|[.;,(:]|[a-z]{2,}\\b).*".r
+    text match
+      case list(ns) if unknowns.nonEmpty => ns.split("\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+").toList
+      case _ => text.split("[, ]+").toList.filter(n => n.nonEmpty && n != "and")
+
+  /** "the largest s", "the expression l*w": what is measured */
+  def expression(says: String): String = says.trim.replaceFirst(
+    "(?i)^(?:the\\s+)?(?:(?:expression|largest|smallest|greatest|least|maximum|minimum|value|of|max|min)\\s+)+(?!\\()",
+    ""
+  )
 
   private def unknowns(t: Task) =
     t.unknowns.map(u => s"${u.name}: ${u.meaning} (${if u.integer then "integer" else "real"})").mkString("\n")
@@ -243,6 +261,9 @@ smallest value: the example that reaches it, and why nothing is better."""
     if v.branches.nonEmpty then b ++= s"\nYOU ARE INSIDE: ${v.branches.mkString(" / ")}\n"
     if v.turns.nonEmpty then
       b ++= s"\nLAST STEPS\n${v.turns.takeRight(12).map(t => s"${say(t.move)}\n  ${say(t.verdict)}").mkString("\n")}\n"
+    if v.found.nonEmpty then
+      b ++= s"\nEXAMPLES FOUND: ${v.found.mkString("; ")}. A search found no other values of what is asked (this " +
+        "proves nothing). Claim that these are all, joined by 'or'; where that is not proved, take steps towards it.\n"
     v.best.foreach { e =>
       val next = if e.contains("PROVED") then "" else
         " A search found none better (this proves nothing). Claim that nothing is better; where that is not proved, " +
