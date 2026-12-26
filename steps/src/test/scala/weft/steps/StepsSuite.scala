@@ -573,12 +573,15 @@ class StepsSuite extends munit.FunSuite:
         !known.forall(look.truth(_, m).contains(true)) || look.truth(goal, m).contains(true)).forall(identity)
       val j = Judge(Kernel(Theory.empty))
       val from = known ++ st.definitions.flatMap(_.says)
-      OneByOne(j, st.variables, st.variables.toSet, st.definitions, 5).prove(goal, from.map(j.assume)) match
-        case Some(t) =>
+      Tree(j, st.variables, st.variables.toSet, st.definitions).prove(goal, from.map(j.assume)) match
+        case Tree.Found.Against(m) =>
+          assert(!follows); assert(from.forall(look.truth(_, m).contains(true)) && look.truth(goal, m).contains(false))
+          refused += 1
+        case Tree.Found.Proved(t) =>
           assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
           assert(t.hyps.subsetOf(from.toSet)); proved += 1
-        case None => if follows then missed += 1 else refused += 1
-    println(s"one by one: proved $proved, does not follow $refused, follows and not found $missed")
+        case Tree.Found.Open => missed += 1
+    println(s"tree: proved $proved, an example against $refused, neither $missed")
     assert(proved > 20, proved); assert(missed <= 3, missed)
 
   test("no answer is possible: the model alone must find none either"):

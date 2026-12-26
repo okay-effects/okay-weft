@@ -5,41 +5,86 @@ import okay.proof.Formula.*
 import okay.proof.Kernel.Thm
 import okay.proof.Term.{D, I, V}
 
-/** VALUES ONE BY ONE, as one does by hand: an equation with one unknown left gives its value, which is put into all the
- * rest; when none is left, an unknown of few values (or a fact with `or`) is gone through by cases, the narrowest
- * first. Each value, each putting in and each joining of cases is a theorem of the kernel, small and about little:
- * asked for all at once, the same is often not found in the time there is. */
-final class OneByOne(judge: Judge, all: List[V], integers: Set[V], defined: List[Statement.Defined], seconds: Double):
-  import OneByOne.*
+/** ONE TREE OF CASES, for the search and for the proof. At each place of it the facts give what values they can (an
+ * equation with one unknown left; a remainder of what is known), each put into all the rest; an equation tells one
+ * unknown by the others; and when nothing more follows, an unknown of few values, or a fact with `or`, is gone through
+ * by cases, the narrowest first. A place ends in a contradiction, or in values for everything: an example. So the tree
+ * gone through whole is at once every answer there is and the proof that there is no other: each value, each putting in
+ * and each joining of cases is a theorem of the kernel, small and about little.
+ *
+ * `places`: how many places of the tree are looked at before it is given up; the same on a busy machine as on an idle
+ * one. The seconds are there only so that it ends. */
+final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Statement.Defined],
+    places: Int = 4000, seconds: Double = 20):
+  import Tree.*
   private val look = Examples(all, integers, defined)
+  private val names = all ++ defined.flatMap {
+    case d: Statement.Mod => List(d.rest)
+    case d: Statement.Pick => List(d.value)
+  }
   private var until = 0L
-  private final class Late extends RuntimeException(null, null, false, false)
+  private var left = 0
 
-  /** `goal` from `known`, or none found */
-  def prove(goal: Formula, known: List[Thm]): Option[Thm] =
+  /** `goal` from `known`; or an example against it; or neither within the places there are */
+  def prove(goal: Formula, known: List[Thm]): Found =
+    def end(values: List[Thm], facts: List[Thm]): Option[Thm] =
+      reached(goal, values).orElse {
+        val m = look.remainders(numbers(values))
+        if all.forall(m.contains) && known.forall(t => look.truth(t.concl, m).contains(true)) &&
+          look.truth(goal, m).contains(false)
+        then throw Against(m)
+        None
+      }
+    run(known, end) match
+      case Right(t) => Found.Proved(judge.weaken(t, goal))
+      case Left(Some(m)) => Found.Against(m)
+      case Left(None) => Found.Open
+
+  /** EVERY VALUE `asked` CAN HAVE under `known`: `a = 1 and b = 2 or a = 2 and b = 1`, all of them and proved to be all;
+   * a contradiction where there is none */
+  def every(asked: List[V], known: List[Thm]): Option[Thm] =
+    def end(values: List[Thm], facts: List[Thm]): Option[Thm] =
+      val own = asked.flatMap(v => values.find(_.concl match { case Eq(`v`, _) => true; case _ => false }))
+      // values for all that is asked, and still to be seen whether they are possible: gone on with, if not
+      if own.length < asked.length || look.find(facts.map(_.concl), 1).isEmpty then None
+      else Some(own.reduceRight((a, b) => judge.get(Rule.AndI(a, b))))
+    run(known, end).toOption
+
+  private def run(known: List[Thm], end: (List[Thm], List[Thm]) => Option[Thm]): Either[Option[Map[V, Rat]], Thm] =
     until = System.nanoTime() + (seconds * 1e9).toLong
-    try go(goal, known.flatMap(judge.opened).distinctBy(_.concl), Nil).map(judge.weaken(_, goal))
-    catch case _: Late => None
+    left = places
+    try go(end, known.flatMap(judge.opened).distinctBy(_.concl), Nil, Nil).toRight(None)
+    catch
+      case _: Late => Left(None)
+      case a: Against => Left(Some(a.example))
 
-  /** `values`: the unknowns that are numbers already, `v = n`, put into every fact. The end: the goal, or a
-   * contradiction */
-  private def go(goal: Formula, facts: List[Thm], values: List[Thm]): Option[Thm] =
-    if System.nanoTime() > until then throw Late()
-    facts.find(_.concl == False).orElse(reached(goal, values)).orElse(
-      given_(facts, values) match
-        case Some(Left(no)) => Some(no)
-        case Some(Right(v)) => go(goal, put(v, facts), v :: values)
-        case None =>
+  /** `values`: the unknowns that are numbers already, `v = n`, put into every fact; `told`: the equations that tell an
+   * unknown by others, `v = t`, put into the facts too. The end: what `end` finds, or a contradiction */
+  private def go(end: (List[Thm], List[Thm]) => Option[Thm], facts: List[Thm], values: List[Thm],
+      told: List[Thm]): Option[Thm] =
+    left -= 1
+    if left <= 0 || System.nanoTime() > until then throw Late()
+    def cases(ways: Thm): Option[Thm] =
+      val options = Statement.options(ways.concl)
+      val ends = options.iterator.map(o =>
+        go(end, judge.opened(judge.assume(o)) ++ facts.filterNot(_ eq ways), values, told)
+      ).takeWhile(_.isDefined).flatten.toList
+      Option.when(ends.length == options.length)(judge.merge(ways, ends))
+    facts.find(_.concl == False).orElse(given_(facts ++ told, values) match
+      case Some(Left(no)) => Some(no)
+      case Some(Right(v)) => go(end, put(v, facts), v :: values, put(v, told))
+      case None =>
+        end(values, facts ++ told)
           // by the numbers alone: each `or` and `≠` would double the cases, and those are gone through here
-          judge.prove(False, facts.filter(t => Linear.comparison(t.concl).isDefined), 0.5).orElse(
-            narrowest(facts).flatMap { ways =>
-              val ends = Statement.options(ways.concl).iterator
-                .map(o => go(goal, judge.opened(judge.assume(o)) ++ facts.filterNot(_ eq ways), values))
-                .takeWhile(_.isDefined).flatten.toList
-              Option.when(ends.length == Statement.options(ways.concl).length)(judge.merge(ways, ends))
-            }
-          )
+          .orElse(judge.prove(False, facts.filter(t => Linear.comparison(t.concl).isDefined), 0.5))
+          .orElse(narrowest(facts).map(cases).getOrElse(
+            telling(facts).flatMap(v => go(end, put(v, facts), values, v :: told))
+          ))
     )
+
+  /** an unknown told by others: of an equation where it stands alone */
+  private def telling(facts: List[Thm]): Option[Thm] =
+    facts.iterator.filter(_.concl.isInstanceOf[Eq]).flatMap(judge.solved).nextOption()
 
   /** the goal, or that of its options which the values make true */
   private def reached(goal: Formula, values: List[Thm]): Option[Thm] =
@@ -93,6 +138,9 @@ final class OneByOne(judge: Judge, all: List[V], integers: Set[V], defined: List
         else
           val to = List(x.concl, y.concl).filter(_ != False).distinct.reduceRightOption(Or(_, _)).getOrElse(False)
           judge.get(Rule.OrE(t, judge.weaken(x, to), judge.weaken(y, to)))
+    // no unknown is left in it, though written: 2*y + 5 - 2*y = 5
+    case f if f.free.nonEmpty && Linear.comparison(f).exists(_._1.isConst) =>
+      if look.truth(f, f.free.map(_ -> Rat.zero).toMap).contains(true) then None else judge.contradiction(List(t))
     case f if f.free.isEmpty => look.truth(f, Map.empty) match
         case Some(true) => None
         case Some(false) => Some(f match
@@ -104,7 +152,7 @@ final class OneByOne(judge: Judge, all: List[V], integers: Set[V], defined: List
   /** the fewest cases there are: the values of an integer between its bounds, or a fact with `or` */
   private def narrowest(facts: List[Thm]): Option[Thm] =
     val ones = facts.flatMap(t => single(t).map(t -> _)).groupBy(_._2._1)
-    val ranged = all.filter(_.sort == Sort.Int).flatMap { v =>
+    val ranged = names.filter(_.sort == Sort.Int).flatMap { v =>
       val bounds = ones.getOrElse(v, Nil).flatMap { case (t, (_, c, k, kind)) =>
         val n = Rat.zero - Rat.of(k) / Rat.of(c)
         val strict = kind == Linear.Kind.Strict
@@ -126,7 +174,15 @@ final class OneByOne(judge: Judge, all: List[V], integers: Set[V], defined: List
     val ors = facts.collect { case t if t.concl.isInstanceOf[Or] => (Statement.options(t.concl).length, () => Some(t)) }
     (ranged ++ ors).minByOption(_._1).flatMap(_._2())
 
-object OneByOne:
+object Tree:
+  enum Found:
+    case Proved(thm: Thm)
+    case Against(example: Map[V, Rat])
+    case Open
+
+  private final class Late extends RuntimeException(null, null, false, false)
+  private final class Against(val example: Map[V, Rat]) extends RuntimeException(null, null, false, false)
+
   /** the most values an unknown is gone through by */
   private val Widest = 40
 

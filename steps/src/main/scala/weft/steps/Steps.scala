@@ -243,8 +243,14 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               also(met :+ vs.map(v => Eq(v, literal(v, m(v).n)): Formula).reduceRight(And(_, _)))
             case Some(_) => Nil
             case None => met
-      also(Nil).map(show)
+      whole.map(t => Statement.options(t.concl)).fold(also(Nil))(os => if os.length > 8 then Nil else os).map(show)
     case _ => Nil
+
+  /** EVERY ANSWER AND THAT THERE IS NO OTHER, at once, where the tree of cases can be gone through whole */
+  private lazy val whole: Option[Thm] = asked match
+    case Right(Goal.Values(vs)) =>
+      tree.every(vs, conditions.map(c => judge.assume(c._2)) ++ definitions.map(judge.assume)).filter(_.concl != False)
+    case _ => None
 
   /** the best value met is a bound proved for the whole task */
   private def unbeaten(s: State, n: Rat): Boolean = asked match
@@ -363,11 +369,12 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               )
             case _ => (Right(s), Verdict.Unfit(s"you are inside \"${s.frames.head.about}\": conclude it first"))
 
-  private def oneByOne = OneByOne(judge, st.variables, integers, st.definitions, seconds = 15)
+  private def tree = Tree(judge, st.variables, integers, st.definitions)
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
-    examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
+    if whole.exists(_.concl == f) then next(whole.get)
+    else examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
       case Some(e) =>
         // several things claimed at once: which of them is wrong
         val look = Examples(st.variables, integers, st.definitions)
@@ -376,7 +383,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         val which =
           if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
         (Right(s), Verdict.NotSo(seen(e) + which))
-      case None => judge.prove(f, known(s), 1).orElse(oneByOne.prove(f, known(s)))
+      case None => judge.prove(f, known(s), 1).orElse(tree.prove(f, known(s)) match { case Tree.Found.Proved(t) => Some(t); case _ => None })
           .orElse(judge.prove(f, known(s))).orElse(byRemainders(s, f)) match
           case Some(t) => next(t)
           case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))

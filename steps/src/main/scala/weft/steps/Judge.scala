@@ -32,7 +32,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
   /** from `cases` (`a ∨ (b ∨ c)`) and each case's end — its contradiction, or its conclusion proved under it — the
    * disjunction of the conclusions */
   def merge(cases: Thm, ends: List[Thm]): Thm =
-    val target = ends.map(_.concl).filter(_ != False).distinct match
+    val target = ends.flatMap(e => Statement.options(e.concl)).filter(_ != False).distinct match
       case Nil => False
       case cs => cs.reduceRight(Or(_, _))
     // along the disjunction as it is nested, an end for each leaf, from the left
@@ -75,12 +75,21 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
     else
       target match
         case Or(a, b) if within(t.concl, a) => get(Rule.OrI1(into(t, a), b))
+        case Or(_, b) if !within(t.concl, b) => t.concl match
+            // each of its own options is one of them
+            case Or(x, y) => get(Rule.OrE(t, into(assume(x), target), into(assume(y), target)))
+            case f => throw Refused(s"$f is not of $target")
         case Or(a, b) => get(Rule.OrI2(a, into(t, b)))
         case _ => throw Refused(s"${t.concl} is not of $target")
 
   private def within(f: Formula, of: Formula): Boolean = f == of || (of match
     case Or(a, b) => within(f, a) || within(f, b)
     case _ => false)
+
+  /** an equation as `v = …` */
+  def solved(t: Thm): Option[Thm] =
+    try Search(System.nanoTime() + 1_000_000_000L).solved(t)
+    catch case _: Late => None
 
   /** conjunctions and negations taken apart */
   def opened(t: Thm): List[Thm] = t.concl match
@@ -254,7 +263,7 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty), seconds: Double = 8
 
     /** the theorem read as `v = t`, `v` not in `t`: as it is, turned round, or a linear equation solved for an unknown
      * whose coefficient is 1 or -1 */
-    private def solved(t: Thm): Option[Thm] = t.concl match
+    def solved(t: Thm): Option[Thm] = t.concl match
       case Eq(v: V, u) if !u.free.contains(v) => Some(t)
       case Eq(u, v: V) if !u.free.contains(v) => direct(Eq(v, u), List(t))
       case e: Eq => Linear.comparison(e).flatMap { (form, _, sort) =>
