@@ -141,8 +141,8 @@ no number lost, so the answer hung on it (load-4).
 
 `Bench reason [plain] seed=… each=…`, eight families (`Reasoned`): a statement about every integer (`always`, `never`),
 about all real numbers (`form`), a remainder out of two others (`remainder`), integers with no bound given (`pairs`),
-real sizes (`fence`), several dependent steps (`chain`), powers of a sum and a product (`powers`). Values cannot simply be
-gone through in most of them.
+real sizes (`fence`), several dependent steps (`chain`), powers of a sum and a product (`powers`). Values cannot simply
+be gone through in most of them.
 
 | set, 48 tasks each, mended between the sets | who | right | wrong | no answer | median, mean time |
 |---|---|---|---|---|---|
