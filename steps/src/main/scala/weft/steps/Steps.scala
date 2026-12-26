@@ -249,7 +249,8 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
   /** EVERY ANSWER AND THAT THERE IS NO OTHER, at once, where the tree of cases can be gone through whole */
   private lazy val whole: Option[Thm] = asked match
     case Right(Goal.Values(vs)) =>
-      tree.every(vs, conditions.map(c => judge.assume(c._2)) ++ definitions.map(judge.assume)).filter(_.concl != False)
+      val cases = tree
+      cases.every(vs, conditions.map(c => judge.assume(c._2)) ++ definitions.map(judge.assume)).filter(_.concl != False)
     case _ => None
 
   /** the best value met is a bound proved for the whole task */
@@ -369,7 +370,9 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
               )
             case _ => (Right(s), Verdict.Unfit(s"you are inside \"${s.frames.head.about}\": conclude it first"))
 
-  private def tree = Tree(judge, st.variables, integers, st.definitions)
+  private def tree =
+    named()
+    Tree(judge, st.variables, integers, st.definitions)
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
@@ -382,49 +385,30 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
         if parts.length < 2 || wrong.isEmpty then "" else s" [not so there: ${wrong.map(show).mkString("; ")}]"
       (Right(s), Verdict.NotSo(seen(e) + which))
     if whole.exists(_.concl == f) then next(whole.get)
-    else tree.prove(f, known(s)) match
+    else
+      val cases = tree // the names it needs are made: known now
+      cases.prove(f, known(s)) match
       case Tree.Found.Proved(t) => next(t)
       case Tree.Found.Against(e) => against(e)
       case Tree.Found.Open => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
           case Some(e) => against(e)
-          case None => judge.prove(f, known(s)).orElse(byRemainders(s, f)) match
+          case None => judge.prove(f, known(s)) match
               case Some(t) => next(t)
               case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
-  /** of a remainder of a product (`(a*b + a^2) mod 9`): gone through by the remainders of its unknowns, in each of
-   * which it is a number; the kernel joins the cases. Each is proved from the few facts it is about */
-  private def byRemainders(s: State, f: Formula): Option[Thm] =
-    val until = System.nanoTime() + 15_000_000_000L
-    st.definitions.collectFirst {
-      case m: Statement.Mod if Judge.product(m.of) && m.of.free.size <= 2 && m.by.pow(m.of.free.size) <= 400 &&
-          m.of.free.forall(v => integers(v) && st.variables.contains(v)) => m
-    }.flatMap { m =>
-      val xs = m.of.free.toList
-      /** the unknown's remainders, one of which it has; and of each whether the conditions rule it out */
-      val ways = xs.flatMap { x =>
-        st.read((0 until m.by.toInt).map(i => s"${x.name} mod ${m.by} = $i").mkString(" or ")).toOption.flatMap { w =>
-          // the names made for its other remainders speak of it too
-          val names = st.definitions.collect { case d: Statement.Mod if d.of.free == Set(x) => Set(d.times, d.rest) }
-            .foldLeft(Set(x))(_ ++ _)
-          val about = known(s).filter(t => t.concl.free.nonEmpty && t.concl.free.subsetOf(names))
-          val look = Examples(st.variables, integers, st.definitions, budget = 20_000)
-          judge.prove(w, about, 2).map(_ -> Statement.options(w).map { o =>
-            val here = judge.assume(o) :: about
-            o -> (if look.find(here.map(_.concl)).nonEmpty then None else judge.contradiction(here))
-          })
-        }
-      }
-      val from = known(s).filter(t => (t.concl.free & xs.toSet).isEmpty) ++
-        (m :: st.definitions.collect { case d: Statement.Mod if d.by == m.by && xs.contains(d.of) => d })
-          .flatMap(_.says).map(judge.assume)
-      def go(ways: List[(Thm, List[(Formula, Option[Thm])])], from: List[Thm]): Option[Thm] = ways match
-        case _ if System.nanoTime() > until => None
-        case Nil => judge.prove(f, from, 2)
-        case (t, options) :: rest =>
-          val ends = options.iterator.map((o, no) => no.orElse(go(rest, judge.assume(o) :: from)))
-            .takeWhile(_.isDefined).flatten.toList
-          Option.when(ends.length == options.length)(judge.merge(t, ends))
-      if ways.length < xs.length then None else go(ways, from)
+  /** A REMAINDER OF A PRODUCT (`(a*b + a^2) mod 9`) goes by the remainders of its unknowns: they are given names, and
+   * the tree goes through them as through any unknowns of few values. An unknown told by an equation, by what tells it */
+  private def named(): Unit =
+    def spoken(v: V, seen: Set[V]): Set[V] =
+      conditions.flatMap(c => Statement.parts(c._2)).collectFirst {
+        case Eq(`v`, t) if Judge.product(t) && !t.free.exists(seen) => t
+        case Eq(t, `v`) if Judge.product(t) && !t.free.exists(seen) => t
+      }.fold(Set(v))(_.free.flatMap(spoken(_, seen + v)))
+    st.definitions.collect { case m: Statement.Mod => m }.foreach { m =>
+      val xs = m.of.free.flatMap(spoken(_, Set.empty))
+      if (Judge.product(m.of) || xs != m.of.free) && xs.size <= 2 && m.by.pow(xs.size) <= 400 &&
+        xs.forall(v => integers(v) && st.variables.contains(v))
+      then xs.foreach(x => st.read(s"${x.name} mod ${m.by} = 0"))
     }
 
   private def claim(s: State, f: Formula): Next =

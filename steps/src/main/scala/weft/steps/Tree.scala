@@ -19,7 +19,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   import Tree.*
   private val look = Examples(all, integers, defined)
   private val names = all ++ defined.flatMap {
-    case d: Statement.Mod => List(d.rest)
+    case d: Statement.Mod => List(d.rest, d.times)
     case d: Statement.Pick => List(d.value)
   }
   private var until = 0L
@@ -64,10 +64,10 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
       told: List[Thm]): Option[Thm] =
     left -= 1
     if left <= 0 || System.nanoTime() > until then throw Late()
-    def cases(ways: Thm): Option[Thm] =
+    def cases(ways: Thm, of: Thm): Option[Thm] =
       val options = Statement.options(ways.concl)
       val ends = options.iterator.map(o =>
-        go(end, judge.opened(judge.assume(o)) ++ facts.filterNot(_ eq ways), values, told)
+        go(end, judge.opened(judge.assume(o)) ++ facts.filterNot(_ eq of), values, told)
       ).takeWhile(_.isDefined).flatten.toList
       Option.when(ends.length == options.length)(judge.merge(ways, ends))
     facts.find(_.concl == False).orElse(given_(facts ++ told, values) match
@@ -76,7 +76,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
       case None =>
         def tell(e: Option[Thm]) = e.flatMap(v => go(end, put(v, facts), values, v :: told))
         end(values, facts ++ told).orElse(judge.arithmetic(facts)).orElse(telling(facts, 2) match
-          case None => narrowest(facts).map(cases).getOrElse(tell(telling(facts, Int.MaxValue)))
+          case None => narrowest(facts).map(cases(_, _)).getOrElse(tell(telling(facts, Int.MaxValue)))
           case pair => tell(pair)))
 
   /** bounds of whole unknowns that nothing says outright, where the numbers give them: `x*x + y*y = 50` */
@@ -92,7 +92,21 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
 
   /** an unknown told by others: of an equation of up to `most` unknowns where it stands alone */
   private def telling(facts: List[Thm], most: Int): Option[Thm] =
-    facts.iterator.filter(t => t.concl.isInstanceOf[Eq] && t.concl.free.size <= most).flatMap(judge.solved).nextOption()
+    facts.iterator.filter(t => t.concl.isInstanceOf[Eq] && t.concl.free.size <= most).flatMap(judge.solved)
+      .find(e => e.concl match
+        case Eq(v: V, t) => shared.get(v).forall(t.free.contains)
+        case _ => false)
+
+  /** an unknown whose remainder is by the number another remainder is by: of all that tells it, only `v = by*q + r` says
+   * something of the other */
+  private lazy val shared: Map[V, V] = leaders.map(d => d._1 -> d._2.times).toMap
+  private lazy val leading: Set[V] = leaders.map(_._2.rest).toSet
+  private lazy val leaders: List[(V, Statement.Mod)] = defined.collect {
+    case d @ Statement.Mod(v: V, by, _, _) if defined.exists {
+        case o: Statement.Mod => o.by == by && (Judge.product(o.of) || (o ne d) && o.of.free != Set(v))
+        case _ => false
+      } => v -> d
+  }
 
   private def numbers(values: List[Thm]): Map[V, Rat] =
     values.map(_.concl).collect { case Eq(v: V, n) => v -> look.value(n, Map.empty).get }.toMap
@@ -106,6 +120,23 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
     }.flatMap { (v, n, t) =>
       if v.sort == Sort.Int && !n.whole then judge.contradiction(List(t)).map(Left(_)) else known(v, n, List(t))
     }
+    // `P = 9*q + r`, all else in P a multiple of 9 too: of the numbers r is between, one is left
+    def divided =
+      val within = ranges(facts)
+      facts.iterator.filter(_.concl.isInstanceOf[Eq]).flatMap(t =>
+        Linear.comparison(t.concl).collect { case (form, _, Sort.Int) => t -> form }).flatMap {
+        (t, form) =>
+          val terms = form.coeffs.toList.map((m, c) => m -> BigInt(c.toBigIntegerExact))
+          terms.iterator.collect { case (v: V, c) if c.abs == 1 && within.contains(v) => (v, c) }.flatMap { (v, c) =>
+            val by = terms.filter(_._1 != v).map(_._2).foldLeft(BigInt(0))(_ gcd _)
+            val Range(lo, below, hi, above) = within(v)
+            if by <= 1 || hi - lo >= by then None
+            else
+              val n = lo + (-c * BigInt(form.const.toBigIntegerExact) - lo).mod(by)
+              if n <= hi then known(v, Rat(n), List(t, below, above))
+              else judge.arithmetic(List(t, below, above)).map(Left(_))
+          }
+      }
     // a remainder, a largest or smallest, of what is known by now
     def named =
       val m = numbers(values)
@@ -115,7 +146,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
       }.filterNot((v, _) => m.contains(v)).flatMap { (v, about) =>
         look.remainders(m).get(v).flatMap(n => known(v, n, facts.filter(_.concl.free.subsetOf(about))))
       }
-    solved.nextOption().orElse(named.nextOption())
+    solved.nextOption().orElse(named.nextOption()).orElse(divided.nextOption())
 
   /** the value put into every fact that speaks of it, and what is then plainly true or false let go */
   private def put(v: Thm, facts: List[Thm]): List[Thm] =
@@ -150,22 +181,27 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
         case None => Some(t)
     case _ => Some(t)
 
-  /** the fewest cases there are: the values of an integer between its bounds, a fact with `or`; the two halves of a
-   * wide range; at last a `≠`, less or more */
-  private def narrowest(facts: List[Thm]): Option[Thm] =
-    val ones = facts.flatMap(t => single(t).map(t -> _)).groupBy(_._2._1)
-    val ranged = names.filter(_.sort == Sort.Int).flatMap { v =>
-      val bounds = ones.getOrElse(v, Nil).flatMap { case (t, (_, c, k, kind)) =>
+  /** whole unknowns between two numbers, and the facts that say so */
+  private def ranges(facts: List[Thm]): Map[V, Range] =
+    facts.flatMap(t => single(t).map(t -> _)).groupBy(_._2._1).filter(_._1.sort == Sort.Int).flatMap { (v, ones) =>
+      val bounds = ones.flatMap { case (t, (_, c, k, kind)) =>
         val n = Rat.zero - Rat.of(k) / Rat.of(c)
-        val strict = kind == Linear.Kind.Strict
         if kind == Linear.Kind.Equal then Nil
-        else if c > 0 then List((true, if strict then n.floor + 1 else n.ceil, t))
-        else List((false, if strict then n.ceil - 1 else n.floor, t))
+        else if c > 0 then List((true, if kind == Linear.Kind.Strict then n.floor + 1 else n.ceil, t))
+        else List((false, if kind == Linear.Kind.Strict then n.ceil - 1 else n.floor, t))
       }
       for
         (_, lo, below) <- bounds.filter(_._1).maxByOption(_._2)
         (_, hi, above) <- bounds.filterNot(_._1).minByOption(_._2)
-      yield
+      yield v -> Range(lo, below, hi, above)
+    }
+
+  /** the fewest cases there are: the values of an integer between its bounds, a fact with `or`; the two halves of a
+   * wide range; at last a `≠`, less or more. With the fact it stands for */
+  private def narrowest(facts: List[Thm]): Option[(Thm, Thm)] =
+    val within = ranges(facts)
+    val ranged = names.filter(_.sort == Sort.Int).flatMap { v =>
+      for Range(lo, below, hi, above) <- within.get(v) yield
         if hi - lo < Few then
           val own = facts.map(_.concl).filter(_.free == Set(v))
           val left = (lo to hi).count(n => own.forall(look.truth(_, Map(v -> Rat(n))) != Some(false)))
@@ -176,13 +212,19 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
           val m = lo + (hi - lo) / 2
           (hi - lo, () => judge.prove(Or(Le(v, I(m)), Le(I(m + 1), v)), Nil, 2))
     }
+    // remainders that others hang on, before those others
+    val first = ranged.zip(names.filter(v => v.sort == Sort.Int && within.contains(v)))
+      .collect { case (x, v) if leading(v) => x }.minByOption(_._1)
     val ors = facts.collect { case t if t.concl.isInstanceOf[Or] =>
       (BigInt(Statement.options(t.concl).length), () => Some(t)) }
     def unequal = facts.iterator.collect { case t @ Known(Not(Eq(a, b))) => t -> Or(Lt(a, b), Lt(b, a)) }
-      .flatMap((t, f) => judge.prove(f, List(t), 1)).nextOption()
-    (ranged ++ ors).minByOption(_._1).fold(unequal)(_._2())
+      .flatMap((t, f) => judge.prove(f, List(t), 1).map(_ -> t)).nextOption()
+    first.orElse((ranged ++ ors).minByOption(_._1)).fold(unequal)(_._2().map(t => t -> t))
 
 object Tree:
+  /** `lo ≤ v` by the fact `below`, `v ≤ hi` by `above` */
+  private final case class Range(lo: BigInt, below: Thm, hi: BigInt, above: Thm)
+
   enum Found:
     case Proved(thm: Thm)
     case Against(example: Map[V, Rat])
