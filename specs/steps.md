@@ -199,6 +199,37 @@ longer. Its gain needs tasks the model gets wrong, as some of the eight older fa
 The eight older families with this work in: seeds 61, 67 and 71, 24 tasks each, 71 right, 0 wrong, 1 no answer (the
 model alone was not run on them).
 
+### Harder tasks (2026-12-26)
+
+`Bench harder [plain] seed=… each=…`, eight families (`Harder`), made because the model alone erred in none of the
+reasoning ones: `cargo`, `hands`, `implies`, `liars`, `mix`, `overlap`, `places`, `residues`. Mended between the sets.
+
+| set | who | right | wrong | no answer | median, mean time |
+|---|---|---|---|---|---|
+| **seed 227, 48 tasks, the one tree** | the model alone | 41 | 7 | 0 | 58, 62 s |
+| | **steps** | **42** | **1** | 5 | 49, 68 s |
+| **seed 223, 24 tasks of `cargo`, `mix`, `residues` only** | the model alone | 19 | 4 | 1 | 67, 82 s |
+| | **steps** | **24** | **0** | 0 | 29, 29 s |
+| seed 211, 48 tasks, before the tree | the model alone | 38 | 8 | 2 | |
+| | steps | 42 | 2 | 4 | |
+| seed 213, the same three families, before the tree | the model alone, 23 tasks | 17 | 5 | 1 | |
+| | steps, 24 tasks | 22 | 0 | 2 | |
+
+The three families of seed 223 were chosen beforehand as those the model alone erred in, so they show where the solver
+gains, not how it does in general. The older families with the same version: 48 of 48 (`Reasoned` seed 113, `Unseen`
+seed 73, 24 each).
+
+**The wrong answer** (seed 227, places-5): "Eve finished not between Ann and Dan" was read by both readings as
+`(a < e -> e < d) and (d < e -> d < a)`, which says that Eve IS between. The second reading added more of the kind and
+was outvoted. The proof is right, of another task. The word is a notion now (`not between(e, a, d)`); not measured.
+
+The five with no answer: a helper name shifted by one between readings (hands-1), a helper left unbound in the first
+reading (hands-4), a syntax slip told with the wrong reason (liars-1), a slip in one reading (overlap-1), a quote not
+word for word (overlap-3). The first, third and last are mended after this set.
+
+In these 120 tasks the model never split into cases nor supposed anything: the tree does it. It made a claim of its own
+in a few tasks only.
+
 ### What did not help, and what is left
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
@@ -208,14 +239,15 @@ cases until the steps ran out (1).
 
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
-into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71 of `Unseen`; 101, 103, 107, 109
-of `Reasoned`. The next change is measured on another.
+into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
+of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227 of `Harder`.
+The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
 model: before, 901 s and 21 not proved, one of them a crash; the tree, 101 to 141 s by how busy the machine was and 20
 not proved, all other answers the same. What stays unproved is mostly the powers whose roots are no fractions. The
 search against going through all values: of 124 claims that follow none is missed (it was up to 15), nothing false
-proved. With the model it is not measured yet.
+proved. With the model: seeds 227, 223, 113 and 73 above.
 
 ## Parts
 

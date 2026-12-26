@@ -22,6 +22,10 @@
 - [ ] Reasoning tasks the model alone gets WRONG: without them the solver's gain there cannot be measured. Then:
   suppositions that together cover everything joined (coins-4 of seed 41); a reading that swaps two numbers (load-4);
   nested cases of `never` (676 s once). New seeds: the spent ones are listed in specs/steps.md.
+- [x] Harder families (`Harder`), one search tree, the engines as one list. Seeds 227 and 223, 72 tasks: steps 66 right,
+  1 wrong, 5 no answer; the model alone 60 right, 11 wrong, 1 none. In `main`. (DONE 2026-12-26)
+- [ ] Notions (`between`, `exactly 2 of`), four outcomes, three mends of the reading: built on branch `steps`, not
+  measured with the model. Then: is a reading tested on worlds (`Worlds`), after counting the model's false alarms.
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
 
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")
