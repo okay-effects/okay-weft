@@ -130,11 +130,12 @@ statement about any numbers is written without "for all": x*x + y*y >= 2*x*y."""
   (a count of things is) or a real number.
 - givens: one condition for each thing the text says, with the exact words of the text it comes from (copied, not
   changed), and the statement. Also what the words imply: a count is not negative, a digit is from 0 to 9, a leading
-  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply. A quote whose
+  digit is not 0, "different" numbers differ. Say nothing the text does not say or imply: an integer can be negative
+  and of any size unless the words say otherwise. A quote whose
   condition another one already has gets an empty statement. No remarks in a statement. An order the words give (the
   largest, the middle one, the smallest) is a condition: a < b and b < c.
 - ask: "find" (says: only the names asked, separated by commas: a, b; where an expression is asked about, give it a
-  name: an unknown s, a condition s = a^3 + b^3, find s), "prove" or "decide" (says: the
+  name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r), "prove" or "decide" (says: the
   statement; decide: a yes-or-no question), "max" or "min" (says: the expression).
 $language"""
 
@@ -204,7 +205,8 @@ smallest value: the example that reaches it, and why nothing is better."""
       // an empty statement: the quote's condition is in another one
       l("givens").map(g => Given(s(g, "quote"), s(g, "says"))).filter(_.says.nonEmpty),
       s(a, "kind") match
-        case "find" => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
+        // "decide: find r" is no yes-or-no question
+        case k if k == "find" || says.startsWith("find ") => Ask.Find(says.stripPrefix("find ").split("[, ]+").toList.filter(n => n.nonEmpty && n != "and"))
         case "prove" => Ask.Prove(any)
         case "decide" => Ask.Decide(any)
         case "max" => Ask.Max(says)
