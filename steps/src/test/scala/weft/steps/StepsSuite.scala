@@ -323,7 +323,7 @@ class StepsSuite extends munit.FunSuite:
     // nothing false of squares
     val j = Judge(); val st = Statement(List("x", "y"), okay.proof.Sort.Dec)
     for f <- List("x*x > 0", "x*x >= x", "x*x + y*y > x*y", "x*x*x >= 0", "x*x >= 1 or y*y >= 1") do
-      assertEquals(j.prove(st.read(f).toOption.get, Nil, 1), None, f)
+      assertEquals(Tree(j, st.variables, Set.empty, Nil).follows(st.read(f).toOption.get, Nil), None, f)
 
   test("the remainders of one unknown by two numbers; a case where what is asked is one value closes by itself"):
     val t = task(ints("n", "r"), Ask.Find(List("r")), "n mod 11 = 3", "r = (n^2 + 4*n) mod 5")
@@ -636,7 +636,7 @@ class StepsSuite extends munit.FunSuite:
         yield ex.truth(goal, m).contains(true)
       val follows = truths.forall(identity)
       val j = Judge(Kernel(Theory.empty))
-      j.prove(goal, known.map(j.assume)) match
+      Tree(j, st.variables, st.variables.toSet, Nil).follows(goal, known.map(j.assume)) match
         case Some(t) =>
           assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
           assert(t.hyps.subsetOf(known.toSet), t.hyps); proved += 1

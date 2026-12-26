@@ -34,10 +34,14 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
         look.truth(goal, m).contains(false)
       then throw Against(m)
       None
-    run(judge.assume(Statement.not(goal)) :: known, end) match
+    run(judge.assume(Not(goal)) :: known, end) match
       case Right(no) => Found.Proved(judge.absurd(goal, no))
       case Left(Some(m)) => Found.Against(m)
       case Left(None) => Found.Open
+
+  /** `goal` proved from `known`, or not */
+  def follows(goal: Formula, known: List[Thm]): Option[Thm] =
+    prove(goal, known) match { case Found.Proved(t) => Some(t); case _ => None }
 
   /** EVERY VALUE `asked` CAN HAVE under `known`: `a = 1 and b = 2 or a = 2 and b = 1`, all of them and proved to be all;
    * a contradiction where there is none */
@@ -83,7 +87,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   private def bounds(facts: List[Thm]): List[Thm] =
     val ones = facts.flatMap(t => single(t).map((v, c, _, _) => (v, c > 0))).toSet
     def implied(says: BigInt => Formula, ns: List[BigInt]) = ns.iterator.flatMap { n =>
-      judge.arithmetic(judge.assume(Statement.not(says(n))) :: facts).map(judge.absurd(says(n), _))
+      judge.entails(says(n), facts)
     }.nextOption()
     names.filter(v => v.sort == Sort.Int && facts.exists(_.concl.free.contains(v))).flatMap { v =>
       (if ones((v, false)) then None else implied(n => Le(v, I(n)), Highs)) ++
@@ -114,11 +118,11 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   /** a value the facts give at once; or that they give none, and so contradict each other */
   private def given_(facts: List[Thm], values: List[Thm]): Option[Either[Thm, Thm]] =
     def known(v: V, n: Rat, from: List[Thm]): Option[Either[Thm, Thm]] =
-      literal(v, n).flatMap(x => from.find(_.concl == Eq(v, x)).orElse(judge.prove(Eq(v, x), from, 1))).map(Right(_))
+      literal(v, n).flatMap(x => from.find(_.concl == Eq(v, x)).orElse(judge.entails(Eq(v, x), from))).map(Right(_))
     val solved = facts.iterator.flatMap { t =>
       single(t).collect { case (v, c, k, Linear.Kind.Equal) => (v, Rat.zero - Rat.of(k) / Rat.of(c), t) }
     }.flatMap { (v, n, t) =>
-      if v.sort == Sort.Int && !n.whole then judge.contradiction(List(t)).map(Left(_)) else known(v, n, List(t))
+      if v.sort == Sort.Int && !n.whole then judge.arithmetic(List(t)).map(Left(_)) else known(v, n, List(t))
     }
     // `P = 9*q + r`, all else in P a multiple of 9 too: of the numbers r is between, one is left
     def divided =
@@ -172,7 +176,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
           judge.get(Rule.OrE(t, judge.weaken(x, to), judge.weaken(y, to)))
     // no unknown is left in it, though written: 2*y + 5 - 2*y = 5
     case f if f.free.nonEmpty && Linear.comparison(f).exists(_._1.isConst) =>
-      if look.truth(f, f.free.map(_ -> Rat.zero).toMap).contains(true) then None else judge.contradiction(List(t))
+      if look.truth(f, f.free.map(_ -> Rat.zero).toMap).contains(true) then None else judge.arithmetic(List(t))
     case f if f.free.isEmpty => look.truth(f, Map.empty) match
         case Some(true) => None
         case Some(false) => Some(f match
@@ -207,11 +211,10 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
           val own = facts.map(_.concl).filter(_.free == Set(v))
           val left = (lo to hi).count(n => own.forall(look.truth(_, Map(v -> Rat(n))) != Some(false)))
           (BigInt(left), () =>
-            if lo > hi then judge.contradiction(List(below, above))
-            else judge.prove((lo to hi).map(n => Eq(v, I(n)): Formula).reduceRight(Or(_, _)), List(below, above), 2))
+            if lo > hi then judge.arithmetic(List(below, above))
+            else judge.between(v, lo, hi, below, above))
         else
-          val m = lo + (hi - lo) / 2
-          (hi - lo, () => judge.prove(Or(Le(v, I(m)), Le(I(m + 1), v)), Nil, 2))
+          (hi - lo, () => judge.halves(v, lo + (hi - lo) / 2))
     }
     // remainders that others hang on, before those others
     val first = ranged.zip(names.filter(v => v.sort == Sort.Int && within.contains(v)))
@@ -219,8 +222,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
     val (weak, strong) = facts.filter(_.concl.isInstanceOf[Or]).map(t => t -> Statement.options(t.concl))
       .partition(_._2.exists { case Not(Eq(_, _)) => true; case _ => false })
     def ors(of: List[(Thm, List[Formula])]) = of.map((t, options) => (BigInt(options.length), () => Some(t)))
-    def unequal = facts.iterator.collect { case t @ Known(Not(Eq(a, b))) => t -> Or(Lt(a, b), Lt(b, a)) }
-      .flatMap((t, f) => judge.prove(f, List(t), 1).map(_ -> t)).nextOption()
+    def unequal = facts.iterator.flatMap(t => judge.unequal(t).map(_ -> t)).nextOption()
     first.orElse((ranged ++ ors(strong)).minByOption(_._1)).orElse(ors(weak).minByOption(_._1))
       .fold(unequal)(_._2().map(t => t -> t))
 
@@ -240,8 +242,6 @@ object Tree:
   private val Few = 9
   private val Highs = List(1, 4, 16, 64, 256, 1024).map(BigInt(_))
   private val Lows = List(BigInt(1), BigInt(0)) ++ Highs.map(-_)
-  private object Known:
-    def unapply(t: Thm): Some[Formula] = Some(t.concl)
 
   /** `0 ≤ c*v + k`, `0 < c*v + k` or `0 = c*v + k`, of one unknown */
   private def single(t: Thm): Option[(V, BigDecimal, BigDecimal, Linear.Kind)] =

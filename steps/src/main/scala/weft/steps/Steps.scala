@@ -374,8 +374,7 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     named()
     Tree(judge, st.variables, integers, st.definitions)
 
-  private def follows(f: Formula, known: List[Thm]): Option[Thm] =
-    tree.prove(f, known) match { case Tree.Found.Proved(t) => Some(t); case _ => None }
+  private def follows(f: Formula, known: List[Thm]): Option[Thm] = tree.follows(f, known)
 
   /** `f` proved here, or why it is not known */
   private def proved(s: State, f: Formula)(next: Thm => Next): Next =
@@ -391,11 +390,11 @@ final class Steps private (val task: Task, st: Statement, conditions: List[(Stri
     else
       val cases = tree // the names it needs are made: known now
       cases.prove(f, known(s)) match
-      case Tree.Found.Proved(t) => next(t)
-      case Tree.Found.Against(e) => against(e)
-      case Tree.Found.Open => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
-          case Some(e) => against(e)
-          case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
+        case Tree.Found.Proved(t) => next(t)
+        case Tree.Found.Against(e) => against(e)
+        case Tree.Found.Open => examples(Statement.not(f) :: known(s).map(_.concl)).headOption match
+            case Some(e) => against(e)
+            case None => (Right(s), Verdict.Open("no proof found and no example against it: take a smaller step"))
 
   /** A REMAINDER OF A PRODUCT (`(a*b + a^2) mod 9`) goes by the remainders of its unknowns: they are given names, and
    * the tree goes through them as through any unknowns of few values. An unknown told by an equation, by what tells it */
