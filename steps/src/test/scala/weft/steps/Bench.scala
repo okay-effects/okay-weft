@@ -231,13 +231,30 @@ object Bench:
   private val name = sys.env.getOrElse("WEFT_STEPS_MODEL", "mlx-community/Qwen4-35B-A3B-oQ4e-mtp")
 
   /** the answers a run gives, each its numbers in the order asked; None: it gives none */
+  /** TASKS NOBODY MADE FOR THIS SOLVER, a file of lines of JSON, `each` of them drawn by the seed: GSM8K (`question`,
+   * `answer` that ends in "#### 18") and MATH (`problem`, `answer`, `subject`, `level`). Taken are those whose answer is
+   * a whole number, of MATH levels 4 and 5 with no drawing, no geometry and no precalculus: said beforehand, none is
+   * put aside after a look at it */
+  private def foreign(file: String, seed: Int, each: Int): List[Case] =
+    val all = scala.io.Source.fromFile(file, "UTF-8").getLines().toList.map(Json.fromText).flatMap { j =>
+      def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
+      val text = s("question") + s("problem")
+      val level = j.field("level").collect { case Json.Num(n) => n.toInt }
+      val fits = level.forall(_ >= 4) && !text.contains("[asy]") && !Set("Geometry", "Precalculus")(s("subject"))
+      s("answer").split("####").last.trim.replace(",", "").toIntOption.filter(_ => fits).map(text -> _)
+    }
+    val set = java.io.File(file).getName.takeWhile(_.isLetter)
+    scala.util.Random(seed).shuffle(all).take(each).zipWithIndex.map { case ((text, n), i) =>
+      Case(s"$set-${i + 1}", text, () => List(List(n)))
+    }
+
   private def given_(run: Run, ask: Ask): Option[Set[List[Int]]] = run.outcome match
     case Outcome.Contradictory(_, _) => Some(Set.empty)
     case Outcome.Determined(Answer.Yes(_)) => Some(Set(List(1)))
     case Outcome.Determined(Answer.No(_)) => Some(Set(List(0)))
     case Outcome.Determined(Answer.Values(a, es, _, _)) => Some(ask match
         case Ask.Find(names) => es.map(e =>
-            val at = e.split(", ").map(_.split(" = ")).filter(_.length == 2).map(p => p(0) -> p(1).toInt).toMap
+            val at = e.split(", ").map(_.split(" = ")).filter(_.length == 2).map(p => p(0) -> p(1).toIntOption.getOrElse(-999999)).toMap
             names.map(at)
           ).toSet
         case _ => Set(List(raw"-?\d+".r.findAllIn(a.replaceAll(raw"^(-?\d+) <= .*", "$1")).toList.last.toInt)))
@@ -297,6 +314,7 @@ object Bench:
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
     // reason: with a seed, tasks of `Reasoned`; harder: of `Harder`
+    // file=tasks.jsonl: tasks of others (`foreign`)
     // seed=3 each=5 part=1/3: random tasks (Unseen) instead of the ones here; every third of them, from the first
     def set(k: String) = args.collectFirst { case a if a.startsWith(s"$k=") => a.drop(k.length + 1) }
     val modes = Set("plain", "hard", "list", "reason", "harder", "worlds")
@@ -306,7 +324,8 @@ object Bench:
       case Some(seed) =>
         val each = set("each").fold(4)(_.toInt)
         val all =
-          if args.contains("reason") then Reasoned.cases(seed.toInt, each)
+          if set("file").isDefined then foreign(set("file").get, seed.toInt, each)
+          else if args.contains("reason") then Reasoned.cases(seed.toInt, each)
           else if args.contains("harder") then Harder.cases(seed.toInt, each)
           else Unseen.cases(seed.toInt, each)
         set("part").map(_.split("/").map(_.toInt)).fold(all) { p =>
