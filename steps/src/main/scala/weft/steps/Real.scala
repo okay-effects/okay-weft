@@ -8,8 +8,12 @@ import okay.proof.Term.{Ap, D, I, V}
  * equations linear in them, and the one equation left changes its sign: a continuous function is zero between. Every
  * other condition is computed on the whole interval round the zero. Exact fractions throughout; that a continuous
  * function has the zero is taken from mathematics, not from the kernel. None: not shown */
-final class Real(all: List[V]):
+final class Real(all: List[V]) extends Engine:
   import Real.*
+
+  def find[A](q: Question[A]): Option[A] = q match
+    case Question.Roots(facts) => Some(solutions(facts)).filter(_.nonEmpty)
+    case _ => None
 
   /** an interval for every unknown, in which a real solution of `fs` lies; several solutions, several of them */
   def solutions(fs: List[Formula]): List[Map[V, Span]] =

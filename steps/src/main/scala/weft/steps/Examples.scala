@@ -26,8 +26,15 @@ object Rat:
 
 /** EXAMPLES: numbers that make every formula true, looked for among small ones; an equation with one unknown left gives
  * it. An example found is exact (each formula computed on it). None found says only that none was found. */
-final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Defined] = Nil, budget: Int = 400_000):
+final class Examples(all: List[V], integers: Set[V], defined: List[Statement.Defined] = Nil, budget: Int = 400_000)
+    extends Engine:
   type Values = Map[V, Rat]
+
+  def find[A](q: Question[A]): Option[A] = q match
+    case Question.Follows(goal, known) =>
+      find(Statement.not(goal) :: known.map(_.concl)).headOption.map(Found.Against(_))
+    case Question.Fits(facts, most) => Some(find(facts, most)).filter(_.nonEmpty)
+    case _ => None
 
   def value(t: Term, m: Values): Option[Rat] = t match
     case v: V => m.get(v)

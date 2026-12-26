@@ -323,7 +323,7 @@ class StepsSuite extends munit.FunSuite:
     // nothing false of squares
     val j = Judge(); val st = Statement(List("x", "y"), okay.proof.Sort.Dec)
     for f <- List("x*x > 0", "x*x >= x", "x*x + y*y > x*y", "x*x*x >= 0", "x*x >= 1 or y*y >= 1") do
-      assertEquals(Tree(j, st.variables, Set.empty, Nil).follows(st.read(f).toOption.get, Nil), None, f)
+      assertEquals(Engines.of(j, st.variables, Set.empty, Nil).follows(st.read(f).toOption.get, Nil), None, f)
 
   test("the remainders of one unknown by two numbers; a case where what is asked is one value closes by itself"):
     val t = task(ints("n", "r"), Ask.Find(List("r")), "n mod 11 = 3", "r = (n^2 + 4*n) mod 5")
@@ -575,13 +575,13 @@ class StepsSuite extends munit.FunSuite:
       val j = Judge(Kernel(Theory.empty))
       val from = known ++ st.definitions.flatMap(_.says)
       Tree(j, st.variables, st.variables.toSet, st.definitions).prove(goal, from.map(j.assume)) match
-        case Tree.Found.Against(m) =>
+        case Some(Found.Against(m)) =>
           assert(!follows); assert(from.forall(look.truth(_, m).contains(true)) && look.truth(goal, m).contains(false))
           refused += 1
-        case Tree.Found.Proved(t) =>
+        case Some(Found.Proved(t)) =>
           assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
           assert(t.hyps.subsetOf(from.toSet)); proved += 1
-        case Tree.Found.Open => missed += 1
+        case None => missed += 1
     println(s"tree: proved $proved, an example against $refused, neither $missed")
     assert(proved > 20, proved); assert(missed <= 3, missed)
 
@@ -618,6 +618,25 @@ class StepsSuite extends munit.FunSuite:
       case Outcome.Solved(_, es, _, _) => assertEquals(es, List("x = 1/3"))
       case o => fail(o.toString)
 
+  test("the engines are a list: the first that finds something, each question with its own kind of answer"):
+    val st = Statement(List("x", "y"), Sort.Dec)
+    def f(s: String) = st.read(s).toOption.get
+    val facts = List("2*x + 3*y <= 7", "3*x + 2*y <= 7", "x >= 0", "y >= 0").map(f)
+    val of = st.readTerm("x + y").toOption.get
+    val look = Examples(st.variables, Set.empty)
+    // the corner x = y = 7/5 at once; by climbing from example to example, close to it at the most
+    val corners = Corners(st.variables, Set.empty, look)
+    val best = Question.Best(of, larger = true, facts)
+    assertEquals(Engines(List(corners, Climb(look))).find(best).flatMap(look.value(of, _)), Some(Rat(14, 5)))
+    val climbed = Engines(List(look, Climb(look))).find(best).flatMap(look.value(of, _))
+    assert(climbed.exists(n => n.compare(Rat(2)) >= 0 && n.compare(Rat(14, 5)) <= 0), climbed)
+    // no engine for it: nothing found, and nothing said
+    assertEquals(Engines(List(look)).find(Question.Roots(List(f("x*x = 2")))), None)
+    assert(Engines(List(look, Real(st.variables.take(1)))).find(Question.Roots(List(f("x*x = 2")))).isDefined)
+    // better by so much: a fraction cleared
+    assertEquals(look.truth(Engines.beyond(of, larger = true, Rat(14, 5), 1), Map(st.variables(0) -> Rat(19, 5),
+      st.variables(1) -> Rat(0))), Some(true))
+
   test("the judge against brute force: nothing false is ever proved"):
     val rnd = scala.util.Random(7)
     var proved, refuted, open = 0
@@ -636,7 +655,7 @@ class StepsSuite extends munit.FunSuite:
         yield ex.truth(goal, m).contains(true)
       val follows = truths.forall(identity)
       val j = Judge(Kernel(Theory.empty))
-      Tree(j, st.variables, st.variables.toSet, Nil).follows(goal, known.map(j.assume)) match
+      Engines.of(j, st.variables, st.variables.toSet, Nil).follows(goal, known.map(j.assume)) match
         case Some(t) =>
           assert(follows, s"proved and false: $known |- $goal"); assertEquals(t.concl, goal)
           assert(t.hyps.subsetOf(known.toSet), t.hyps); proved += 1

@@ -60,9 +60,9 @@ object Reading:
     }.map(k => s"\"${g.quote}\" multiplies by $k (\"$k times ...\"), and \"${g.says}\" adds $k: is that what it says?")
   }
 
-  private def tree(st: Statement, t: Task, judge: Judge) = Tree(judge, st.variables, integers(st, t), st.definitions)
-  private def integers(st: Statement, t: Task): Set[V] =
-    st.variables.zip(t.unknowns).collect { case (v, u) if u.integer => v }.toSet
+  private def engines(st: Statement, t: Task, judge: Judge): Engines =
+    val integers = st.variables.zip(t.unknowns).collect { case (v, u) if u.integer => v }.toSet
+    Engines.of(judge, st.variables, integers, st.definitions)
 
   /** a condition that holds whatever the numbers are says nothing of the task: "a - b = 2 -> a = b + 2" */
   private def empty(t: Task): List[String] =
@@ -70,7 +70,7 @@ object Reading:
     val judge = Judge()
     t.givens.filter { g =>
       g.says.contains("->") && st.read(g.says).exists(f =>
-        tree(st, t, judge).follows(f, st.definitions.flatMap(_.says).map(judge.assume)).isDefined)
+        engines(st, t, judge).follows(f, st.definitions.flatMap(_.says).map(judge.assume)).isDefined)
     }.map(g =>
       s"\"${g.says}\" is so whatever the numbers are, so it says nothing: what does \"${g.quote}\" say of them?")
 
@@ -113,8 +113,7 @@ object Reading:
   def contradicts(t: Task, givens: List[Given], judge: Judge = Judge()): Boolean =
     val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
     val fs = givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
-    Examples(st.variables, integers(st, t), st.definitions).find(fs).isEmpty &&
-    tree(st, t, judge).follows(False, fs.map(judge.assume)).isDefined
+    engines(st, t, judge).follows(False, fs.map(judge.assume)).isDefined
 
   /** AN OUTVOTED READING, its slips put right: where it quotes a number and lost it, and the settled reading has it,
    * the settled reading's conditions on the numbers of that quote stand instead. All else it says is still a doubt */
@@ -141,10 +140,9 @@ object Reading:
       val defs = st.definitions.flatMap(_.says)
       def missing(from: List[(String, Formula)], of: List[(String, Formula)], byFirst: Boolean) =
         val known = (from.map(_._2) ++ defs).map(judge.assume)
-        of.filter((_, f) => tree(st, first, judge).follows(f, known).isEmpty).map { (s, f) =>
+        of.filter((_, f) => engines(st, first, judge).follows(f, known).isEmpty).map { (s, f) =>
           val e =
-            Examples(st.variables, integers(st, first), st.definitions)
-              .find(Statement.not(f) :: from.map(_._2) ++ defs).headOption
+            engines(st, first, judge).fits(Statement.not(f) :: from.map(_._2) ++ defs).headOption
           Difference(s, byFirst, e.map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", ")))
         }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)
@@ -159,7 +157,7 @@ object Reading:
     def differ = List(Difference(s"the question is ${ask(a)}, not ${ask(b)}", byFirst = true, None))
     def eq(x: Either[String, Formula]) = x.map(f =>
       def follows(g: List[Formula]) =
-        tree(st, first, judge).follows(f, (g ++ st.definitions.flatMap(_.says)).map(judge.assume)).isDefined
+        engines(st, first, judge).follows(f, (g ++ st.definitions.flatMap(_.says)).map(judge.assume)).isDefined
       if givens.exists(follows) then Nil else differ)
     def both(p: String, q: String) =
       for x <- st.read(p); y <- st.read(q) yield And(Or(Statement.not(x), y), Or(Statement.not(y), x))

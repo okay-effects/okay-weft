@@ -15,7 +15,7 @@ import okay.proof.Term.{D, I, V}
  * `places`: how many places of the tree are looked at before it is given up; the same on a busy machine as on an idle
  * one. The seconds are there only so that it ends. */
 final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Statement.Defined],
-    places: Int = 4000, seconds: Double = 20):
+    places: Int = 4000, seconds: Double = 20) extends Engine:
   import Tree.*
   private val look = Examples(all, integers, defined)
   private val names = all ++ defined.flatMap {
@@ -25,9 +25,14 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   private var until = 0L
   private var left = 0
 
+  def find[A](q: Question[A]): Option[A] = q match
+    case Question.Follows(goal, known) => prove(goal, known)
+    case Question.Every(asked, known) => every(asked, known)
+    case _ => None
+
   /** `goal` from `known`; or an example against it; or neither within the places there are. Its negation supposed,
    * every place of the tree is to end in a contradiction */
-  def prove(goal: Formula, known: List[Thm]): Found =
+  def prove(goal: Formula, known: List[Thm]): Option[Found] =
     def end(values: List[Thm], facts: List[Thm]): Option[Thm] =
       val m = look.remainders(numbers(values))
       if all.forall(m.contains) && known.forall(t => look.truth(t.concl, m).contains(true)) &&
@@ -35,13 +40,8 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
       then throw Against(m)
       None
     run(judge.assume(Not(goal)) :: known, end) match
-      case Right(no) => Found.Proved(judge.absurd(goal, no))
-      case Left(Some(m)) => Found.Against(m)
-      case Left(None) => Found.Open
-
-  /** `goal` proved from `known`, or not */
-  def follows(goal: Formula, known: List[Thm]): Option[Thm] =
-    prove(goal, known) match { case Found.Proved(t) => Some(t); case _ => None }
+      case Right(no) => Some(Found.Proved(judge.absurd(goal, no)))
+      case Left(against) => against.map(Found.Against(_))
 
   /** EVERY VALUE `asked` CAN HAVE under `known`: `a = 1 and b = 2 or a = 2 and b = 1`, all of them and proved to be
    * all; a contradiction where there is none */
@@ -229,11 +229,6 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
 object Tree:
   /** `lo ≤ v` by the fact `below`, `v ≤ hi` by `above` */
   private final case class Range(lo: BigInt, below: Thm, hi: BigInt, above: Thm)
-
-  enum Found:
-    case Proved(thm: Thm)
-    case Against(example: Map[V, Rat])
-    case Open
 
   private final class Late extends RuntimeException(null, null, false, false)
   private final class Against(val example: Map[V, Rat]) extends RuntimeException(null, null, false, false)

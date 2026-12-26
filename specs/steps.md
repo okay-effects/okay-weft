@@ -103,7 +103,8 @@ the result does not depend on what else the machine does.
 Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
 shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
 
-A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely, finds none
+A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely, finds
+none
 either; else the end is `Disputed` and the conditions are shown: a slip of the reading ends in the same way.
 
 ## Measured (2026-12-25, Qwen4-35B-A3B on the gateway, answers by brute force)
@@ -198,7 +199,16 @@ proved. With the model it is not measured yet.
 
 ## Parts
 
-`Statement` (text ↔ formula), `Tree` (the one search: cases, values, contradictions), `Judge` (the small steps it is
-made of, by the kernel), `Examples` (exact search, for examples), `Corners` (the best of linear conditions), `Real`
-(that a real solution exists, by a change of sign), `Steps` (a machine: state and move in, state and verdict out; the
-proposer is a function), `Reading`, `Model` (what asks a language model), `Main`.
+- `Task`: the words: a task read, a move, a verdict, an outcome. `Statement`: text ↔ formula.
+- `Engines`: what an engine can be asked (`Question`: does it follow, every value, what fits, the best, real roots) and
+  the list of engines in the order they are asked. A new engine is one more in the list, and is trusted for nothing.
+  1. `Tree`: the one search, by cases: proofs, and all the values there are; it stands on `Judge`, the small steps, each
+     made by the kernel;
+  2. `Examples`: exact search among small numbers, for examples;
+  3. `Corners`: the best of linear conditions, and examples of fractions;
+  4. `Climb`: from an example to a better one;
+  5. `Real`: that a real solution exists, by a change of sign.
+- `Steps`: the machine alone, state and move in, state and verdict out; the proposer is a function. It stands on `Posed`
+  (the task as the kernel is told it), `Observed` (what the engines see before a step), `Answers` (an answer judged),
+  `Settled` (the end against the other readings).
+- `Reading`, `Model` (what asks a language model), `Main`.

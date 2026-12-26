@@ -7,10 +7,23 @@ import okay.proof.Term.{I, V}
 /** THE CORNERS of what linear conditions allow: the points where as many of them as there are unknowns hold with "=".
  * Exact fractions. Not all of them need fit the rest: that is for the caller to see. None where a condition is not
  * linear, or has an "or", or the choices are too many */
+final class Corners(all: List[V], integers: Set[V], look: Examples) extends Engine:
+  def find[A](q: Question[A]): Option[A] = q match
+    // an example of fractions no search by size comes to
+    case Question.Fits(facts, most) if integers.isEmpty && all.forall(_.sort != Sort.Int) =>
+      Some(Corners.points(all, facts).getOrElse(Nil).filter(m => facts.forall(look.truth(_, m).contains(true)))
+        .take(most))
+        .filter(_.nonEmpty)
+    case Question.Best(of, larger, facts, _) =>
+      Corners.best(all, integers, facts, look, of, larger).filter(m =>
+        // none: they may be better without end
+        look.value(of, m).exists(n => look.find(Engines.beyond(of, larger, n, 1) :: facts).isEmpty))
+    case _ => None
+
 object Corners:
   private type Row = Vector[Rat] // the coefficients, then what they come to
 
-  def apply(vs: List[V], fs: List[Formula], most: Int = 20_000): Option[List[Map[V, Rat]]] =
+  def points(vs: List[V], fs: List[Formula], most: Int = 20_000): Option[List[Map[V, Rat]]] =
     val rows = fs.flatMap(Statement.parts).map(f => row(vs, f).map(f.isInstanceOf[Eq] -> _))
     if rows.exists(_.isEmpty) then None
     else
@@ -46,7 +59,7 @@ object Corners:
         case Eq(_, _) | Le(_, _) | Lt(_, _) => true
         case _ => false
       }
-      left >= 0 && System.nanoTime() < until && Corners(vs, linear).exists { all =>
+      left >= 0 && System.nanoTime() < until && points(vs, linear).exists { all =>
         among(all.filter(m => linear.forall(look.truth(_, m).contains(true)))) match
           case Some((n, m)) if top.forall(t => above(n, t._1)) =>
             vs.find(v => integers(v) && !m(v).whole) match
