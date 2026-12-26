@@ -111,11 +111,40 @@ As effects: `Read`, `Propose`, `Find`, `Judge`, `AskUser`. The machine is one pr
 | all in Datalog | simple, runs on a phone | no arithmetic reasoning |
 | **okay-proof's language and kernel, all else engines** | exists, small, checked; `steps` runs on it | its engines are ours to improve |
 
-## 7. The way there
+## 7. What the paused measure shows (2026-12-26, seed 221, 30 tasks of 48, stopped half way)
+
+26 right, 2 unanswered, 2 wrong. Read from the logs:
+
+- **The time goes where the answer is already known.** In 19 tasks the solver's own first step was proved: 38 s in the
+  middle. In 4 it was not, though the search held a right answer: they took 1740 of all 2901 s, two of them ended with
+  no answer, and the model wrote twenty steps to find a proof by hand.
+- hands-3: a chain of equations, each giving one more value. `a3 = 95 and b3 = 158` was not proved; `b3 = 158` and then
+  `a3 = 95` were, one at a time. liars-1 and places-2: unknowns of 2 and of 6 values, nothing to invent.
+- **Both wrong answers are "the conditions contradict each other"**, of a misreading both readings share. places-1: "not
+  between" written as its opposite. hands-1: one name for a number at the start and at the end.
+- The two readings are not independent: one model, one prompt, no chance in the choice. They catch a slip, not a
+  habit.
+
+Four improvements follow, the first two with no model at all:
+
+1. **Values one by one** (an engine): an equation with one unknown left gives its value, proved and put into the rest;
+   an unknown of few values is gone through by cases, the narrowest first. The proof is made of small theorems. The model
+   is asked for a step only after this.
+2. **A contradiction is no answer to "find"**: it is a question about the reading.
+3. **Notions instead of formulas**: the language gets names with one definition each: `between(e, f, d)`,
+   `distinct(...)`, `exactly 2 of (...)`, `says(b, ...)`, `p <-> q`. The model names what the words name; the machine
+   writes the formula. In this set it wrote "a liar's words are false" by hand for each speaker, and "exactly 2" as a
+   remainder. This is §3.5 made smaller: what is shared by classes is the notion, so a class may need no form at all.
+4. **A reading tested on worlds.** For each condition the search makes a small case that fits it and one that breaks it,
+   and the model is asked of the SENTENCE alone: "Eve is 2nd, Finn 1st, Dan 3rd: is it true that Eve finished not
+   between Finn and Dan?" Yes or no against what the condition says. To judge a case is another task than to write a
+   formula, so the mistakes should be less shared. Not known: how often the model judges a case wrongly.
+
+## 8. The way there
 
 Each step is useful by itself, deletes something, and is not merged if it answers worse.
 
-0. Finish the measure of `steps` on the harder sets; merge.
+0. Improvements 1 and 2 of §7, then the measure of `steps` on fresh harder sets; merge.
 1. **The core out of `steps`**: state, evidence, four outcomes, `find`. No new ability. Guard: the suite of `steps`, and
    the answers on spent seeds as before.
 2. **The test of the idea: `Statements` and `Assignment`** as forms over the core. Guard: on some thousands of generated
@@ -123,7 +152,8 @@ Each step is useful by itself, deletes something, and is not merged if it answer
    two solvers. If a proof takes seconds where the enumeration took milliseconds, `Exhausted` is the engine there; if
    the forms do not fit at all, stop here: the idea is wrong and only one step was spent.
 3. The linear classes with theories, then the computations as `Run`. One class at a time.
-4. One list of checks for a reading; every check of `steps` and `loop` then guards every form. Measured by wrong
+4. The notions and the test on worlds (§7), measured first on the misreadings kept in the logs. One list of checks for a
+   reading; every check of `steps` and `loop` then guards every form. Measured by wrong
    answers on fresh sets, as this is where they come from.
 5. `abilities` and `organs` return the four outcomes. The gateway needs okay-proof on Scala Native first.
 
