@@ -243,12 +243,18 @@ object Bench:
         case _ => Set(List(raw"-?\d+".r.findAllIn(a.replaceAll(raw"^(-?\d+) <= .*", "$1")).toList.last.toInt)))
     case _ => None
 
+  /** an answer given without the line asked for: in a box, or the last line a bare number; the answer is what counts */
+  private def elsewhere(reply: String): Option[String] =
+    raw"\\boxed\{([-\d,\s]+)\}".r.findAllMatchIn(reply).toList.lastOption.map(_.group(1))
+      .orElse(reply.trim.linesIterator.toList.lastOption.filter(_.matches(raw"-?\d+")))
+      .map(ns => s"[[$ns]]")
+
   private def plain(c: Case, tokens: AtomicInteger): Option[Set[List[Int]]] =
     val yesNo = Reasoned.yesNo(c.name.takeWhile(_ != '-'))
     val reply =
       Main.alone(url, name, tokens)(c.text + (if yesNo then " (For yes answer the number 1, for no 0.)" else ""))
     println(reply.takeRight(400))
-    Main.answers(reply)
+    Main.answers(reply).orElse(elsewhere(reply))
       .flatMap(a => scala.util.Try(Json.fromText(a)).toOption).collect { case Json.Arr(xs) =>
         // one number asked: [18] is what [[18]] is
         xs.collect {

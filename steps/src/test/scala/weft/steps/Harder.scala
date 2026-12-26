@@ -72,7 +72,8 @@ object Harder:
       def of(i: Int) = s"weighs ${w(i)} kg, fills ${v(i)} litres and brings ${p(i)} euro"
       s"A boat takes at most $cw kg, at most $cv litres and at most $n chests. A chest of tea ${of(0)}; a chest of " +
         s"silk ${of(1)}; a chest of jade ${of(2)}; a chest of salt ${of(3)}. If there is any tea on board, there " +
-        "must be at least 2 chests of salt. What is the largest number of euro one trip can bring, with whole chests?" ->
+        "must be at least 2 chests of salt. What is the largest number of euro one trip can bring, with whole " +
+        "chests?" ->
         List(List(best))
     ),
     // places in a race
