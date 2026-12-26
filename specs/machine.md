@@ -138,11 +138,13 @@ Four improvements follow, the first two with no model at all:
    right end: in the logs it was so in 57 runs, of tasks made to have no answer, and wrong in 4. So the model is asked
    the task once more, freely, with no reading to share the slip with; unless it too finds no answer, the end is
    `Disputed`: not an answer, and the conditions in doubt are shown.
-3. **Notions instead of formulas** (BUILT 2026-12-26 but for `says`, which is `p <-> q`; not measured): the language gets names with one definition each: `between(e, f, d)`,
+3. **Notions instead of formulas** (BUILT 2026-12-26 but for `says`, which is `p <-> q`; not measured): the
+   language gets names with one definition each: `between(e, f, d)`,
    `distinct(...)`, `exactly 2 of (...)`, `says(b, ...)`, `p <-> q`. The model names what the words name; the machine
    writes the formula. In this set it wrote "a liar's words are false" by hand for each speaker, and "exactly 2" as a
    remainder. This is §3.5 made smaller: what is shared by classes is the notion, so a class may need no form at all.
-4. **A reading tested on worlds** (the cases are BUILT, `Worlds`, see steps.md; not used yet). For each condition the search makes a small case that fits it and one that breaks it,
+4. **A reading tested on worlds** (the cases are BUILT, `Worlds`, see steps.md; not used yet). For each
+   condition the search makes a small case that fits it and one that breaks it,
    and the model is asked of the SENTENCE alone: "Eve is 2nd, Finn 1st, Dan 3rd: is it true that Eve finished not
    between Finn and Dan?" Yes or no against what the condition says. To judge a case is another task than to write a
    formula, so the mistakes should be less shared. Not known: how often the model judges a case wrongly.

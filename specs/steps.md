@@ -103,8 +103,8 @@ the result does not depend on what else the machine does.
 Real numbers no fraction is (x*x = 2): that nothing else is possible is proved as ever; that there IS such a number is
 shown by a change of sign between two exact fractions (`Real`). This is not the kernel's proof, and the answer says so.
 
-A task ends in one of four ways: `Determined` (values, yes, no), `Contradictory`, `Open` (it came to an end that hangs on
-a doubt: the condition in doubt and an example of what else is possible, which is the question to ask), `Unknown`.
+A task ends in one of four ways: `Determined` (values, yes, no), `Contradictory`, `Open` (it came to an end that hangs
+on a doubt: the condition in doubt and an example of what else is possible, which is the question to ask), `Unknown`.
 
 The end must hold however the text was read: it follows from each of the other readings, and what it gives is possible
 there. A contradiction of the conditions is an answer ("none is possible") only if the model, solving the task freely,
@@ -112,8 +112,8 @@ finds none either: a slip of the reading ends in the same way.
 
 ## Notions
 
-`between(b, a, c)`, `distinct(a, b, c)`, `exactly 2 of (p, q, r)`, `at least`, `at most`, `p <-> q`: said by who reads the
-task, and written out as a formula here, once. "Not between" was once written by hand as "between, or before both", and
+`between(b, a, c)`, `distinct(a, b, c)`, `exactly 2 of (p, q, r)`, `at least`, `at most`, `p <-> q`: said by who reads
+the task, and written out as a formula here, once. "Not between" was once written by hand as "between, or before both", and
 the answer was wrong.
 
 ## A reading tested on worlds (`Worlds`; built, not used in reading yet)
