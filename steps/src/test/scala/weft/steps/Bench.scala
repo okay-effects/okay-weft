@@ -276,14 +276,14 @@ object Bench:
    * the model. What it says otherwise there is a false alarm */
   private def worlds(c: Case): Unit =
     val tokens = AtomicInteger(0)
-    val model = Model(Main.chat(url, name, tokens))
+    val model = Model(Main.chat(url, name, tokens), short = Main.short(url, name, tokens))
     val read = model.read(c.text)
     val right = read.flatMap(t => Steps.of(t).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).map(given_(_, t.ask)))
       .exists(_.contains(c.answers().toSet))
     val before = tokens.get
     val t0 = System.nanoTime()
     println(s"=== ${c.name}\n${c.text}")
-    for t <- read; g <- t.givens do
+    for r <- read; t = r.copy(givens = Worlds.together(r)); g <- t.givens do
       val ws = Worlds.of(t, g)
       if ws.nonEmpty then
         val said = model.judged(t, g, ws)

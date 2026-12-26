@@ -64,6 +64,12 @@ object Main:
   ): String =
     if sys.env.get("WEFT_STEPS_DRAFT").contains("1") then send(url, model, tokens)(system, user, 4000) else ""
 
+  /** no form asked of the reply, and not much of it */
+  def short(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
+      system: String,
+      user: String
+  ): String = send(url, model, tokens)(system, user, 1500)
+
   /** THE MODEL ALONE, free to reason, no form asked of it (held to a grammar it wrote no reasoning and an empty
    * answer): what is given, marked as not proved, where there is no proof */
   def alone(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(text: String): String =

@@ -662,12 +662,20 @@ class StepsSuite extends munit.FunSuite:
     assert(Worlds.of(Task("", ints("a", "b"), List(zeros, b), Ask.Find(Nil)), b)
       .exists(w => w.holds && w.values.forall(_._2 == Rat(0))))
 
+  test("conditions of the same words are tested as one, within what each unknown can be"):
+    val t = Task("", ints("p", "a", "b", "k"), List(Given("21 speak Polish", "p = 21"), Given("Ann lies", "a = b"),
+      Given("each 0 or 1", "k = 0 or k = 1"), Given("21 speak Polish.", "p = a + b"), Given("at most Ann", "k <= a")),
+      Ask.Find(Nil))
+    assertEquals(Worlds.together(t).map(_.says), List("a = b", "k = 0 or k = 1", "p = 21; p = a + b", "k <= a"))
+    val ws = Worlds.of(t, t.givens.last)
+    assert(ws.nonEmpty && ws.forall(_.values.toMap.apply("k").n <= 1), ws)
+
   test("the model as a judge of cases: the words, not the condition; what it leaves out is unknown"):
     val at = Given("Ann is older", "a > b")
     val t = Task("Ann is older than Ben.", ints("a", "b"), List(at), Ask.Find(Nil))
     var asked = ""
-    val model = Model((_, user, _, _) =>
-      { asked = user; """{"cases": [{"seen": "5 > 3", "true": "yes"}, {"seen": "", "true": "unknown"}]}""" })
+    val model = Model((_, _, _, _) => "", short = (_, user) =>
+      { asked = user; "**1**: 5 > 3 -> **yes**\n2: Ben is not told -> unknown\nCase 4: 1 > 0 -> no" })
     val ws = List(List("a" -> Rat(5), "b" -> Rat(3)), List("a" -> Rat(1)), List("b" -> Rat(1)))
       .map(Worlds.World(_, true))
     assertEquals(model.judged(t, at, ws), List(Some(true), None, None))

@@ -15,6 +15,19 @@ object Worlds:
   /** the numbers of the condition's own unknowns, and whether the condition holds there */
   final case class World(values: List[(String, Rat)], holds: Boolean)
 
+  /** CONDITIONS OF THE SAME WORDS as one: "21 speak Polish" is `p = 21` and `p = only + pc + pg + all`, and the words
+   * are true of a case where both are, not of one where the second alone is */
+  def together(t: Task): List[Given] =
+    def plain(q: String) = q.toLowerCase.filter(_.isLetterOrDigit)
+    def share(a: Given, b: Given) =
+      val (x, y) = (plain(a.quote), plain(b.quote))
+      x.nonEmpty && y.nonEmpty && (x.contains(y) || y.contains(x))
+    t.givens.filter(_.says.trim.nonEmpty).foldLeft(List.empty[Given]) { (made, g) =>
+      val (same, others) = made.partition(share(_, g))
+      val all = same :+ g
+      others :+ Given(all.map(_.quote).maxBy(_.length), all.map(_.says).mkString("; "))
+    }
+
   /** up to `most` worlds for the condition `at` of a reading */
   def of(t: Task, at: Given, most: Int = 12): List[World] =
     val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
@@ -96,11 +109,10 @@ object Worlds:
       case Lt(a, b) => of(a, b)
       case _ => Nil
 
-  /** a bound of one unknown, or two that differ */
+  /** what one unknown can be ("0 or 1" too), or two that differ */
   private def plain(f: Formula): Boolean = f match
-    case Le(_, _) | Lt(_, _) => f.free.size == 1
     case Not(Eq(_: V, _: V)) => true
-    case _ => false
+    case _ => f.free.size == 1
   private def named(d: Statement.Defined): V => Boolean = d match
     case m: Statement.Mod => v => v == m.rest || v == m.times
     case p: Statement.Pick => v => v == p.value

@@ -6,9 +6,9 @@ import weft.graph.loop.Ty
 /** WHAT ASKS A LANGUAGE MODEL: to read a task into conditions (twice, the second time not told of the first), and to
  * propose the next step. `ask` is the model: the system's words, the user's, the type its reply is a value of
  * (as JSON), how freely it is to choose (its temperature) => the reply.
- * `think`: the same model with no form asked of its reply */
+ * `think`: the same model with no form asked of its reply; `short`: so too, for a short work to judge */
 final class Model(ask: (String, String, Ty, Double) => String, log: String => Unit = _ => (),
-    think: (String, String) => String = (_, _) => ""):
+    think: (String, String) => String = (_, _) => "", short: (String, String) => String = (_, _) => ""):
   import Model.*
 
   /** the task read, both readings agreeing; or why not */
@@ -128,18 +128,16 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     settled.copy(others = kept, asks = doubted)
 
   /** A CONDITION'S WORDS judged in cases of numbers, the condition itself not shown: are they true there? None: the
-   * case does not say enough. (What the condition says of the same cases is `World.holds`) */
+   * case does not say enough. (What the condition says of the same cases is `World.holds`.) No form is asked of the
+   * reply: held to one the model wrote an empty list */
   def judged(t: Task, at: Given, worlds: List[Worlds.World]): List[Option[Boolean]] =
     val meant = t.unknowns.map(u => u.name -> u.meaning).toMap
     val cases = worlds.zipWithIndex.map((w, i) =>
       s"CASE ${i + 1}: ${w.values.map((n, x) => s"$n = $x").mkString(", ")}").mkString("\n")
     val about = worlds.flatMap(_.values.map(_._1)).distinct.map(n => s"$n: ${meant.getOrElse(n, "")}").mkString("\n")
-    val reply = ask(caseWords, s"TASK:\n${t.text}\n\nNUMBERS\n$about\n\nTHE WORDS: \"${at.quote}\"\n\n$cases",
-      casesShape, 0)
-    val said = scala.util.Try(Json.fromText(reply)).toOption.flatMap(_.field("cases"))
-      .collect { case Json.Arr(xs) => xs.toList }.getOrElse(Nil)
-      .map(_.field("true").collect { case Json.Str("yes") => true; case Json.Str("no") => false })
-    said.padTo(worlds.length, None).take(worlds.length)
+    val reply = short(caseWords, s"TASK:\n${t.text}\n\nNUMBERS\n$about\n\nTHE WORDS: \"${at.quote}\"\n\n$cases")
+    val said = verdict.findAllMatchIn(reply).map(m => m.group(1).toInt -> m.group(2).toLowerCase).toMap
+    worlds.indices.toList.map(i => said.get(i + 1).filter(_ != "unknown").map(_ == "yes"))
 
   /** THE DRAFT: the task solved as the model would, freely, nothing of it checked: a plan for the steps, and no fact */
   def draft(t: Task): String =
@@ -201,12 +199,11 @@ $language"""
     """You are given a task, some words of it, and cases of numbers. Of each case say whether THE WORDS are true in it:
 "yes", "no", or "unknown" where they speak of a number the case does not give. Do NOT solve the task, and judge by these
 words alone: a case may break other words of the task, and is still "yes" if it does not break these. An integer may be
-negative where the words do not forbid it. First "seen": the words worked out with the case's numbers, very short
-("20 - 20/4 = 15, not 14"), then "true"."""
-  private val casesShape: Ty = Ty.Record(List("cases" -> Ty.Many(Ty.Record(List(
-    "seen" -> Ty.Text,
-    "true" -> Ty.Enum(List("yes", "no", "unknown"))
-  )))))
+negative where the words do not forbid it.
+Reply with one line for each case: its number, the words worked out with its numbers, very short, then the verdict:
+1: 20 - 20/4 = 15, not 14 -> no
+2: Eve 3, between 1 and 5 -> yes"""
+  private val verdict = raw"(?im)^\W*(?:case\s+)?(\d+)\W.*\b(yes|no|unknown)\W*$$".r
 
   private val stepWords =
     s"""You solve a task ONE SMALL STEP at a time. Nobody knows the answer. A judge checks each step: it becomes a
