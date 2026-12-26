@@ -330,9 +330,20 @@ class StepsSuite extends munit.FunSuite:
       case Outcome.Solved(_, es, _, _) => assertEquals(es.map(_.split(", ").last).toSet, want)
       case o => fail(s"$o ${verdicts(r)}")
 
+  test("a doubt of the other reading that changes no value answered does not hold it back; one that does, does"):
+    val t = task(ints("n", "r"), Ask.Find(List("r")), "n mod 6 = 1", "r = (n*n) mod 4")
+    def end(other: String) = play(t.copy(others = List(t.givens :+ Given("", other))),
+      Move.Cases("n mod 4 = 0 or n mod 4 = 1 or n mod 4 = 2 or n mod 4 = 3")).outcome
+    assert(end("n >= 0").isInstanceOf[Outcome.Solved], end("n >= 0"))
+    assert(end("r > 1").isInstanceOf[Outcome.Unsettled], end("r > 1"))
+
+  test("of several things claimed at once the wrong one is named"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x + y = 9", "x - y = 1"), Move.Claim("2*x = 10 and y = 5"))
+    assertEquals(verdicts(r).head, Verdict.NotSo("x = 5, y = 4 [not so there: y = 5]"))
+
   test("real numbers no fraction is: the answer is proved, and that there are such numbers is shown"):
     val t = task(reals("a", "b", "s"), Ask.Find(List("s")), "a + b = 11", "a*b = 7", "s = a^3 + b^3")
-    val r = play(t, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 1100"))
+    val r = play(t, Move.Claim("s = (a + b)*((a + b)*(a + b) - 3*a*b)"), Move.Claim("s = 11*(11*11 - 3*7)"))
     r.outcome match
       case Outcome.Solved(a, List(e), _, _) => assertEquals(a, "s = 1100"); assert(e.contains("a ≈ "), e)
       case o => fail(s"$o ${verdicts(r)}")

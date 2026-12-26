@@ -61,9 +61,9 @@ object Reasoned:
     // p*x + q*y = 2*p*q*n: the largest product p*q*n*n
     "fence" -> (rnd =>
       val (p, q, n) = (pick(rnd, 2, 9), pick(rnd, 2, 9), pick(rnd, 2, 9))
-      s"A rectangular garden is fenced. Each metre of its length costs $p euro and each metre of its width costs $q " +
-        s"euro (these are the whole costs for both sides); all ${2 * p * q * n} euro are spent. Length and width may " +
-        "be any positive real numbers of metres. What is the largest area, in square metres, the garden can have?" ->
+      s"The price of a rectangular plot is $p euro for each metre of its length plus $q euro for each metre of its " +
+        s"width, and nothing else. A plot is bought for exactly ${2 * p * q * n} euro. Length and width may be any " +
+        "positive real numbers of metres. What is the largest area, in square metres, it can have?" ->
         List(List(p * q * n * n))
     ),
     // steps that hang on one another
