@@ -15,9 +15,13 @@
 - [x] A lost number in an outvoted reading put right; values counted out of a remainder and bounds; plain facts first
   in a proof; the task over once its answer is known. Seed 41: steps 45 right, 0 wrong, 3 no answer (the model 47 and
   1 wrong); mended, seed 53: steps 48 right of 48 (the model 46 and 2 wrong), as fast. (DONE 2026-12-25)
-- [ ] Harder families, where neither values nor the best example can be gone through: the eight are nearly used up as a
-  measure. Then: suppositions that together cover everything joined (coins-4 of seed 41); a reading that swaps two
-  numbers (load-4). A new seed: not 7, 11, 23, 31, 41 or 53.
+- [x] Families where one has to reason (`Reasoned`: all integers, all reals, no bounds, dependent steps). Seeds 103, 107,
+  109, 48 tasks each: steps 40, 47, 48 right; 0, 1, 0 wrong. The wrong one was a disputed QUESTION: one more reading must
+  now agree. The model alone: all 144 right. The older families, seeds 61, 67, 71: 71 of 72, none wrong.
+  (DONE 2026-12-26)
+- [ ] Reasoning tasks the model alone gets WRONG: without them the solver's gain there cannot be measured. Then:
+  suppositions that together cover everything joined (coins-4 of seed 41); a reading that swaps two numbers (load-4);
+  nested cases of `never` (676 s once). New seeds: the spent ones are listed in specs/steps.md.
 - [ ] A door in the gateway beside the abilities: needs okay-proof on Scala Native.
 
 ## Now: organs — the three things not built (opened 2026-12-22, the owner: "all of these have to be done too")

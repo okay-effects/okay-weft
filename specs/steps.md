@@ -137,14 +137,45 @@ until the steps ran out (rows-4; hence the task is now over when its answer is k
 suppositions and the answer never said (coins-4); a load proved, but one reading had taken the kilograms for litres,
 no number lost, so the answer hung on it (load-4).
 
+### Tasks where one has to reason (2026-12-26)
+
+`Bench reason [plain] seed=… each=…`, eight families (`Reasoned`): a statement about every integer (`always`, `never`),
+about all real numbers (`form`), a remainder out of two others (`remainder`), integers with no bound given (`pairs`),
+real sizes (`fence`), several dependent steps (`chain`), powers of a sum and a product (`powers`). Values cannot simply be
+gone through in most of them.
+
+| set, 48 tasks each, mended between the sets | who | right | wrong | no answer | median, mean time |
+|---|---|---|---|---|---|
+| **seed 109, a disputed question needs one more reading** | the model alone | 48 | 0 | 0 | 24, 26 s |
+| | **steps** | **48** | **0** | 0 | 32, 38 s |
+| seed 107 | the model alone | 48 | 0 | 0 | 27, 27 s |
+| | steps | 47 | **1** | 0 | 38, 58 s |
+| seed 103 | the model alone | 48 | 0 | 0 | 27, 27 s |
+| | steps | 40 | 0 | 8 | 50, 78 s |
+
+**The wrong answer** (seed 107, remainder-2), the first the solver gave on a set it was not mended on: asked for a
+remainder, the settled reading asked whether it is 0, 1 or 2, and this was proved without a fault. The readings had
+differed in the question, and that was not looked at. Now one more reading has to agree. This rule is tested
+by `StepsSuite` only: with the model the dispute did not come up again, neither on seed 109 nor in ten more runs of the
+same task (nine right, one not settled over another condition).
+
+**The model alone made no error in these 144 tasks.** Here the solver gives a proof, not better answers, and takes
+longer. Its gain needs tasks the model gets wrong, as some of the eight older families are.
+
+The eight older families with this work in: seeds 61, 67 and 71, 24 tasks each, 71 right, 0 wrong, 1 no answer (the
+model alone was not run on them).
+
+### What did not help, and what is left
+
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
 did not. Why the seven of seed 11 had no answer: readings that differ (2: a "largest digit" said without `max`), a `max`
 that cannot be written (1), remainders the model combined wrongly again and again (3), a largest value gone through by
 cases until the steps ran out (1).
 
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
-everything are not joined (coins-4); families where the values cannot be gone through. Seeds 7, 11, 23, 31, 41 and 53
-are spent: the next change is measured on another.
+everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
+into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71 of `Unseen`; 101, 103, 107, 109
+of `Reasoned`. The next change is measured on another.
 
 ## Parts
 
