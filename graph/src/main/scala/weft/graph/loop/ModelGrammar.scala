@@ -3,8 +3,9 @@ package weft.graph.loop
 import weft.graph.GrammarMode
 
 /** THE GRAMMAR OF A TYPE (specs/loop.md §3.2): the model of a task is written as compact JSON under a grammar made by a fold
- * over its type tree (`Ty`), so a text that is not a value of the type cannot be produced. Compact: no spaces, fields in the
- * type's order, a sum is an object whose first field names its case (`{"class":"reaction",...}`).
+ * over its type tree (`Ty`), so a text that is not a value of the type cannot be produced. Compact: no spaces but before a
+ * list's first item (`G.broken`), fields in the type's order, a sum is an object whose first field names its case
+ * (`{"class":"reaction",...}`).
  *
  * The grammar is a regular language walked by derivatives (`G`): a character is possible while the derivative is not
  * `Fail`; the text may end where the derivative is nullable. */
@@ -94,6 +95,12 @@ object G:
   private val escape = seq(Lit("\\"), Cls(c => "\"\\/bfnrt".contains(c)))
   private val str = seqs(List(Lit("\""), Rep(alt(plain, escape)), Lit("\"")))
   private def q(g: G): G = seqs(List(Lit("\""), g, Lit("\"")))
+  /** WHITE SPACE BEFORE A LIST'S FIRST ITEM: a line break with its indent, or a space; bounded, so it cannot go on for
+   * ever. A model that breaks its JSON into lines says "there are items" by a break after `[`; with the break refused,
+   * the likeliest text left may be `]`, an empty list it did not mean. After white space an item must come */
+  private val broken: G =
+    def upTo(n: Int): G = (0 until n).foldRight(Eps: G)((_, rest) => alt(Eps, seq(Lit(" "), rest)))
+    alt(seq(Lit("\n"), upTo(16)), upTo(2))
   /** the grammar of an atomic type's physical text: only a text the type can read is written (the value is still read,
    * and refused with a reason, by `Ty.read`) */
   def of(ty: Ty): G = ty match
@@ -105,7 +112,9 @@ object G:
     case Ty.Enum(os) => alts(os.map(o => Lit("\"" + o + "\"")))
     case Ty.Many(i) =>
       val g = of(i)
-      seqs(List(Lit("["), alt(Lit("]"), seqs(List(g, Rep(seq(Lit(","), g)), Lit("]"))))))
+      // no item can be written (an enum of nothing): the empty list alone, or white space would lead nowhere
+      if g == Fail then Lit("[]")
+      else seqs(List(Lit("["), alt(Lit("]"), seqs(List(broken, g, Rep(seq(Lit(","), g)), Lit("]"))))))
     case Ty.Optional(i) => alt(Lit("null"), of(i))
     case Ty.Record(fs) => record("{", fs, first = true, Nil)
     case Ty.Variant(key, cs) =>
