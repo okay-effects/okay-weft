@@ -76,7 +76,9 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
           )
     go(tries, "", doubted = false)
 
-  private def first(text: String): Either[String, Task] = attempt(readingWords, s"TASK:\n$text", 3)(task(text, _))
+  /** the first reading, `tries` times at most */
+  private[steps] def first(text: String, tries: Int = 3): Either[String, Task] =
+    attempt(readingWords, s"TASK:\n$text", tries)(task(text, _))
 
   /** a second reading over the same unknowns, the first's conditions not shown */
   private def again(a: Task): Either[String, Task] =
