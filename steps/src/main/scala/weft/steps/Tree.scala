@@ -67,6 +67,7 @@ final class Tree(judge: Judge, all: List[V], integers: Set[V], defined: List[Sta
   private def go(end: (List[Thm], List[Thm]) => Option[Thm], facts: List[Thm], values: List[Thm],
       told: List[Thm]): Option[Thm] =
     left -= 1
+    Engines.stopped()
     if left <= 0 || System.nanoTime() > until then throw Late()
     def cases(ways: Thm, of: Thm): Option[Thm] =
       val options = Statement.options(ways.concl)

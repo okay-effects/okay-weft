@@ -37,13 +37,26 @@ trait Engine:
  * engine is one more in the list */
 final class Engines(list: List[Engine]) extends Engine:
   import Question.*
-  def find[A](q: Question[A]): Option[A] = list.iterator.flatMap(_.find(q)).nextOption()
+  def find[A](q: Question[A]): Option[A] =
+    Engines.stopped()
+    list.iterator.flatMap(_.find(q)).nextOption()
 
   def follows(goal: Formula, known: List[Thm]): Option[Thm] =
     find(Follows(goal, known)).collect { case Found.Proved(t) => t }
   def fits(facts: List[Formula], most: Int = 1): List[Map[V, Rat]] = find(Fits(facts, most)).getOrElse(Nil)
 
 object Engines:
+  private val asked = ThreadLocal[() => Unit]()
+
+  /** `body`, `stop` called before each question to the engines and at each place of the tree: it throws where nobody
+   * waits for the answer any more. Of this thread alone. A limit in time is not set by it: what is found would depend
+   * on the machine */
+  def stopping[A](stop: () => Unit)(body: => A): A =
+    val outer = asked.get
+    asked.set(stop)
+    try body finally asked.set(outer)
+  private[steps] def stopped(): Unit = Option(asked.get).foreach(_())
+
   def of(judge: Judge, all: List[V], integers: Set[V], defined: List[Statement.Defined]): Engines =
     val look = Examples(all, integers, defined)
     Engines(List(

@@ -83,11 +83,11 @@ enum Seen:
  * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
  * written — one option of a few, a list of parts. `note`: which calculator was chosen and why a solver refused, for a log;
  * never the message. `used`: each use as it is counted (§4.2). `today`: the date a message counts from when
- * it says none. `proved`: the model as it reads a task of conditions (`Proved`); none: that calculator is not offered.
+ * it says none. `proved`: the solver of tasks of conditions, with the model it reads with; none: that calculator is not offered.
  */
 final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed,
     note: String => Unit = _ => (), used: Use => Unit = _ => (),
-    today: () => LocalDate = () => weft.graph.Now.local.toLocalDate, proved: Option[Proved.Ask] = None):
+    today: () => LocalDate = () => weft.graph.Now.local.toLocalDate, proved: Option[Proved] = None):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -166,7 +166,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         case other => other
       else if made.nonEmpty then making.solve(made.get, task.text)
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
-      else if byProof then Proved(proved.get).solve(task)
+      else if byProof then proved.get.solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too

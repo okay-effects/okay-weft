@@ -40,18 +40,32 @@ class ProvedSuite extends munit.FunSuite:
     assert(cannot(reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a >= b + 4")("a")).nonEmpty)
     assert(cannot("I think it is 17").contains("could not be read"))
 
+  test("nobody waits any more: the search stops in the middle, and the next one is not stopped"):
+    var calls = 0
+    final class Gone extends RuntimeException
+    intercept[Gone](Proved((_, _, _, _) => right, () => { calls += 1; if calls > 5 then throw Gone() })
+      .solve(Task(text)))
+    assertEquals(calls, 6)
+    assert(proved(right).solve(Task(text)).text.endsWith("a = 17"))
+
+  test("two tasks at once, each on its own thread"):
+    val said = java.util.concurrent.ConcurrentHashMap[Int, String]()
+    val ts = (0 to 3).map(k => Thread(null, () => said.put(k, proved(right).solve(Task(text)).text), "", 16 << 20))
+    ts.foreach(_.start()); ts.foreach(_.join())
+    assert((0 to 3).forall(k => said.get(k).endsWith("ANSWER: a = 17")), said)
+
   test("offered only where there is a model to read with, and used as any calculator"):
     object NoModel extends Models:
       def reader = ""
       def write(messages: Vector[Json], attempt: Int) = "no program"
       def score(messages: Vector[Json], options: Vector[String]) = options.map(_ => 0.0)
     var uses = Vector.empty[Use]
-    def abilities(ask: Option[Proved.Ask]) = Abilities(Files.createTempDirectory("proved"), NoModel,
+    def abilities(solver: Option[Proved]) = Abilities(Files.createTempDirectory("proved"), NoModel,
       (_, _) => Json.obj(), (_, ty) => ty match
         case Ty.Enum(options) => options.find(_ == "conditions").getOrElse("none")
-        case _ => "", used = u => uses :+= u, proved = ask)
+        case _ => "", used = u => uses :+= u, proved = solver)
     assert(!abilities(None).calculators.contains(Calculator.conditions))
-    val a = abilities(Some((_, _, _, _) => right))
+    val a = abilities(Some(proved(right)))
     assert(a.calculators.contains(Calculator.conditions))
     val said = a.tools.find(_.name == "solve").get.call(Json.obj("task" -> Json.Str(text)))
     assert(said.endsWith("ANSWER: a = 17"), said)
