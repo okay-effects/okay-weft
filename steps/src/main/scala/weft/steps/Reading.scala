@@ -90,7 +90,7 @@ object Reading:
     case Ask.Find(asked) =>
       val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
       val atoms = t.givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts)
-      st.variables.filterNot(v => asked.contains(v.name)).filter { v =>
+      st.variables.filterNot(v => asked.contains(v.name) || Changes.is(v.name)).filter { v =>
         // "b1 >= 0" ties it to nothing
         atoms.filter(f => f.free.contains(v) && (f.free.size > 1 || f.isInstanceOf[Eq])) match
           case List(Eq(a, b)) => is(a, v) || is(b, v)

@@ -13,8 +13,8 @@ import okay.proof.Term.{Ap, D, I, V}
  * nothing about the task.
  *
  * NOTIONS, so that a formula is written here once and not by who reads the task: `between(b, a, c)`, `distinct(a, b,
- * c)`, `exactly 2 of (p, q, r)` (`at least`, `at most`), `p <-> q`, `moved(x, a -> a1, b -> b1)` (x goes from a to
- * b), `groups(p, q, r; one, two, three)` (the sizes of groups, and how many are in exactly 1, 2, 3 of them) */
+ * c)`, `exactly 2 of (p, q, r)` (`at least`, `at most`), `p <-> q`, `groups(p, q, r; one, two, three)` (the
+ * sizes of groups, and how many are in exactly 1, 2, 3 of them). What changes as the text goes on: `Changes` */
 final class Statement(val names: List[String], val sort: Sort):
   import Statement.*
 
@@ -189,9 +189,6 @@ final class Statement(val names: List[String], val sort: Sort):
         }.toList match
           case Nil => fail("distinct takes two or more")
           case ps => ps.reduceRight(And(_, _))
-      else if notion("moved") then
-        i += 1
-        moved()
       else if notion("groups") then
         i += 1
         groups()
@@ -225,23 +222,6 @@ final class Statement(val names: List[String], val sort: Sort):
     private def equal(a: E, b: E): Formula =
       val e = join(a, b)((x, _) => x)
       Eq(a.over(e.den), b.over(e.den))
-
-    /** WHAT LEAVES ONE COMES TO THE OTHER: the amount is said once, so it cannot be another on the way */
-    private def moved(): Formula =
-      def form = "moved takes the amount, who gives and who gets, each before -> after: moved(x, a -> a1, b -> b1)"
-      def side(): (E, E) =
-        if !skip(",") then fail(form)
-        val before = sum()
-        if !skip("->") then fail(form)
-        val after = sum()
-        if after == before then fail("what is there afterwards needs another name than before: moved(x, a1 -> a2, ...)")
-        (before, after)
-      need("(")
-      val amount = sum()
-      val (from, left) = side()
-      val (to, more) = side()
-      if !skip(")") then fail(form)
-      And(equal(left, join(from, amount)(sub)), equal(more, join(to, amount)(add)))
 
     /** GROUPS THAT OVERLAP: their sizes, and how many are in exactly one of them, exactly two, … Such groups exist just
      * when the memberships add up, and no k groups together have more members than there are places for: who is in j

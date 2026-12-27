@@ -33,7 +33,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
           "each say what its words say, and go on from the right quantity? Write it again, corrected, or the same if " +
           "the task really has no answer.",
         2
-      )(j => task(t.text, j).copy(unknowns = t.unknowns))
+      )(j => Changes.over(task(t.text, j), t))
       mended match
         case Right(m) if !same(m, t) =>
           log("mended:\n" + show(m))
@@ -47,7 +47,10 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
       val reply = ask(system, user + said, taskShape, 0)
       val made =
-        scala.util.Try(make(Json.fromText(reply))).toEither.left.map(e => s"not the JSON asked for: ${e.getMessage}")
+        scala.util.Try(make(Json.fromText(reply))).toEither.left.map {
+          case e: Changes.Unclear => e.getMessage
+          case e => s"not the JSON asked for: ${e.getMessage}"
+        }
       // the last time a quote not of the text is let be: right readings were lost for "(implied: not negative)"
       val wrong = made.fold(List(_), if n <= 1 then Reading.unread else Reading.faults)
       val doubts = if doubted || wrong.nonEmpty then Nil else made.fold(_ => Nil, Reading.doubts)
@@ -75,13 +78,17 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
 
   /** a second reading over the same unknowns, the first's conditions not shown */
   private def again(a: Task): Either[String, Task] =
-    attempt(readingWords, s"TASK:\n${a.text}\n\nUse exactly these unknowns:\n${unknowns(a)}", 3)(j =>
-      task(a.text, j).copy(unknowns = a.unknowns)
+    attempt(readingWords, s"TASK:\n${a.text}\n\nUse exactly these unknowns:\n${unknowns(plain(a))}", 3)(j =>
+      Changes.over(task(a.text, j), a)
     )
 
-  private def settle(a: Task, b: Either[String, Task], left: Int, before: List[List[Given]],
+  private def plain(t: Task) = t.copy(unknowns = t.unknowns.filterNot(u => Changes.is(u.name)))
+
+  private def settle(one: Task, two: Either[String, Task], left: Int, before: List[List[Given]],
       asked: List[Ask]): Either[String, Task] =
-    b.flatMap(b =>
+    two.flatMap(b =>
+      // the one may tell of more changes than the other
+      val a = Changes.over(one.copy(unknowns = b.unknowns), one)
       Reading.compare(a, b).flatMap { ds =>
         if ds.isEmpty then { log("reading 2 says the same"); Right(among(a, before, asked)) }
         else
@@ -99,7 +106,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
                 s"WHERE THEY DIFFER\n$differ\n\n" +
                 "For each difference ask: does the text allow the example? Then write the right conditions.",
               2
-            )(j => task(a.text, j).copy(unknowns = a.unknowns))
+            )(j => Changes.over(task(a.text, j), a))
             // the third agrees with one of the two: two of three; otherwise it is compared with a fresh one
             c.flatMap { c =>
               def same(x: Task) = Reading.compare(c, x).exists(_.isEmpty)
@@ -174,8 +181,8 @@ divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...), abs(a - b). Say in these words what they are for: between(b, a, c) (b is
 between a and c; "not between": not between(b, a, c)), distinct(a, b, c), exactly 2 of (p, q, r), at least 1 of (p, q),
-at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q); moved(b/2 + 1, b -> b1, a -> a1) (b gives a
-that much: what b has before -> after, then a); groups(p, q, r; one, two, three) (groups of p, q and r members that may
+at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q);
+groups(p, q, r; one, two, three) (groups of p, q and r members that may
 overlap; one, two, three: how many are in exactly 1, 2, 3 of them: "12 sing, 9 dance and 7 act; how many do exactly
 two?" is groups(12, 9, 7; one, two, three), find two). No division by an unknown (multiply it
 out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" but n mod 7 = 2. A remainder of a
@@ -197,6 +204,11 @@ sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written
   name: an unknown s, a condition s = a^3 + b^3, find s; "what remainder": a condition r = (...) mod 5, find r),
   "prove" or "decide" (says: the statement; decide: only where the text asks for yes or no; "what can it be" is find),
   "max" or "min" (says: the expression alone: 2*x + y).
+- WHAT CHANGES in the course of the text (spent, given away, the next day) keeps its one name, and a condition says the
+  change, in the order of the text: c := c - 4 (from here on c is what is left); moved(c/5 + 3, c -> a) where c gives a
+  that much. A condition speaks of what a quantity is at that place. In "ask", of a quantity that changes, say which:
+  start(c), what it was before any change, or now(c), what it is at the end: "how many had each at the start?" is
+  find start(a), start(b).
 $language"""
 
   private val caseWords =
@@ -272,18 +284,21 @@ smallest value: the example that reaches it, and why nothing is better."""
     // an empty statement: the quote's condition is in another one
     val givens = l("givens").map(g => Given(s(g, "quote"), s(g, "says")))
       .filterNot(_.says.matches("(?i)\\(?(empty|none)?\\)?"))
-    Task(
+    val unknowns = l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer"))
+    val asks = unknowns.map(_.name).flatMap(n => List(n, s"start($n)", s"now($n)"))
+    val made = Changes.told(Task(
       text,
-      Reading.whole(l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer")), givens),
+      unknowns,
       givens,
       s(a, "kind") match
         // "decide: find r" is no yes-or-no question
-        case k if k == "find" || says.startsWith("find ") => Ask.Find(named(says, l("unknowns").map(s(_, "name"))))
+        case k if k == "find" || says.startsWith("find ") => Ask.Find(named(says, asks))
         case "prove" => Ask.Prove(any)
         case "decide" => Ask.Decide(any)
         case "max" => Ask.Max(expression(says))
         case _ => Ask.Min(expression(says))
-    )
+    ))
+    made.copy(unknowns = Reading.whole(made.unknowns, made.givens))
 
   /** the names asked for: "a, b", "find s", "s = a^3 + b^3", "s where s is their sum"; of anything else, the words */
   def named(says: String, unknowns: List[String]): List[String] =

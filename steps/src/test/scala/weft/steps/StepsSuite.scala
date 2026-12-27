@@ -662,18 +662,54 @@ class StepsSuite extends munit.FunSuite:
     assert(Worlds.of(Task("", ints("a", "b"), List(zeros, b), Ask.Find(Nil)), b)
       .exists(w => w.holds && w.values.forall(_._2 == Rat(0))))
 
-  test("what leaves one comes to the other: the amount said once"):
-    val st = Statement(List("a", "a1", "b", "b1"), Sort.Int)
+  test("brackets round the sides of <->; divisible by"):
+    val st = Statement(List("a", "b"), Sort.Int)
     def read(s: String) = st.read(s).fold(sys.error, identity)
-    val f = read("moved(b/2 + 1, b -> b1, a -> a1)")
-    val look = Examples(st.variables, st.variables.toSet)
-    for b <- 0 to 9; b1 <- -1 to 5; a1 <- 3 to 12 do
-      val m = st.variables.zip(List(5, a1, b, b1).map(Rat(_))).toMap
-      assertEquals(look.truth(f, m), Some(b % 2 == 0 && b1 == b - b / 2 - 1 && a1 == 5 + b / 2 + 1), s"$b $b1 $a1")
-    assert(st.read("moved(b/2, b -> b1, a -> a)").left.exists(_.contains("another name")))
-    assert(st.read("moved(b/2, b1, a1)").left.exists(_.contains("before -> after")))
     assertEquals(read("(a = 1) <-> (b = 2)"), read("a = 1 <-> b = 2"))
     assertEquals(read("a + b is divisible by 3"), read("3 | (a + b)"))
+
+  test("what changes keeps its name: the state a step goes on from is told by the order"):
+    def told(says: String*)(ask: String*) =
+      val t = Task("", ints("a", "b", "c"), says.toList.map(Given("", _)), Ask.Find(ask.toList))
+      try Right(Changes.told(t)) catch case e: Changes.Unclear => Left(e.getMessage)
+    // Cleo gives Ann a fifth and 3 more, then a fifth and 1 more to Ben; 60, 29, 46 at the start
+    val gives = told("moved(c/5 + 3, c -> a)", "moved(c/5 + 1, c -> b)", "a = 44 and b = 56 and c = 35")(
+      "start(a)", "start(b)", "start(c)").fold(sys.error, identity)
+    assertEquals(gives.ask, Ask.Find(List("a", "b", "c")))
+    val r = Steps.of(gives).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).fold(sys.error, identity)
+    r.outcome match
+      case Outcome.Determined(Answer.Values(_, es, _, _)) => assertEquals(es, List("a = 29, b = 46, c = 60, a_after1 = 44, b_after1 = 56, " +
+        "c_after1 = 45, c_after2 = 35"))
+      case o => fail(o.toString)
+    // the same said by two changes; a condition speaks of its own place; two changes of one in a row
+    assertEquals(told("c := c - c/5 - 3; b >= 0", "a = 1, c = 2", "c := c - 1; c := 2*c")("now(c)", "a")
+      .map(t => t.givens.map(_.says) -> t.ask), Right(List(
+        "c_after1 = c - c/5 - 3 and (b >= 0)", "a = 1, c_after1 = 2",
+        "c_after2 = c_after1 - 1 and c_after3 = 2*c_after2") -> Ask.Find(List("c_after3", "a"))))
+    assertEquals(told("c >= 5 and c := c - 1 and c >= start(c)/2")("a").map(_.givens.map(_.says)),
+      Right(List("(c >= 5) and c_after1 = c - 1 and (c_after1 >= c/2)")))
+    // what cannot be told is asked back
+    assert(told("c := c - 1")("c").left.exists(_.contains("start(c)")))
+    assert(told("c := c - 5 and a := a + c/2")("a").left.exists(_.contains("before or after")))
+    assert(told("a = 1 -> c := c - 1")("a").left.exists(_.contains("no part of")))
+
+  test("a reading with changes, and one that names each state itself told of the same names"):
+    def reply(givens: String, ask: String) =
+      s"""{"unknowns": [{"name": "c", "meaning": "colours", "kind": "integer"}], "givens": [$givens],
+         |"ask": {"kind": "find", "says": "$ask"}}""".stripMargin
+    def g(quote: String, says: String) = s"""{"quote": "$quote", "says": "$says"}"""
+    val one = reply(g("Amy had 26", "c = 26") + "," + g("steals 4", "c := c - 4") + "," + g("uses 3", "c := c - 3"),
+      "now(c)")
+    val two = reply(g("Amy had 26", "c = 26") + "," + g("steals 4", "c := c - 4; c := c - 3"), "find now(c)")
+    val replies = Iterator(one, two)
+    val asked = scala.collection.mutable.ListBuffer.empty[String]
+    val t = Model((_, u, _, _) => { asked += u; replies.next() }).read("Amy had 26. Her sister steals 4. She uses 3.")
+      .fold(sys.error, identity)
+    assertEquals(t.ask, Ask.Find(List("c_after2")))
+    assert(!asked.last.contains("_after"), asked.last)
+    Steps.of(t).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).map(_.outcome) match
+      case Right(Outcome.Determined(Answer.Values(_, es, _, _))) => assert(es.length == 1 && es.head.endsWith("c_after2 = 19"), es)
+      case o => fail(o.toString)
 
   test("groups that overlap: possible just when somebody can be put into them so"):
     val names = List("p", "q", "r", "one", "two", "three")
@@ -689,7 +725,8 @@ class StepsSuite extends munit.FunSuite:
       List(1, 2, 4).map(b => parts.filter(x => (x & b) != 0).map(m).sum) ++
         (1 to 3).map(k => parts.filter(x => Integer.bitCount(x) == k).map(m).sum)).toSet
     var so = 0
-    for p <- 0 to 4; q <- 0 to 4; r <- 0 to 4; one <- -1 to 4; two <- 0 to 4; three <- 0 to 4; if one + two + three <= 4 do
+    for p <- 0 to 4; q <- 0 to 4; r <- 0 to 4; one <- -1 to 4; two <- 0 to 4; three <- 0 to 4
+        if one + two + three <= 4 do
       val v = List(p, q, r, one, two, three)
       val said = look.truth(f, st.variables.zip(v.map(Rat(_))).toMap).contains(true)
       if said then so += 1
