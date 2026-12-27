@@ -101,7 +101,9 @@ class of the loop must have a calculator (a test says so); a domain that is taug
 a grammar: at least one part (an empty list was the easy way out), four at most, the same calculator as often as needed.
 Each task is complete in itself; one with a number the message does not state is dropped. The tasks are told with their
 results (`PART: ...`), for that is how the message was understood. A part that needs another's result is not listed: the
-model asks `solve` or `compute` for it. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
+model asks `solve` or `compute` for it. The list is asked for under the same words as the first question, so neither they
+nor the message are read again; the parts need nothing of each other and are computed at once, told in the message's
+order. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
 calculators, no number invented (it tells nothing of the names).
 
 **By default.** An agent's request, one that brings tools, has the abilities without a prefix (since 2026-12-23);
