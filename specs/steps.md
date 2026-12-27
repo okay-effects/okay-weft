@@ -254,8 +254,10 @@ no others. The numbers here are the corrected ones; the key has a test now.
 what fails there now is WHICH state a step goes on from (`c -> c3` where c2 was meant, a name used twice). `groups` was
 not used once; an example is in the prompt since, not measured.
 
-In the 120 tasks of seeds 227, 223, 113 and 73 the model never split into cases nor supposed anything: the tree does it. It made a claim of its own
-in a few tasks only.
+In the 120 tasks of seeds 227, 223, 113 and 73 the model never split into cases nor supposed anything: the tree does
+it. It made a claim of its own in a few tasks only. In the runs since (up to Harder 241 and GSM8K seed 4) it did split,
+suppose or conclude in 5 tasks and none of them was solved: every answer proved was found by the search. The moves stay:
+they are how a person, or a better proposer, works with the machine, and cost nothing where not used.
 
 ### Tasks of others (2026-12-26)
 
@@ -282,7 +284,35 @@ this solver, and the model's own answer is given, marked as not proved (right in
 before 23 right, 0 wrong, 13 none; after **31, 0, 5**; the model alone 35, 1, 0. Of the five left three tell of something
 that changes from day to day or step to step (gsm-6, gsm-17, gsm-33: `c = c - 4`), as `hands` does: what a quantity is
 AFTER a step has no word in the language, and the reader makes up names for it. The other two: people in rows (gsm-7),
-a proportion (gsm-16). The families made here were not run again with this prompt.
+a proportion (gsm-16).
+
+**What changes keeps its name** (`Changes`, 2026-12-27): `c := c - 4`, `moved(c/5 + 3, c -> a)`, and in the question
+`start(c)` or `now(c)`. Which state a step goes on from is said by the order of the conditions; each change is written
+out as one more unknown (`c_after1`) and an equation before the kernel sees anything, so the kernel knows nothing new.
+Each on its own seed, so the rows are not to be compared with each other; no wrong answer in these 165 tasks (3 lost):
+
+| set | build | steps: right, wrong, none | the model alone |
+|---|---|---|---|
+| GSM8K seed 3, 36 | with changes | 29, 0, 7 | not measured |
+| Harder 239, 48 | with changes | 41, 0, 7 (3 lost to a restart of the gateway) | not measured |
+| GSM8K seed 4, 36 | and small mends | 23, 0, 13 | 35, 0, 1 |
+| Harder 241, 48 | and small mends | 39, 0, 9 | 41, 6, 1 |
+
+**Empty readings: not the grammar, the new lines.** Most of what was not read had an empty list of unknowns. The first
+reading alone, no second try, 36 tasks (GSM8K seed 5), temperature 0, the JSON's form told in words in all four:
+
+| | right | wrong | none | empty | tokens, mean |
+|---|---|---|---|---|---|
+| held to the grammar | 9 | 1 | 26 | 16 | 114 |
+| and told: on one line, no spaces outside the strings | 25 | 0 | 11 | 0 | 203 |
+| no grammar | 23 | 1 | 12 | 0 | 278 |
+| no grammar, and told of the one line | 23 | 1 | 12 | 0 | 197 |
+
+The last three do not differ by more than chance; the first does. The likely reason, not checked: the model is about to
+write a new line after "[", the grammar has none, and "]" comes next. A first comparison had concluded that the
+grammar itself was to blame: it had changed two things at once (the grammar dropped, the form told in words). Kept: the
+grammar, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
+30") is read twice alike with Jan's age of today: two readings of one model share such a slip, and nothing here sees it.
 
 ### What did not help, and what is left
 
@@ -294,7 +324,8 @@ cases until the steps ran out (1).
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
-of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233 of `Harder`.
+of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241 of `Harder`; 1 to 5 of GSM8K,
+1 of MATH.
 The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
@@ -318,4 +349,5 @@ proved. With the model: seeds 227, 223, 113 and 73 above.
   (the task as the kernel is told it), `Observed` (what the engines see before a step), `Answers` (an answer judged),
   `Settled` (the end against the other readings).
 - `Worlds`: cases of numbers a reading is tested on.
+- `Changes`: what changes as the text goes on, written out as unknowns of its own.
 - `Reading`, `Model` (what asks a language model), `Main`.
