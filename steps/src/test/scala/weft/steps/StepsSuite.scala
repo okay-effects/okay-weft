@@ -38,7 +38,10 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x and y are different"), Right("x != y"))
     assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
-    assert(s("1/x = 2").left.exists(_.contains("division by an unknown")))
+    assertEquals(s("1/x = 2"), Right("x != 0 and 1 = 2*x"))
+    assertEquals(s("x = 90/y + 6/y"), Right("y != 0 and x*y = 96"))
+    assertEquals(s("6/x < 2"), Right("(0 < x and 6 < 2*x) or (x < 0 and 2*x < 6)"))
+    List("1/(x/y) = 2", "3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
 
   test(
@@ -713,12 +716,16 @@ class StepsSuite extends munit.FunSuite:
 
   test("'how many' asks for one number: conditions that allow several are asked about, with two examples"):
     def doubted(text: String, ask: Ask, says: String*) =
-      Reading.doubts(Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("how many"))
+      Reading.doubts(Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("for one number"))
     val least = "There are 20 friends, 4 slices each, 8 in a pizza. How many pizzas does John need?"
     val said = doubted(least, Ask.Find(List("n")), "8*n >= 20*4")
     assert(said.length == 1 && said.head.contains("n = 10"), said)
     assertEquals(doubted(least, Ask.Min("n"), "8*n >= 20*4"), Nil)
     assertEquals(doubted(least, Ask.Find(List("n")), "8*n = 20*4"), Nil)
+    val below = "A number below 1000 leaves 5 when divided by 7, 3 by 11 and 8 by 13. Which number is it?"
+    val rests = List("n < 1000", "n mod 7 = 5", "n mod 11 = 3", "n mod 13 = 8")
+    assertEquals(doubted(below, Ask.Find(List("n")), rests*).length, 1, "a negative number fits too")
+    assertEquals(doubted(below, Ask.Find(List("n")), "n >= 0" :: rests*), Nil)
     assertEquals(doubted("What can n be?", Ask.Find(List("n")), "n*n = 9"), Nil)
 
   test("two readings that differ on the way and are each proved to give the same answer agree"):
@@ -731,6 +738,21 @@ class StepsSuite extends munit.FunSuite:
     assert(Reading.agree(t(List("s", "j"), "s = 9", "j = 1"), t(List("j", "s"), "s = 9", "j = 1")), "by their names")
     assert(!Reading.agree(t(List("j"), "j >= 1"), t(List("j"), "j >= 1")), "no answer is proved in either")
     assert(!Reading.agree(t(List("j"), "j*j = 9"), t(List("j"), "j = 3")), "one gives a value more")
+    val bottles = t(List("j"), "s = 32", "8*j >= s")
+    assert(Reading.agree(bottles.copy(ask = Ask.Min("j")), t(List("j"), "s = 32", "8*j = s")), "the least is the one")
+    assert(!Reading.agree(bottles.copy(ask = Ask.Min("j")), t(List("j"), "s = 32", "8*j = s + 8")))
+    assert(Reading.asksToo(now, Ask.Max("j")))
+    assert(!Reading.asksToo(t(List("j"), "j*j = 9"), Ask.Max("j")))
+
+  test("a step that divides by an unknown does not make it other than 0"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x*y = 0", "0 <= x and x <= 1", "y >= 0"),
+      Move.Claim("y/x = 0 or x = 0"), Move.Claim("x != 0"))
+    assert(!verdicts(r)(1).isInstanceOf[Verdict.Proved], verdicts(r)(1))
+
+  test("times added, each a number of things by a rate"):
+    val r = play(task(ints("p", "s", "n"), Ask.Find(List("n")), "p = 6", "30 = s*10", "n = 90/p + 90/s"),
+      Move.Answer("n = 45"))
+    assert(r.outcome.solved, r)
 
   test("an unknown that is 0 or 1 stands for its statement beside ->, <-> and not, never beside and, or"):
     val st = Statement(List("a", "c", "d"), Sort.Int)

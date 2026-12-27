@@ -6,7 +6,8 @@ import okay.proof.Term.{Ap, D, I, V}
 
 /** STATEMENTS AS TEXT: `x + y = 12`, `n mod 5 = 2`, `3 | n`, `x = 1 or x = 4`, `x > 2 -> y < 3`. Read into the kernel's
  * formulas, every negation pushed down to `=`. A task's numbers are all of one sort: integers, or rationals. A division
- * by a number is cleared (both sides multiplied); by an unknown it is refused.
+ * is cleared (both sides multiplied). By an unknown, the comparison says too that it is not 0: `a/p = b` is `p != 0 and
+ * a = b*p`. It is said there and not taken as given: a step that divides by p would else prove that p is not 0.
  *
  * `n mod 5` is two new names with their definition (`n = 5q + r`, `0 ≤ r < 5`), `max(a, b)` one (`a ≤ m`, `b ≤ m`,
  * `m = a or m = b`): `definitions`, hypotheses that say
@@ -37,6 +38,7 @@ final class Statement(val names: List[String], val sort: Sort):
       val p = Parser(tokens(text))
       val e = p.sum()
       p.end()
+      if e.by.nonEmpty then fail(byUnknown)
       if e.den == 1 then Right(e.num) else Left(s"\"$text\": a fraction: ask for its multiple by ${e.den}")
     catch case e: Unreadable => Left(s"\"$text\": ${e.getMessage}")
 
@@ -67,21 +69,34 @@ final class Statement(val names: List[String], val sort: Sort):
   private val sub = op(Fns.sub, Fns.dsub)
   private val mul = op(Fns.mul, Fns.dmul)
 
-  /** `num / den`, `den > 0` */
-  private final case class E(num: Term, den: BigInt = 1):
-    def over(d: BigInt): Term = if d == den then num else mul(lit(d / den), num)
+  /** `num / (den * by)`, `den > 0`, `by` unknowns multiplied */
+  private final case class E(num: Term, den: BigInt = 1, by: List[Term] = Nil):
+    def over(d: BigInt, all: List[Term] = Nil): Term =
+      all.diff(by).foldLeft(if d == den then num else mul(lit(d / den), num))(mul)
+    def plain: Boolean = den == 1 && by.isEmpty
+  private def times(a: E, b: E): E = E(mul(a.num, b.num), a.den * b.den, a.by ++ b.by)
   private def join(a: E, b: E)(f: (Term, Term) => Term): E =
     val d = a.den / a.den.gcd(b.den) * b.den
-    E(f(a.over(d), b.over(d)), d)
+    val all = a.by ++ b.by.diff(a.by)
+    E(f(a.over(d, all), b.over(d, all)), d, all)
+  /** both sides multiplied by what they are divided by; an order turns round where that is negative */
+  private def cleared(a: E, b: E, turns: Boolean)(f: (Term, Term) => Formula): Formula =
+    val e = join(a, b)((x, _) => x)
+    val (x, y) = (a.over(e.den, e.by), b.over(e.den, e.by))
+    if e.by.isEmpty then f(x, y)
+    else if turns then
+      val p = e.by.reduceLeft(mul)
+      Or(And(Lt(lit(0), p), f(x, y)), And(Lt(p, lit(0)), f(y, x)))
+    else e.by.distinct.map(p => Not(Eq(p, lit(0))): Formula).foldRight(f(x, y))(And(_, _))
   private def number(e: E): Option[BigInt] = e.num match
-    case I(n) if e.den == 1 => Some(n)
-    case D(n) if e.den == 1 && n.isWhole => Some(n.toBigInt)
+    case I(n) if e.plain => Some(n)
+    case D(n) if e.plain && n.isWhole => Some(n.toBigInt)
     case _ => None
 
   private def mod(of: E, by: E): Mod =
     if sort != Sort.Int then fail("a remainder is of integers, and this task has numbers that are not")
     val m = number(by).filter(_ > 0).getOrElse(fail("a remainder by something that is not a positive number"))
-    if of.den != 1 then fail("a remainder of a fraction")
+    if !of.plain then fail("a remainder of a fraction")
     defined.collectFirst { case x: Mod if x.of == of.num && x.by == m => x }.getOrElse {
       val k = defined.length + 1
       val made = Mod(of.num, m, V(s"q$k'", sort), V(s"r$k'", sort))
@@ -91,7 +106,7 @@ final class Statement(val names: List[String], val sort: Sort):
 
   /** the largest or smallest of some */
   private def pick(of: List[E], most: Boolean): Pick =
-    if of.exists(_.den != 1) then fail("a fraction inside max or min: multiply it out")
+    if of.exists(!_.plain) then fail("a fraction inside max or min: multiply it out")
     val terms = of.map(_.num)
     defined.collectFirst { case x: Pick if x.of == terms && x.most == most => x }.getOrElse {
       val made = Pick(terms, most, V(s"m${defined.length + 1}'", sort))
@@ -177,17 +192,13 @@ final class Statement(val names: List[String], val sort: Sort):
         i += 1
         items(sum()) match
           case List(x, a, b) =>
-            def less(p: E, q: E) =
-              val e = join(p, q)((x, _) => x)
-              Lt(p.over(e.den), q.over(e.den))
+            def less(p: E, q: E) = cleared(p, q, turns = true)(Lt(_, _))
             Or(And(less(a, x), less(x, b)), And(less(b, x), less(x, a)))
           case _ => fail("between takes three: between(b, a, c), b between a and c")
       else if notion("distinct") then
         i += 1
-        items(sum()).combinations(2).map { ps =>
-          val e = join(ps.head, ps.last)((x, _) => x)
-          not(Eq(ps.head.over(e.den), ps.last.over(e.den)))
-        }.toList match
+        items(sum()).combinations(2).map(ps =>
+          cleared(ps.head, ps.last, turns = false)((a, b) => not(Eq(a, b)))).toList match
           case Nil => fail("distinct takes two or more")
           case ps => ps.reduceRight(And(_, _))
       else if notion("groups") then
@@ -220,9 +231,7 @@ final class Statement(val names: List[String], val sort: Sort):
       else comparison()
     private def after(t: String): Boolean = Set("", ")", "or", "and", ",", ";", "->", "<->")(t)
 
-    private def equal(a: E, b: E): Formula =
-      val e = join(a, b)((x, _) => x)
-      Eq(a.over(e.den), b.over(e.den))
+    private def equal(a: E, b: E): Formula = cleared(a, b, turns = false)(Eq(_, _))
 
     /** GROUPS THAT OVERLAP: their sizes, and how many are in exactly one of them, exactly two, … Such groups exist just
      * when the memberships add up, and no k groups together have more members than there are places for: who is in j
@@ -239,11 +248,10 @@ final class Statement(val names: List[String], val sort: Sort):
       val exactly = list()
       if !skip(")") || sizes.length != exactly.length || sizes.length < 2 then fail(form)
       if sizes.length > 5 then fail("more than 5 groups")
+      if (sizes ++ exactly).exists(_.by.nonEmpty) then fail(byUnknown)
       def total(es: List[E]) = es.reduceLeft((a, b) => join(a, b)(add))
       def places(k: Int) = total(exactly.zipWithIndex.map((e, j) => E(mul(lit((j + 1).min(k)), e.num), e.den)))
-      def atMost(a: E, b: E) =
-        val e = join(a, b)((x, _) => x)
-        Le(a.over(e.den), b.over(e.den))
+      def atMost(a: E, b: E) = cleared(a, b, turns = true)(Le(_, _))
       (equal(total(sizes), places(sizes.length)) :: exactly.map(atMost(E(lit(0)), _)) :::
         (1 until sizes.length).toList.flatMap(k => sizes.combinations(k).map(s => atMost(total(s), places(k)))))
         .reduceRight(And(_, _))
@@ -260,6 +268,7 @@ final class Statement(val names: List[String], val sort: Sort):
       if skip("integer") then
         // "n is an integer": nothing new where the unknowns are integers; elsewhere it cannot be said
         // (c/2 is one says that c is even)
+        if first.by.nonEmpty then fail(byUnknown)
         return if sort == Sort.Int then
           if first.den == 1 then Eq(lit(0), lit(0)) else Eq(mod(E(first.num), E(lit(first.den))).rest, lit(0))
         else fail("'is an integer' cannot be said of a real number here")
@@ -271,14 +280,13 @@ final class Statement(val names: List[String], val sort: Sort):
       while comparisons(peek) do
         val c = take()
         val right = sum()
-        val (a, b) = { val e = join(left, right)((x, _) => x); (left.over(e.den), right.over(e.den)) }
         all ::= (c match
-          case "=" => Eq(a, b)
-          case "!=" => Not(Eq(a, b))
-          case "<" => Lt(a, b)
-          case "<=" => Le(a, b)
-          case ">" => Lt(b, a)
-          case _ => Le(b, a))
+          case "=" => equal(left, right)
+          case "!=" => cleared(left, right, turns = false)((a, b) => Not(Eq(a, b)))
+          case "<" => cleared(left, right, turns = true)(Lt(_, _))
+          case "<=" => cleared(left, right, turns = true)(Le(_, _))
+          case ">" => cleared(right, left, turns = true)(Lt(_, _))
+          case _ => cleared(right, left, turns = true)(Le(_, _)))
         left = right
       // "a <-> (s >= 1)", "c -> d = 0", "not c" of an a and a c that are 0 or 1. Not beside "and" or "or": who writes
       // "a and b >= 3" may mean both
@@ -289,7 +297,7 @@ final class Statement(val names: List[String], val sort: Sort):
         case _ => false
       if all.isEmpty && (peek == "<->" || peek == "->" || alone) then
         first match
-          case E(v: V, d) if d == 1 && variables.contains(v) => return Eq(v, lit(1))
+          case e @ E(v: V, _, _) if e.plain && variables.contains(v) => return Eq(v, lit(1))
           case _ => ()
       if all.isEmpty then fail("no comparison (=, <, <=, !=, |)" + (if peek == "" then "" else s" before '$peek'"))
       all.reverse.reduceRight(And(_, _))
@@ -310,13 +318,17 @@ final class Statement(val names: List[String], val sort: Sort):
       var a = power()
       modded = false
       while true do
-        if skip("*") then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) }
+        if skip("*") then a = times(a, power())
         else if skip("/") then
           val b = power()
-          val n = number(b).filter(_ != 0).getOrElse(fail("a division by an unknown: multiply it out"))
-          a = E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs)
+          a = number(b) match
+            case Some(n) if n == 0 => fail("a division by 0")
+            case Some(n) => E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs, a.by)
+            case None if b.num.free.isEmpty => fail("a division by a fraction: multiply it out")
+            case None if b.by.nonEmpty => fail(byUnknown)
+            case None => times(a, E(lit(b.den), 1, List(b.num)))
         else if skip("mod") || skip("%") then { a = E(mod(a, power()).rest); modded = true }
-        else if startsFactor(peek) then { val b = power(); a = E(mul(a.num, b.num), a.den * b.den) } // 2x, 3(a + b)
+        else if startsFactor(peek) then a = times(a, power()) // 2x, 3(a + b)
         else return a
       a
     private def startsFactor(t: String): Boolean = t == "(" || names.contains(t)
@@ -325,15 +337,15 @@ final class Statement(val names: List[String], val sort: Sort):
       if skip("^") then
         val n =
           number(unary()).filter(n => n >= 1 && n <= 8).getOrElse(fail("a power that is not a number from 1 to 8"))
-        (1 until n.toInt).foldLeft(a)((x, _) => E(mul(x.num, a.num), x.den * a.den))
+        (1 until n.toInt).foldLeft(a)((x, _) => times(x, a))
       else a
     private def unary(): E =
       if skip("-") then
         val e = unary()
         e.num match
-          case I(n) => E(I(-n), e.den)
-          case D(n) => E(D(-n), e.den)
-          case t => E(sub(lit(0), t), e.den)
+          case I(n) => e.copy(num = I(-n))
+          case D(n) => e.copy(num = D(-n))
+          case t => e.copy(num = sub(lit(0), t))
       else if skip("(") then { val e = sum(); need(")"); e }
       else
         val t = take()
@@ -351,10 +363,11 @@ final class Statement(val names: List[String], val sort: Sort):
         else if t == "abs" && skip("(") then
           val e = sum()
           need(")")
+          if e.by.nonEmpty then fail(byUnknown)
           E(pick(List(E(e.num), E(sub(lit(0), e.num))), most = true).value, e.den)
         else if t == "" then fail("it ends too early")
-        else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")}): add the quantity to them, a name of one " +
-          "word, or write the condition with their names, no words")
+        else fail(s"'$t' is not one of the unknowns (${names.mkString(", ")}): add the quantity to them, a name of " +
+          "one word, or write the condition with their names, no words")
 
 object Statement:
   /** a name made for what the language of formulas has no word for, and what is said of it */
@@ -376,6 +389,7 @@ object Statement:
 
   private final class Unreadable(why: String) extends RuntimeException(why, null, false, false)
   private def fail(why: String): Nothing = throw Unreadable(why)
+  private val byUnknown = "a division by an unknown: multiply it out"
   private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
 
   /** `|x - y|`: bars in a pair, the first where a number begins; `3 | n` has one */

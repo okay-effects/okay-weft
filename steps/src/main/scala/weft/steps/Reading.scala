@@ -56,7 +56,8 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = several(t) ++ itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = several(t) ++ itself(t) ++ added(t) ++ empty(t) ++
+    careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -86,13 +87,16 @@ object Reading:
         both.nonEmpty && Linear.comparison(e).exists((form, _, _) =>
           both.exists(v => !form.coeffs.keysIterator.exists(_.free.contains(v))))
       case _ => false
-    }).map(g => s"\"${g.says}\" has one quantity on both sides, and it falls out: is it called by one name before and " +
-      "after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
+    }).map(g => s"\"${g.says}\" has one quantity on both sides, and it falls out: is it called by one name before " +
+      "and after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
 
-  /** "HOW MANY" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can he buy"), or
-   * the least ("how many must he order"), or something the words imply is not said (a price is not 0) */
+  private val forOne = (raw"(?i)\bhow (?:many|much)\b|\bwhich (?:whole )?number\b|" +
+    raw"\bwhat (?:is|was) (?:the|this|that|my|his|her) (?:whole )?number\b").r
+
+  /** "HOW MANY", "WHICH NUMBER" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can
+   * he buy"), or the least ("how many must he order"), or something the words imply is not said (a price is not 0) */
   private def several(t: Task): List[String] = t.ask match
-    case Ask.Find(ns) if raw"(?i)\bhow (?:many|much)\b".r.findFirstIn(sentences(t.text).last).isDefined =>
+    case Ask.Find(ns) if forOne.findFirstIn(sentences(t.text).last).isDefined =>
       val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
       val fs = t.givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
       val look = engines(st, t, Judge())
@@ -105,9 +109,10 @@ object Reading:
           for a <- x; b <- y yield And(a, b))
         two <- look.fits(Statement.not(same) :: fs).headOption
       yield List(one, two).map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", "))
-      met.toList.map(es => s"the text asks \"how many\", for one answer, and these conditions allow more than one " +
+      met.toList.map(es => s"the text asks for one number, and these conditions allow more than one " +
         s"(${es.mkString("; or ")}): is the most that is possible meant (then ask: max), or the least that is enough " +
-        "(ask: min), or is a condition missing that the words imply (a quantity that is not 0)?")
+        "(ask: min), or is a condition missing that the words imply (a quantity that is not 0, a number " +
+        "that is not negative)?")
     case _ => Nil
 
   def sentences(text: String): List[String] =
@@ -116,18 +121,25 @@ object Reading:
 
   /** THE SAME ANSWER, whatever each of the two says on the way to it: proved in each to be all that is possible. Asked
    * of the values by their names, or, where the names asked differ (one calls "what he has now" j, the other what he
-   * had before), in their order */
+   * had before), in their order. "The least n" and "n" are the same question where there is one n */
   def agree(a: Task, b: Task): Boolean =
-    def values(t: Task): Option[(List[String], Set[List[String]])] = t.ask match
-      case Ask.Find(ns) => Steps.of(t.copy(others = Nil, asks = Nil)).toOption
-          .map(_.solve(_ => (Move.Drop, ""), 1, plain = true).outcome).collect {
-            case Outcome.Determined(Answer.Values(_, es, _, _)) =>
-              ns -> es.map { e =>
-                val at = e.split(", ").map(_.split(" = ")).collect { case Array(n, v) => n -> v }.toMap
-                ns.map(at.getOrElse(_, "?"))
-              }.toSet
-          }.filterNot(_._2.exists(_.contains("?")))
-      case _ => None
+    def values(t: Task): Option[(List[String], Set[List[String]])] =
+      val names = t.ask match
+        case Ask.Find(ns) => ns
+        case Ask.Max(s) => List(s.trim)
+        case Ask.Min(s) => List(s.trim)
+        case _ => Nil
+      names match
+        case ns if ns.nonEmpty && ns.forall(n => t.unknowns.exists(_.name == n)) =>
+          Steps.of(t.copy(others = Nil, asks = Nil)).toOption
+            .map(_.solve(_ => (Move.Drop, ""), 1, plain = true).outcome).collect {
+              case Outcome.Determined(Answer.Values(_, es, _, _)) =>
+                ns -> es.map { e =>
+                  val at = e.split(", ").map(_.split(" = ")).collect { case Array(n, v) => n -> v }.toMap
+                  ns.map(at.getOrElse(_, "?"))
+                }.toSet
+            }.filterNot(_._2.exists(_.contains("?")))
+        case _ => None
     values(a).exists((ns, x) =>
       values(b).exists { (ms, y) =>
         val named = ns.toSet == ms.toSet
@@ -221,8 +233,10 @@ object Reading:
         }
       asks ++ missing(b, a, byFirst = true) ++ missing(a, b, byFirst = false)
 
-  /** the other question is this task's, given its conditions */
-  def asksToo(t: Task, other: Ask): Boolean = compare(t, t.copy(ask = other)).exists(_.isEmpty)
+  /** the other question is this task's, given its conditions; or has the same answer */
+  def asksToo(t: Task, other: Ask): Boolean =
+    val o = t.copy(ask = other)
+    compare(t, o).exists(_.isEmpty) || agree(t, o)
 
   /** the same question, said in the names of either reading: "the largest s" is "the largest l*w" where s = l*w */
   private def sameAsk(first: Task, second: Task, st: Statement, judge: Judge,
