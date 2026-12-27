@@ -38,7 +38,10 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x and y are different"), Right("x != y"))
     assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
-    assert(s("1/x = 2").left.exists(_.contains("division by an unknown")))
+    assertEquals(s("1/x = 2"), Right("x != 0 and 1 = 2*x"))
+    assertEquals(s("x = 90/y + 6/y"), Right("y != 0 and x*y = 96"))
+    assertEquals(s("6/x < 2"), Right("(0 < x and 6 < 2*x) or (x < 0 and 2*x < 6)"))
+    List("1/(x/y) = 2", "3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
 
   test(
@@ -735,6 +738,21 @@ class StepsSuite extends munit.FunSuite:
     assert(Reading.agree(t(List("s", "j"), "s = 9", "j = 1"), t(List("j", "s"), "s = 9", "j = 1")), "by their names")
     assert(!Reading.agree(t(List("j"), "j >= 1"), t(List("j"), "j >= 1")), "no answer is proved in either")
     assert(!Reading.agree(t(List("j"), "j*j = 9"), t(List("j"), "j = 3")), "one gives a value more")
+    val bottles = t(List("j"), "s = 32", "8*j >= s")
+    assert(Reading.agree(bottles.copy(ask = Ask.Min("j")), t(List("j"), "s = 32", "8*j = s")), "the least is the one")
+    assert(!Reading.agree(bottles.copy(ask = Ask.Min("j")), t(List("j"), "s = 32", "8*j = s + 8")))
+    assert(Reading.asksToo(now, Ask.Max("j")))
+    assert(!Reading.asksToo(t(List("j"), "j*j = 9"), Ask.Max("j")))
+
+  test("a step that divides by an unknown does not make it other than 0"):
+    val r = play(task(ints("x", "y"), Ask.Find(List("x")), "x*y = 0", "0 <= x and x <= 1", "y >= 0"),
+      Move.Claim("y/x = 0 or x = 0"), Move.Claim("x != 0"))
+    assert(!verdicts(r)(1).isInstanceOf[Verdict.Proved], verdicts(r)(1))
+
+  test("times added, each a number of things by a rate"):
+    val r = play(task(ints("p", "s", "n"), Ask.Find(List("n")), "p = 6", "30 = s*10", "n = 90/p + 90/s"),
+      Move.Answer("n = 45"))
+    assert(r.outcome.solved, r)
 
   test("an unknown that is 0 or 1 stands for its statement beside ->, <-> and not, never beside and, or"):
     val st = Statement(List("a", "c", "d"), Sort.Int)
