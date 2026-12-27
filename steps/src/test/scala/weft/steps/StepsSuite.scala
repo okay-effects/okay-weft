@@ -713,12 +713,16 @@ class StepsSuite extends munit.FunSuite:
 
   test("'how many' asks for one number: conditions that allow several are asked about, with two examples"):
     def doubted(text: String, ask: Ask, says: String*) =
-      Reading.doubts(Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("how many"))
+      Reading.doubts(Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("for one number"))
     val least = "There are 20 friends, 4 slices each, 8 in a pizza. How many pizzas does John need?"
     val said = doubted(least, Ask.Find(List("n")), "8*n >= 20*4")
     assert(said.length == 1 && said.head.contains("n = 10"), said)
     assertEquals(doubted(least, Ask.Min("n"), "8*n >= 20*4"), Nil)
     assertEquals(doubted(least, Ask.Find(List("n")), "8*n = 20*4"), Nil)
+    val below = "A number below 1000 leaves 5 when divided by 7, 3 by 11 and 8 by 13. Which number is it?"
+    val rests = List("n < 1000", "n mod 7 = 5", "n mod 11 = 3", "n mod 13 = 8")
+    assertEquals(doubted(below, Ask.Find(List("n")), rests*).length, 1, "a negative number fits too")
+    assertEquals(doubted(below, Ask.Find(List("n")), "n >= 0" :: rests*), Nil)
     assertEquals(doubted("What can n be?", Ask.Find(List("n")), "n*n = 9"), Nil)
 
   test("two readings that differ on the way and are each proved to give the same answer agree"):

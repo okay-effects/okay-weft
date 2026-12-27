@@ -89,10 +89,13 @@ object Reading:
     }).map(g => s"\"${g.says}\" has one quantity on both sides, and it falls out: is it called by one name before and " +
       "after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
 
-  /** "HOW MANY" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can he buy"), or
+  private val forOne = (raw"(?i)\bhow (?:many|much)\b|\bwhich (?:whole )?number\b|" +
+    raw"\bwhat (?:is|was) (?:the|this|that|my|his|her) (?:whole )?number\b").r
+
+  /** "HOW MANY", "WHICH NUMBER" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can he buy"), or
    * the least ("how many must he order"), or something the words imply is not said (a price is not 0) */
   private def several(t: Task): List[String] = t.ask match
-    case Ask.Find(ns) if raw"(?i)\bhow (?:many|much)\b".r.findFirstIn(sentences(t.text).last).isDefined =>
+    case Ask.Find(ns) if forOne.findFirstIn(sentences(t.text).last).isDefined =>
       val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
       val fs = t.givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
       val look = engines(st, t, Judge())
@@ -105,9 +108,9 @@ object Reading:
           for a <- x; b <- y yield And(a, b))
         two <- look.fits(Statement.not(same) :: fs).headOption
       yield List(one, two).map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", "))
-      met.toList.map(es => s"the text asks \"how many\", for one answer, and these conditions allow more than one " +
+      met.toList.map(es => s"the text asks for one number, and these conditions allow more than one " +
         s"(${es.mkString("; or ")}): is the most that is possible meant (then ask: max), or the least that is enough " +
-        "(ask: min), or is a condition missing that the words imply (a quantity that is not 0)?")
+        "(ask: min), or is a condition missing that the words imply (a quantity that is not 0, a number that is not negative)?")
     case _ => Nil
 
   def sentences(text: String): List[String] =
