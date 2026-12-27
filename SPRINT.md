@@ -30,7 +30,7 @@
   (DONE 2026-12-26)
 - [x] Tasks of others (GSM8K, MATH levels 4-5; `Bench file=...`). GSM8K 13 of 24 at first, 31 of 36 other ones once every
   quantity is to be named (the model alone 35); MATH 1 of 24: out of the language's reach. (DONE 2026-12-26)
-- [ ] **Merge and republish everything** (the owner, 2026-12-27: "merge all into main and republish, do not forget"), once
+- [~] **Merge and republish everything** (the owner, 2026-12-27: "merge all into main and republish, do not forget"), once
   the measures are no worse: okay-weft `steps` -> main; okay-proof `native` -> master; both republished on Pages as
   0.1.0 (never a new version), a clean ivy home builds; the other session's branches (grammar-list-break, parts-at-once,
   okay-mlx proved-ask) by that session, rebased second; then the gateway installed and its version checked.
