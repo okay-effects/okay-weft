@@ -62,8 +62,8 @@ class LoopClassesSuite extends munit.FunSuite:
       run(s"A loan of 12000 at ${(BigDecimal(rate) * 100).bigDecimal.stripTrailingZeros.toPlainString}% a year for " +
         "24 months, 100 extra after month 3. " + (if pay == "0" then "" else s"I pay $pay a month. ") + "What is it?",
         s"""{"class":"loan","principal":"12000","rates":[{"fromMonth":1,"annualRate":$rate}],""" +
-          s""""monthlyPayment":"$pay","oneOffs":[$oneOffs],"months":24,"ask":{"what":"$what","kind":{"t":"Quantity","unit":"money",""" +
-          """"relTolerance":0}},"unused":[{"text":"100 extra after month 3","why":"asked about apart from it"}]}""")
+          s""""monthlyPayment":"$pay","oneOffs":[$oneOffs],"months":24,"ask":{"what":"$what",""" +
+          """"kind":{"t":"Quantity","unit":"money","relTolerance":0}},"unused":[{"text":"100 extra after month 3","why":"asked about apart from it"}]}""")
     assertEquals(loan("0.06", "0", "monthly payment"), Right("531.85"))
     assertEquals(loan("0", "0", "What do I pay a month?"), Right("500"))
     // the payment found leaves nothing owed but the cents it was rounded by
