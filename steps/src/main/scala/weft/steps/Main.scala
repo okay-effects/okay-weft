@@ -13,17 +13,17 @@ object Main:
   def chat(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
       system: String,
       user: String,
-      shape: Option[Ty],
+      shape: Ty,
       temperature: Double
   ): String = send(url, model, tokens)(
     system,
     user,
-    if shape.isEmpty then 2500 else 1500,
+    1500,
     // decoded under the type's grammar: a reply of another form cannot be written
-    shape.toList.map(t => "response_format" -> Json.obj(
+    List("response_format" -> Json.obj(
       "type" -> Json.Str("weft_grammar"),
       "name" -> Json.Str("schema"),
-      "kind" -> Json.Str(TyJson.kind(List(t)))
+      "kind" -> Json.Str(TyJson.kind(List(shape)))
     )),
     temperature
   )

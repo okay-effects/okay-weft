@@ -4,11 +4,10 @@ import okay.effects.json.Json
 import weft.graph.loop.Ty
 
 /** WHAT ASKS A LANGUAGE MODEL: to read a task into conditions (twice, the second time not told of the first), and to
- * propose the next step. `ask` is the model: the system's words, the user's, the type its reply is held to (as JSON;
- * none for a reading, whose form is told in words: held to a grammar this model wrote empty lists), how freely it is
- * to choose (its temperature) => the reply.
+ * propose the next step. `ask` is the model: the system's words, the user's, the type its reply is a value of
+ * (as JSON), how freely it is to choose (its temperature) => the reply.
  * `think`: the same model with no form asked of its reply; `short`: so too, for a short work to judge */
-final class Model(ask: (String, String, Option[Ty], Double) => String, log: String => Unit = _ => (),
+final class Model(ask: (String, String, Ty, Double) => String, log: String => Unit = _ => (),
     think: (String, String) => String = (_, _) => "", short: (String, String) => String = (_, _) => ""):
   import Model.*
 
@@ -46,9 +45,9 @@ final class Model(ask: (String, String, Option[Ty], Double) => String, log: Stri
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
     def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
-      val reply = ask(system, user + said, None, if said == Model.nothing then 0.7 else 0)
+      val reply = ask(system, user + said, taskShape, if said == Model.nothing then 0.7 else 0)
       val made =
-        scala.util.Try(make(Json.fromText(inside(reply)))).toEither.left.map {
+        scala.util.Try(make(Json.fromText(reply))).toEither.left.map {
           case e: Changes.Unclear => e.getMessage
           case e => s"not the JSON asked for: ${e.getMessage}"
         }
@@ -161,7 +160,7 @@ final class Model(ask: (String, String, Option[Ty], Double) => String, log: Stri
     // the same step proposed again and again: the likeliest reply is the one already refused
     val stuck = view.turns.reverse.takeWhile(t => t.verdict == Steps.Again).length
     val freely = math.min(1.0, 0.5 * stuck)
-    val reply = ask(stepWords, drafted(draft) + viewed(view), Some(moveShape), freely)
+    val reply = ask(stepWords, drafted(draft) + viewed(view), moveShape, freely)
     val j = scala.util.Try(Json.fromText(reply)).getOrElse(Json.obj())
     def s(k: String) = j.field(k).collect { case Json.Str(x) => x }.getOrElse("")
     val says = view.task.ask match
@@ -181,10 +180,6 @@ final class Model(ask: (String, String, Option[Ty], Double) => String, log: Stri
 object Model:
   private val nothing = "\n\nStart with the list of the unknowns: it cannot be empty, and neither can the conditions."
 
-  /** the JSON of a reply, whatever is said around it */
-  private def inside(reply: String): String =
-    reply.slice(reply.indexOf('{').max(0), reply.lastIndexOf('}') + 1)
-
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
@@ -200,6 +195,8 @@ out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" b
 sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without
 "for all": x*x + y*y >= 2*x*y."""
 
+  /** The last line matters most: the grammar of the reply has no new lines, and a model about to write one after "["
+   * wrote "]" instead, an empty list, in 16 readings of 36; told of the one line, in none */
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
 - unknowns: every quantity the conditions speak of, not only the one asked for; one whose number the text gives has a
@@ -224,7 +221,8 @@ $language
 
 Reply with JSON alone, in this form:
 {"unknowns": [{"name": "p", "meaning": "...", "kind": "integer"}], "givens": [{"quote": "...", "says": "p = 7"}],
-"ask": {"kind": "find", "says": "p"}}"""
+"ask": {"kind": "find", "says": "p"}}
+Write it on one line, with no spaces outside the strings."""
 
   private val caseWords =
     """You are given a task, some words of it, and cases of numbers. Of each case say whether THE WORDS are true in it:
@@ -273,6 +271,15 @@ smallest value: the example that reaches it, and why nothing is better."""
       s"YOUR DRAFT (nobody checked it, it may be wrong; take its steps one by one, and leave it where the judge " +
         s"shows it wrong)\n${d.takeRight(4000)}\n\n"
 
+  val taskShape: Ty = Ty.Record(List(
+    "unknowns" -> Ty.Many(Ty.Record(List(
+      "name" -> Ty.Text,
+      "meaning" -> Ty.Text,
+      "kind" -> Ty.Enum(List("integer", "real"))
+    ))),
+    "givens" -> Ty.Many(Ty.Record(List("quote" -> Ty.Text, "says" -> Ty.Text))),
+    "ask" -> Ty.Record(List("kind" -> Ty.Enum(List("find", "prove", "decide", "max", "min")), "says" -> Ty.Text))
+  ))
   val moveShape: Ty = Ty.Record(List(
     "why" -> Ty.Text,
     "do" -> Ty.Enum(List("claim", "cases", "suppose", "conclude", "try", "drop", "answer")),
@@ -290,11 +297,7 @@ smallest value: the example that reaches it, and why nothing is better."""
     // an empty statement: the quote's condition is in another one
     val givens = l("givens").map(g => Given(s(g, "quote"), s(g, "says")))
       .filterNot(_.says.matches("(?i)\\(?(empty|none)?\\)?"))
-    val unknowns = l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") match
-      case "integer" => true
-      case "real" => false
-      case k => sys.error(s"the kind of an unknown is integer or real, not \"$k\"")
-    ))
+    val unknowns = l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer"))
     val asks = unknowns.map(_.name).flatMap(n => List(n, s"start($n)", s"now($n)"))
     // a quantity asked for that has no name, "find now(b) + now(j)", is given one
     val sum = says.stripPrefix("find ").trim
@@ -313,8 +316,7 @@ smallest value: the example that reaches it, and why nothing is better."""
         case "prove" => Ask.Prove(any)
         case "decide" => Ask.Decide(any)
         case "max" => Ask.Max(expression(says))
-        case "min" => Ask.Min(expression(says))
-        case k => sys.error(s"\"ask\" is find, prove, decide, max or min, not \"$k\"")
+        case _ => Ask.Min(expression(says))
     ))
     made.copy(unknowns = Reading.whole(made.unknowns, made.givens))
 
