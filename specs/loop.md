@@ -213,6 +213,11 @@ A grammar fixes the order of the fields, so the WORKING comes first (`reason` be
 `holds`): with the answer first, the model had to answer before it reasoned, and it wrote junk into the answer and the
 working after it (loop39g: trace-L2 answered ":reason"). A text may carry escapes (`\"`), so the working can quote.
 
+AN EXAMPLE OF THE FORM IN A PROMPT IS WRITTEN AS THE GRAMMAR WRITES IT: compact, no space after `:` or `,`. A model
+follows the example; shown `"unknowns": [{"name": ...` and held to a grammar with no spaces, it gave an empty list in 15
+of 18 readings, and in none with the same example written compact (2026-12-28). White space allowed after `[` was tried
+and was no cure (17 of 36).
+
 A gateway that knows no `schema` ignores it and the strict reading stays the check (`LOOP_GRAMMAR=0`: asked with none).
 
 ### 3.7 Onto okay-simple's shapes (the plan; step 1 done)

@@ -72,8 +72,8 @@ object Calculator:
     "calculator and its task: one question, complete in itself, with every value and condition it needs copied from " +
     "the message as written there. The same calculator may come twice. A part that needs the result of another, an " +
     "explanation, advice or a change of code is not listed: it is done later. Never write a result. Reply with JSON " +
-    "only: {\"first\": {\"calculator\": \"subnet\", \"task\": \"...\"}, \"others\": [{\"calculator\": ..., " +
-    "\"task\": ...}]}; one part leaves others empty."
+    "only: {\"first\":{\"calculator\":\"subnet\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
+    "\"task\":\"...\"}]}; one part leaves others empty."
   def listed(names: List[String]): Ty =
     val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
     Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))
