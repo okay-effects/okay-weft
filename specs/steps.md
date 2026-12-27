@@ -313,7 +313,7 @@ three tasks of the same family, very like the example the prompt had then (anoth
 after a change (asked about); two readings that differ on the way and give the same answer (they agree now: each is
 proved). The model's own steps took minutes in these and found nothing: 8 at most now, none in the gateway.
 
-**Empty readings: not the grammar, the new lines.** Most of what was not read had an empty list of unknowns. The first
+**Empty readings: not the grammar, the example in the prompt.** Most of what was not read had an empty list of unknowns. The first
 reading alone, no second try, 36 tasks (GSM8K seed 5), temperature 0, the JSON's form told in words in all four:
 
 | | right | wrong | none | empty | tokens, mean |
@@ -323,10 +323,12 @@ reading alone, no second try, 36 tasks (GSM8K seed 5), temperature 0, the JSON's
 | no grammar | 23 | 1 | 12 | 0 | 278 |
 | no grammar, and told of the one line | 23 | 1 | 12 | 0 | 197 |
 
-The last three do not differ by more than chance; the first does. The likely reason, not checked: the model is about to
-write a new line after "[", the grammar has none, and "]" comes next. A first comparison had concluded that the
-grammar itself was to blame: it had changed two things at once (the grammar dropped, the form told in words). Kept: the
-grammar, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
+The last three do not differ by more than chance; the first does. Two explanations were wrong before the right one was
+found (by the session that keeps the gateway, 2026-12-28): that the grammar is to blame (that comparison had changed two
+things at once), and that the model wants a new line the grammar has not (let to write one, it left 17 lists empty). It
+is the EXAMPLE of the form in the prompt, written with spaces between its parts, which the grammar has not: of 18 tasks
+15 lists were empty, and with the same example written without spaces none. Kept: the grammar, the example without
+spaces, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
 30") is read twice alike with Jan's age of today: two readings of one model share such a slip, and nothing here sees it.
 
 ### What did not help, and what is left
