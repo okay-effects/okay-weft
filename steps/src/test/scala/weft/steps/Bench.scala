@@ -2,7 +2,6 @@ package weft.steps
 
 import java.util.concurrent.atomic.AtomicInteger
 import okay.effects.json.Json
-import weft.graph.loop.Ty
 
 /** A MEASURE, not a test: prose tasks made for this file, the answer of each by brute force here, never shown to the
  * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from
@@ -312,53 +311,6 @@ object Bench:
           s"${w.holds}, the words ${s.fold("unknown")(_.toString)}"))
     println(f"--- ${c.name}: ${(System.nanoTime() - t0) / 1e9}%.0f s, ${tokens.get - before} tokens")
 
-  /** THE FORMS a reading can be asked for in, compared by the first reading alone. grammar: as the solver asks;
-   * first: a list as its first item and the rest, so it cannot be empty; free: no grammar, the form told in words */
-  private def form(way: String, tokens: AtomicInteger): (String, String, Ty, Double) => String = way match
-    case "free" => (system, user, _, _) =>
-        val said = Main.send(url, name, tokens)(
-          system + "\n\nReply with JSON alone, in this form:\n{\"unknowns\": [{\"name\": \"p\", \"meaning\": \"...\", " +
-            "\"kind\": \"integer\"}], \"givens\": [{\"quote\": \"...\", \"says\": \"p = 7\"}], " +
-            "\"ask\": {\"kind\": \"find\", \"says\": \"p\"}}",
-          user,
-          2500
-        )
-        said.slice(said.indexOf('{').max(0), said.lastIndexOf('}') + 1)
-    case "first" => (system, user, shape, free) =>
-        val Ty.Record(fs) = shape: @unchecked
-        val asked = Ty.Record(fs.map {
-          case (k, Ty.Many(t)) => k -> Ty.Record(List("first" -> t, "more" -> Ty.Many(t)))
-          case f => f
-        })
-        Json.fromText(Main.chat(url, name, tokens)(system, user, asked, free)) match
-          case Json.Obj(gs) => Json.obj(gs.toList.map {
-              case (k, o) if fs.toMap.get(k).exists(_.isInstanceOf[Ty.Many]) =>
-                k -> Json.Arr(o.field("first").toVector ++
-                  o.field("more").collect { case Json.Arr(xs) => xs }.getOrElse(Vector.empty))
-              case f => f
-            }*).render
-          case _ => ""
-    case _ => Main.chat(url, name, tokens)
-  private def firsts(c: Case, way: String): Unit =
-    val tokens = AtomicInteger(0)
-    val t0 = System.nanoTime()
-    // short-…: the words on what changes left out
-    val by = form(way.stripPrefix("short-"), tokens)
-    def words(s: String) =
-      if way.startsWith("short-") then s.replaceAll("(?s)- WHAT CHANGES.*?(?=STATEMENTS)", "") else s
-    val read = scala.util.Try(Model((s, u, t, f) => by(words(s), u, t, f), println).first(c.text, 1)).toEither.left.map(_.toString).flatten
-    val ms = (System.nanoTime() - t0) / 1e9
-    val got = read.flatMap(t =>
-      println(Model.show(t))
-      scala.util.Try(Steps.of(t).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).map(given_(_, t.ask)))
-        .toEither.left.map(_.toString).flatten)
-    val verdict = got match
-      case Right(Some(x)) if x == c.answers().toSet => "RIGHT"
-      case Right(Some(x)) => s"WRONG: $x, not ${c.answers()}"
-      case Right(None) => "NO ANSWER: read, not solved"
-      case Left(w) => s"NO ANSWER: $w"
-    println(f"--- ${c.name}: ${verdict.replace('\n', ' ')}  $ms%.0f s, ${tokens.get} tokens")
-
   def main(args: Array[String]): Unit =
     val alone = args.contains("plain")
     // reason: with a seed, tasks of `Reasoned`; harder: of `Harder`
@@ -387,7 +339,6 @@ object Bench:
       println(s"=== ${c.name}\n${c.text}")
       if args.contains("list") then println(want)
       else if args.contains("worlds") then worlds(c)
-      else if set("form").isDefined then firsts(c, set("form").get)
       else
         val got: Either[String, Option[Set[List[Int]]]] =
           try
