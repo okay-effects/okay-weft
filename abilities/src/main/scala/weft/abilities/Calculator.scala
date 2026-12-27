@@ -30,7 +30,7 @@ object Calculator:
     of("counting", "how many sequences over a range meet given conditions"),
     of("grid-paths", "how many paths cross a given grid with blocked cells"),
     of("scheduling", "the shortest time for given jobs with durations and order on given workers"),
-    of("loan", "what is still owed on a loan with given sum, rate and monthly payment"),
+    of("loan", "the monthly payment of a loan with given sum, rate and months, or what is still owed on it"),
     // each by its own name: seven behind one word, "business", were passed over for "arithmetic" (15 tasks of 21)
     of("npv", "net present value of an outlay and yearly returns at a given discount rate"),
     of("real-value", "what a deposit is worth after inflation, or its real rate"),

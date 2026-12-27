@@ -198,9 +198,12 @@ object Solve:
   // ---- loan ---------------------------------------------------------------------------------------------------------
 
   private def loan(l: Loan): Either[String, Solution] =
-    // this solver gives a balance: a question about anything else (a net present value, a real value) is another class
+    // this solver gives a balance, or the equal monthly payment that ends the loan: a question about anything else (a
+    // net present value, a real value) is another class
     val low = l.ask.what.toLowerCase
-    if !raw"\b(balance|owe|owed|outstanding|remaining|debt|left)\b".r.findFirstIn(low).isDefined then
+    val balance = raw"\b(balance|owe|owed|outstanding|remaining|debt|left)\b".r.findFirstIn(low).nonEmpty
+    if !balance && raw"\b(payments?|instal?lments?|pay)\b".r.findFirstIn(low).nonEmpty then return payment(l)
+    if !balance then
       return left(s"the question '${l.ask.what}' is not the balance of a loan: this class does not answer it")
     var bal = l.principal.quantity.value.toBigDecimal
     val pay = l.monthlyPayment.quantity.value.toBigDecimal
@@ -212,6 +215,22 @@ object Solve:
       bal -= pay
       l.oneOffs.filter(o => o.month == m && o.afterRegular).foreach(o => bal -= o.amount.quantity.value.toBigDecimal)
     Right(Solution(Val.dec(bal.setScale(2, BigDecimal.RoundingMode.HALF_UP)), facts))
+
+  /** the equal payment at the end of each month that pays a loan off in its months: P r / (1 - (1 + r)^-n) */
+  private def payment(l: Loan): Either[String, Solution] =
+    if l.monthlyPayment.quantity.value.toBigDecimal != 0 then left("the monthly payment is asked and given at once")
+    else if l.rates.map(_.annualRate).distinct.size != 1 || l.oneOffs.nonEmpty then
+      left("an equal monthly payment is computed for one rate and no extra payments")
+    else
+      val sum = l.principal.quantity.value.toBigDecimal
+      val rate = BigDecimal(l.rates.head.annualRate) / 12
+      val each =
+        if rate == 0 then sum / l.months
+        else { val grown = (1 + rate).pow(l.months); sum * rate * grown / (grown - 1) }
+      def cents(x: BigDecimal) = x.setScale(2, BigDecimal.RoundingMode.HALF_UP)
+      Right(Solution(Val.dec(cents(each)), List(s"equal payments at the end of each of ${l.months} months, interest " +
+        s"each month = balance * annualRate / 12: ${cents(each)} a month, ${cents(each * l.months)} in all, " +
+        s"${cents(each * l.months - sum)} of it interest")))
 
   // ---- reaction (limiting reagent) ----------------------------------------------------------------------------------
 
@@ -336,6 +355,11 @@ object Solve:
 
   // ---- IPv4 subnet --------------------------------------------------------------------------------------------------
 
+  /** how many hosts there are: the prefix alone says it */
+  private[loop] def sizeOnly(s: Subnet): Boolean =
+    val low = s.ask.what.toLowerCase
+    s.ask.kind == AskKind.Count || low.contains("how many") || low.contains("number of")
+
   private def subnet(s: Subnet): Either[String, Solution] =
     if s.prefix < 0 || s.prefix > 32 then return left(s"/${s.prefix} is not a prefix length")
     val mask = Ip4.mask(s.prefix)
@@ -344,9 +368,10 @@ object Solve:
     val facts = List(s"mask ${Ip4.show(mask)}, network ${Ip4.show(network)}, broadcast ${Ip4.show(broadcast)}, " +
       s"$hosts usable host(s)")
     val low = s.ask.what.toLowerCase
+    // no address asked for: none is told, the one held may be no one's (`Validate`, a task of a prefix alone)
+    if sizeOnly(s) then return Right(Solution(Val.int(hosts), List(s"mask ${Ip4.show(mask)}, $hosts usable host(s)")))
     val answer: Option[Val] =
-      if s.ask.kind == AskKind.Count || low.contains("how many") || low.contains("number of") then Some(Val.int(hosts))
-      else if low.contains("broadcast") then Some(Val.VIp(broadcast))
+      if low.contains("broadcast") then Some(Val.VIp(broadcast))
       else if low.contains("mask") then Some(Val.VIp(mask))
       else if low.contains("first") then Some(Val.VIp(network + 1))
       else if low.contains("last") then Some(Val.VIp(broadcast - 1))

@@ -227,7 +227,12 @@ object Validate:
     val heldOpaque = heldScans.flatMap(_._2.opaque).toSet ++ unusedScans.flatMap(_.opaque)
     val opaqueMissing = (proseScan.opaque -- heldOpaque).toList.sorted.map(k =>
       Issue(Incomplete, "prose", s"the prose states ${k.dropWhile(_ != ':').drop(1)}, the model neither holds it nor lists it as unused"))
-    val opaqueInvented = heldScans.flatMap((m, sc) => (sc.opaque -- proseScan.opaque).map(k =>
+    // "how many hosts fit in a /28?": any address will do, and the solution tells none
+    val anywhere = p match
+      case s: Subnet => Solve.sizeOnly(s) && !proseScan.opaque.exists(_.startsWith("ip:"))
+      case _ => false
+    val opaqueInvented = heldScans.filterNot((m, _) => anywhere && m.path == "address").flatMap((m, sc) =>
+      (sc.opaque -- proseScan.opaque).map(k =>
       Issue(Incomplete, m.path, s"the model holds ${k.dropWhile(_ != ':').drop(1)}, the prose never states it")))
     val names = p.mentions.filter(_.kind == MentionKind.Name).filterNot(m => lower.contains(m.text.toLowerCase))
       // hydrogen told by its word, held as H2

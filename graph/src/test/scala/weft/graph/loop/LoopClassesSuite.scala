@@ -41,6 +41,38 @@ class LoopClassesSuite extends munit.FunSuite:
     assertEquals(subnet("10.254.210.216", 26), Right("10.254.210.255"))
     assertEquals(subnet("10.86.77.234", 22), Right("10.86.79.255"))
 
+  test("subnet: how many hosts a prefix has needs no address, and none is told"):
+    def hosts(prose: String, address: String, what: String = "How many hosts fit in a /28", kind: String = "Count") =
+      val json = s"""{"class":"subnet","address":"$address","prefix":28,"ask":{"what":"$what",""" +
+        s""""kind":{"t":"$kind"}},"unused":[]}"""
+      val p = ModelJson.decode(json).fold(e => fail(e), identity)
+      Validate.check(p, prose) match
+        case Nil => Solve(p).map(s => s.answer.toString -> s.facts.mkString)
+        case is => Left(is.mkString("; "))
+    val free = hosts("How many hosts fit in a /28?", "0.0.0.0")
+    assertEquals(free, Right("14" -> "mask 255.255.255.240, 14 usable host(s)"))
+    // an address the task does state is still held as stated
+    assert(hosts("How many hosts fit in 10.1.2.0/28?", "10.1.3.0").isLeft)
+    assertEquals(hosts("How many hosts fit in 10.1.2.0/28?", "10.1.2.0").map(_._1), Right("14"))
+    assert(run("What is the broadcast address of a /28?", """{"class":"subnet","address":"10.0.0.0","prefix":28,""" +
+      """"ask":{"what":"the broadcast address","kind":{"t":"Choice","options":[]}},"unused":[]}""").isLeft)
+
+  test("loan: the equal monthly payment, when it is what is asked"):
+    def loan(rate: String, pay: String, what: String, oneOffs: String = "") =
+      run(s"A loan of 12000 at ${(BigDecimal(rate) * 100).bigDecimal.stripTrailingZeros.toPlainString}% a year for " +
+        "24 months, 100 extra after month 3. " + (if pay == "0" then "" else s"I pay $pay a month. ") + "What is it?",
+        s"""{"class":"loan","principal":"12000","rates":[{"fromMonth":1,"annualRate":$rate}],""" +
+          s""""monthlyPayment":"$pay","oneOffs":[$oneOffs],"months":24,"ask":{"what":"$what","kind":{"t":"Quantity","unit":"money",""" +
+          """"relTolerance":0}},"unused":[{"text":"100 extra after month 3","why":"asked about apart from it"}]}""")
+    assertEquals(loan("0.06", "0", "monthly payment"), Right("531.85"))
+    assertEquals(loan("0", "0", "What do I pay a month?"), Right("500"))
+    // the payment found leaves nothing owed but the cents it was rounded by
+    val Right(left) = loan("0.06", "531.85", "the balance left at the end"): @unchecked
+    assert(BigDecimal(left).abs < 1, left)
+    assert(loan("0.06", "531.85", "monthly payment").isLeft)
+    assert(loan("0.06", "0", "monthly payment", """{"month":3,"amount":"100","afterRegular":true}""").isLeft)
+    assert(loan("0.06", "0", "net present value").isLeft)
+
   test("modpow: the three benchmark powers"):
     def mod(b: Int, e: Int, m: Int) = run(s"What is $b^$e mod $m ? Answer with the number only.",
       s"""{"class":"mod-pow","base":$b,"exponent":$e,"modulus":$m,"ask":{"what":"the remainder",""" +
