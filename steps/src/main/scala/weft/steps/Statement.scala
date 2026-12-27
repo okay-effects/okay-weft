@@ -249,7 +249,7 @@ final class Statement(val names: List[String], val sort: Sort):
         .reduceRight(And(_, _))
 
     private def comparison(): Formula =
-      val beside = i > 0 && ts(i - 1) == "<->"
+      val before = if i > 0 then ts(i - 1) else ""
       val first = sum()
       if skip("|") then
         val m = mod(sum(), first)
@@ -280,8 +280,14 @@ final class Statement(val names: List[String], val sort: Sort):
           case ">" => Lt(b, a)
           case _ => Le(b, a))
         left = right
-      // "a <-> (s >= 1)" of an a that is 0 or 1
-      if all.isEmpty && (peek == "<->" || beside) then
+      // "a <-> (s >= 1)", "c -> d = 0", "not c" of an a and a c that are 0 or 1. Not beside "and" or "or": who writes
+      // "a and b >= 3" may mean both
+      def alone = before match
+        case "<->" => true
+        case "->" => after(peek) && peek != "and" && peek != "or"
+        case "not" => after(peek)
+        case _ => false
+      if all.isEmpty && (peek == "<->" || peek == "->" || alone) then
         first match
           case E(v: V, d) if d == 1 && variables.contains(v) => return Eq(v, lit(1))
           case _ => ()
