@@ -171,7 +171,8 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty =>
-        note(if program then s"${by.name}: a program" else s"${by.name} refused")
+        note(if program then s"${by.name}: a program"
+          else s"${by.name} refused: ${no.why.linesIterator.nextOption().getOrElse("").take(160)}")
         Programs.written(task.text, models.write)
           .map(p => if program then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
