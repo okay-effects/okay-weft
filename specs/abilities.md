@@ -39,8 +39,9 @@ configures nothing. A tool offered to a client is subject to the client's prompt
 `loop_solve` on 0 of 13 tasks, an agent told to on 13 of 13 (okay-orchestra RESULTS, "agent-door2", "agent-solve"). The
 gateway sees every turn, writes the prompt the model reads, and controls each token.
 
-Not shown yet: that ordinary coding work does not suffer, that a computed part helps, that this is better than the same
-tools over plain MCP (§7).
+Not shown yet: that ordinary coding work does not suffer beyond three tasks and in time to the first token, that a
+computed part helps, that this is better than the same tools over plain MCP (§7). Shown: the 13 L2 tasks in the four
+agents, nothing configured (§7).
 
 ## 2. An ability
 
@@ -342,6 +343,13 @@ model stays for comparison. Then, against the bare model and against composite:
 1. the 13 L2 tasks in opencode's default agent, okay-agent, Claude Code and codex: 12 or more right in each, with how
    often the model called by itself. If it does not call, the router of §3 calls for it;
 2. coding tasks in the same agents: no worse than the bare model, in result and in time to first token;
+
+   Items 1 and 2 measured 2026-12-27 (okay-orchestra RESULTS "abilities"): each agent pointed at Qwen4 on the stable
+   gateway, nothing else configured — 12/13 right in each of the four, the 13th a task whose facts allow two answers
+   and that the abilities refused as such; median 2.2–6.7 s a task. codex needed the gateway's Responses API and
+   `Abled.asked` to skip its `<environment_context>` message (okay-llm 4a92ad5, 450362f). Coding with computed
+   content (a file of Fibonacci numbers, of primes, of squares) made right in Claude Code, opencode and codex; time to
+   first token against the bare model not measured yet.
 3. an ability taught in one agent answers in another, under another local model;
 4. questions no ability covers: `cannot`, not an answer.
 5. the same questions with symdex over plain MCP and with symdex brought in as an ability (§5): right answers, time,
