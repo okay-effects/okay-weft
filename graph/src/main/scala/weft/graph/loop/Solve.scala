@@ -649,7 +649,7 @@ object Solve:
     val top = h0 + vy * vy / (2 * g)
     val flight = (vy + Math.sqrt(vy * vy + 2 * g * h0)) / g
     val range = vx * flight
-    val facts = List(f"vx = $vx%.6g m/s, vy = $vy%.6g m/s",
+    val facts = List(s"with g = ${p.gravity.text} and no air", f"vx = $vx%.6g m/s, vy = $vy%.6g m/s",
       f"highest point $top%.6g m above the ground (launch at $h0 m)", f"lands after $flight%.6g s, $range%.6g m away")
     val low = p.ask.what.toLowerCase
     val x =

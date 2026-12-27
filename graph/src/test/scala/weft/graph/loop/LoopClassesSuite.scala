@@ -100,6 +100,17 @@ class LoopClassesSuite extends munit.FunSuite:
     close(throwIt(30, 60, 20, "horizontal distance travelled until it hits the ground", "horizontal distance"),
       89.68172821052282)
 
+  test("projectile: the Earth's gravity need not be stated; another place's, or any other value, must be"):
+    def throwIt(prose: String, g: String) = run(prose, """{"class":"projectile","speed":"20 m/s","angleDegrees":60,""" +
+      s""""height":"10 m","gravity":"$g",""" + askQ("maximum height above the ground", "m") + "}")
+    val thrown = "A ball is thrown at 20 m/s at 60 degrees from a height of 10 m. How high does it get?"
+    close(throwIt(thrown, "9.81 m/s^2"), 25.290519877675838)
+    close(throwIt(thrown, "9.8 m/s^2"), 25.306122448979593)
+    assert(throwIt(thrown, "1.62 m/s^2").isLeft)
+    assert(throwIt(thrown + " It is on the Moon.", "9.81 m/s^2").isLeft)
+    assert(throwIt("На Луне: " + thrown, "9.81 m/s^2").isLeft)
+    assert(throwIt(thrown + " Gravity there is weaker.", "9.81 m/s^2").isLeft)
+
   test("memory hierarchy: the average access time of the three benchmark hierarchies, in ns"):
     val prose3 = "A memory hierarchy: L1 (hit 0.9500, 1 ns), L2 (hit 0.6000, 12 ns), L3 (hit 0.9000, 30 ns), memory " +
       "(80 " +

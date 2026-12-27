@@ -61,6 +61,19 @@ object Validate:
 
   private def shown(b: BigDecimal): String = b.bigDecimal.toPlainString   // 10000, not 1E+4
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
+  /** A BODY THROWN, NOTHING SAID OF GRAVITY: the Earth's is meant, no asker writes it (each such task was refused after
+   * three tries). Any word of gravity or of another place, and it must be stated as ever; the solution says what g
+   * was taken */
+  private val elsewhere = raw"gravit|\bg\s*=|acceler|planet|orbit|asteroid|space|moon|lunar|mars|martian|venus|jupiter|" +
+    "saturn|uranus|neptune|pluto|mercury|гравит|тяготен|тяжест|ускорен|планет|орбит|космос|лун|місяц|марс|венер|юпитер|юпітер|" +
+    "сатурн|grawit|przyspiesz|ciążen|księżyc|wenus|jowisz"
+  private val away = elsewhere.r
+  private def earths(p: Problem, m: Mention, prose: String): Boolean = p match
+    case t: Projectile if m.path == "gravity" => Set("9.8 m/s^2", "9.81 m/s^2", "9.80665 m/s^2").flatMap(Q.parse)
+      .exists(g => g.dim == t.gravity.dim && g.quantity.value == t.gravity.quantity.value) &&
+      away.findFirstIn(prose).isEmpty
+    case _ => false
+
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
 
   def check(p: Problem, prose: String): List[Issue] = typed(p) ++ complete(p, prose) ++ consistent(p) ++
@@ -205,7 +218,7 @@ object Validate:
           val years = norm(n / 12); small(years) || inProse(years) || inWords(years) } ||
         balances && m.path.endsWith(".coefficient") || digits && m.path == "modulus" ||
         m.path.endsWith(".molarMass") && plenty(m.path.stripSuffix(".molarMass")) ||
-        m.path == "parents" || m.path == "neighbours" ||
+        m.path == "parents" || m.path == "neighbours" || earths(p, m, lower) ||
         // a list's length is counted, not stated; "both" says two
         m.path.endsWith(".size") || (n == 2 && raw"\bboth\b".r.findFirstIn(lower).nonEmpty) ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
