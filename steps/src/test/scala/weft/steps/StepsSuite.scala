@@ -711,6 +711,29 @@ class StepsSuite extends munit.FunSuite:
       case Right(Outcome.Determined(Answer.Values(_, es, _, _))) => assert(es.length == 1 && es.head.endsWith("c_after2 = 19"), es)
       case o => fail(o.toString)
 
+  test("small things a reading was lost for: 9,300, a question that is a sum, an empty reply, a <-> q"):
+    val hike = Task("She will hike 9,300 miles.", ints("t"), List(Given("hike 9,300 miles", "t = 9300")),
+      Ask.Find(List("t")))
+    assertEquals(Reading.faults(hike) ++ Reading.doubts(hike), Nil)
+    val names = """{"name": "b", "meaning": "", "kind": "integer"}, {"name": "j", "meaning": "", "kind": "integer"}"""
+    val empty = """{"unknowns": [], "givens": [], "ask": {"kind": "find", "says": "b"}}"""
+    val sum = s"""{"unknowns": [$names], "givens": [{"quote": "12 birds", "says": "b = 12"},
+      {"quote": "4 left", "says": "b := b - 4"}, {"quote": "20 came", "says": "j = 20"}],
+      "ask": {"kind": "find", "says": "now(b) + now(j)"}}"""
+    val replies = Iterator(empty, sum, sum)
+    val asked = scala.collection.mutable.ListBuffer.empty[(String, Double)]
+    val t = Model((_, u, _, free) => { asked += u -> free; replies.next() })
+      .read("There were 12 birds, 4 left, 20 came. How many are there?").fold(sys.error, identity)
+    assertEquals(asked.map(_._2).toList, List(0.0, 0.7, 0.0))
+    assert(!asked(1)._1.contains("[]"), asked(1)._1)
+    Steps.of(t).map(_.solve(_ => (Move.Drop, ""), 1, plain = true)).map(_.outcome) match
+      case Right(Outcome.Determined(Answer.Values(says, _, _, _))) => assertEquals(says, s"${Changes.asked} = 28")
+      case o => fail(o.toString)
+    val st = Statement(List("a", "s"), Sort.Int)
+    assertEquals(st.read("a <-> (s >= 1)"), st.read("a = 1 <-> s >= 1"))
+    assertEquals(st.read("(s >= 1) <-> a"), st.read("s >= 1 <-> a = 1"))
+    assert(st.read("a and s = 1").isLeft)
+
   test("groups that overlap: possible just when somebody can be put into them so"):
     val names = List("p", "q", "r", "one", "two", "three")
     val st = Statement(names, Sort.Int)

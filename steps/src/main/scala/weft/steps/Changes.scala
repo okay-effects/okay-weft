@@ -11,7 +11,9 @@ object Changes:
 
   private val made = raw"(.+)_after(\d+)".r
   /** an unknown made here */
-  def is(name: String): Boolean = made.matches(name)
+  def is(name: String): Boolean = made.matches(name) || name == asked
+  /** what is asked, where the question is a sum and not a name */
+  val asked = "what_is_asked"
   private def after(name: String, k: Int): String = if k == 0 then name else s"${name}_after$k"
 
   private val word = raw"[A-Za-z_][A-Za-z_0-9]*"
@@ -70,7 +72,7 @@ object Changes:
     val givens = t.givens.map(spoken)
     def asked(s: String): String =
       val bare = raw"\b(?:start|now)\s*\([^()]*\)".r.replaceAllIn(s, "")
-      raw"(?<![A-Za-z_0-9])$word".r.findAllIn(bare).find(times(_) > 0).foreach(v =>
+      raw"(?<![A-Za-z_0-9])$word".r.findAllIn(bare).find(v => times(v) > 0).foreach(v =>
         fail(s"$v changes in the task: is start($v) asked, what it was before, or now($v), what it is at the end?"))
       written(s, times)
     val ask = t.ask match

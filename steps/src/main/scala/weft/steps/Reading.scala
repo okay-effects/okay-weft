@@ -13,6 +13,9 @@ object Reading:
 
   private def plain(s: String): String = s.toLowerCase.replaceAll(raw"[^\p{L}\p{N}]+", " ").trim
   private val number = raw"\d+(?:[.,]\d+)?".r
+  /** 9,300 is 9300 */
+  private def figures(s: String): String =
+    raw"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])".r.replaceAllIn(s, _.matched.replace(",", ""))
 
   /** what is wrong with a reading by itself, each in words for the one who made it */
   def faults(t: Task): List[String] = unquoted(t) ++ unread(t)
@@ -31,14 +34,14 @@ object Reading:
       case Ask.Prove(s) => s
       case Ask.Decide(s) => s
       case Ask.Max(s) => s
-      case Ask.Min(s) => s)).flatMap(number.findAllIn(_)).toSet
-    val out = number.findAllIn(t.text).toList.distinct.filterNot(used)
+      case Ask.Min(s) => s)).flatMap(s => number.findAllIn(figures(s))).toSet
+    val out = number.findAllIn(figures(t.text)).toList.distinct.filterNot(used)
     val unused = Option.when(out.nonEmpty)(s"the text's number(s) ${out.mkString(", ")} are in no condition")
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
     form.toList ++ unused
 
   /** ("1 times the square" is the square: no number is lost) */
-  private def numbers(s: String): Set[String] = number.findAllIn(s.replaceAll(raw"\b1 times\b", "")).toSet
+  private def numbers(s: String): Set[String] = number.findAllIn(figures(s).replaceAll(raw"\b1 times\b", "")).toSet
 
   /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read
    * as 40 of both */

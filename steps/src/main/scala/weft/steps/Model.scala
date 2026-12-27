@@ -45,7 +45,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
 
   private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
     def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
-      val reply = ask(system, user + said, taskShape, 0)
+      val reply = ask(system, user + said, taskShape, if said == Model.nothing then 0.7 else 0)
       val made =
         scala.util.Try(make(Json.fromText(reply))).toEither.left.map {
           case e: Changes.Unclear => e.getMessage
@@ -66,6 +66,8 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       else
         log(s"reading refused: ${wrong.mkString("; ")}")
         if n <= 1 then Left(s"the task could not be read: ${wrong.mkString("; ")}")
+        // shown its own empty lists it writes them again: asked anew, not as likely as before
+        else if made.exists(t => t.unknowns.isEmpty || t.givens.isEmpty) then go(n - 1, Model.nothing, doubted)
         else
           go(
             n - 1,
@@ -175,13 +177,16 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     (move, s("why"))
 
 object Model:
+  private val nothing = "\n\nStart with the list of the unknowns: it cannot be empty, and neither can the conditions."
+
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
 (x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...), abs(a - b). Say in these words what they are for: between(b, a, c) (b is
 between a and c; "not between": not between(b, a, c)), distinct(a, b, c), exactly 2 of (p, q, r), at least 1 of (p, q),
-at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q);
+at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q; of an
+unknown that is 0 or 1, a <-> q says a = 1 exactly when q);
 groups(p, q, r; one, two, three) (groups of p, q and r members that may
 overlap; one, two, three: how many are in exactly 1, 2, 3 of them: "12 sing, 9 dance and 7 act; how many do exactly
 two?" is groups(12, 9, 7; one, two, three), find two). No division by an unknown (multiply it
@@ -286,11 +291,18 @@ smallest value: the example that reaches it, and why nothing is better."""
       .filterNot(_.says.matches("(?i)\\(?(empty|none)?\\)?"))
     val unknowns = l("unknowns").map(u => Unknown(s(u, "name"), s(u, "meaning"), s(u, "kind") == "integer"))
     val asks = unknowns.map(_.name).flatMap(n => List(n, s"start($n)", s"now($n)"))
+    // a quantity asked for that has no name, "find now(b) + now(j)", is given one
+    val sum = says.stripPrefix("find ").trim
+    val unnamed = (s(a, "kind") == "find" || says.startsWith("find ")) && sum.exists("+-*/".contains(_)) &&
+      !sum.exists("=,;".contains(_)) && !unknowns.exists(_.name == Changes.asked)
+    val whole = !sum.contains("/") && unknowns.forall(_.integer)
+    val last = text.trim.split("(?<=[.?!])\\s+").last
     val made = Changes.told(Task(
       text,
-      unknowns,
-      givens,
+      if unnamed then unknowns :+ Unknown(Changes.asked, "what is asked", whole) else unknowns,
+      if unnamed then givens :+ Given(last, s"${Changes.asked} = $sum") else givens,
       s(a, "kind") match
+        case _ if unnamed => Ask.Find(List(Changes.asked))
         // "decide: find r" is no yes-or-no question
         case k if k == "find" || says.startsWith("find ") => Ask.Find(named(says, asks))
         case "prove" => Ask.Prove(any)
