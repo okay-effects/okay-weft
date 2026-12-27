@@ -100,7 +100,8 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
               d.example.fold("")(e => s"  (${e} fits the other reading and breaks this)")
           ).mkString("\n")
           log(s"reading 2 differs:\n${show(b)}\n$differ")
-          if left <= 0 then Left(s"the task's reading is not settled:\n$differ")
+          if Reading.agree(a, b) then { log("and gives the same answer"); Right(among(a, before, asked)) }
+          else if left <= 0 then Left(s"the task's reading is not settled:\n$differ")
           else
             val c = attempt(
               readingWords,
@@ -168,7 +169,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
       case _ => s("says")
     val move = s("do") match
       case "claim" => Move.Claim(says)
-      case "cases" => Move.Cases(says.replaceAll("\\bcase\\s+(?=[(\\w])", ""))
+      case "cases" => Move.Cases(says.replaceAll("\\bcase\\s+([(\\w])", "$1"))
       case "suppose" => Move.Suppose(says)
       case "conclude" => Move.Conclude(says)
       case "try" => Move.Try(says)
@@ -304,7 +305,7 @@ smallest value: the example that reaches it, and why nothing is better."""
     val unnamed = (s(a, "kind") == "find" || says.startsWith("find ")) && sum.exists("+-*/".contains(_)) &&
       !sum.exists("=,;".contains(_)) && !unknowns.exists(_.name == Changes.asked)
     val whole = !sum.contains("/") && unknowns.forall(_.integer)
-    val last = text.trim.split("(?<=[.?!])\\s+").last
+    val last = Reading.sentences(text).last
     val made = Changes.told(Task(
       text,
       if unnamed then unknowns :+ Unknown(Changes.asked, "what is asked", whole) else unknowns,
@@ -324,19 +325,34 @@ smallest value: the example that reaches it, and why nothing is better."""
   def named(says: String, unknowns: List[String]): List[String] =
     val text = says.trim.replaceFirst("(?i)^find\\s+", "")
       .replaceFirst("(?i)^(?:the |an )?(?:unknowns? |values? of )?", "")
-    val name = unknowns.sortBy(-_.length).map(java.util.regex.Pattern.quote).mkString("(?:", "|", ")")
+    // a name at the start of `s`, and what is after it
+    def name(s: String) = unknowns.sortBy(-_.length).find(n =>
+      s.startsWith(n) && !(s.drop(n.length).headOption.exists(c => c.isLetterOrDigit || c == '_') &&
+        n.last != ')')).map(n => n -> s.drop(n.length))
     // "s, a condition s = a + b": that "a" is the article, a word follows it
-    val next = s"$name(?=\\s*(?:$$|[,.;=(:]|and\\b|where\\b|with\\b|such\\b|in\\b))"
-    val list = s"($name(?:\\s*(?:,\\s*and|,|and)\\s+$next|,$next)*)\\s*(?:$$|=(?!=)|[.;,(:]|[a-z]{2,}\\b).*".r
-    text match
-      case list(ns) if unknowns.nonEmpty => ns.split("\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+").toList
+    def next(s: String): Option[(String, String)] = joined.findPrefixMatchOf(s).flatMap(m => name(m.after.toString))
+      .filter((_, rest) => goesOn.findPrefixOf(rest).isDefined)
+    def more(s: String): (List[String], String) =
+      next(s).fold((List.empty[String], s))((n, rest) => { val (ns, end) = more(rest); (n :: ns, end) })
+    name(text).map((n, rest) => { val (ns, end) = more(rest); (n :: ns, end) }) match
+      case Some((ns, end)) if ends.findPrefixOf(end).isDefined && !end.trim.startsWith("==") => ns
       case _ => text.split("[, ]+").toList.filter(n => n.nonEmpty && n != "and")
 
-  /** "the largest s", "the expression l*w": what is measured */
-  def expression(says: String): String = says.trim.replaceFirst(
-    "(?i)^(?:the\\s+)?(?:(?:expression|largest|smallest|greatest|least|maximum|minimum|value|of|max|min)\\s+)+(?!\\()",
-    ""
-  )
+  private val joined = raw"\s*(?:,\s*and\s+|,\s*|and\s+)".r
+  private val goesOn = raw"\s*(?:$$|[,.;=(:]|(?:and|where|with|such|in)\b)".r
+  private val ends = raw"\s*(?:$$|[=.;,(:]|[a-z]{2,}\b)".r
+
+  private val measured =
+    raw"(?i)(?:the\s+)?(expression|largest|smallest|greatest|least|maximum|minimum|value|of|max|min)\s+".r
+
+  /** "the largest s", "the expression l*w": what is measured; "max (a, b)" is no word but a function */
+  @annotation.tailrec
+  def expression(says: String): String =
+    val text = says.trim
+    measured.findPrefixMatchOf(text) match
+      case Some(m) if !(m.after.toString.startsWith("(") && Set("max", "min")(m.group(1).toLowerCase)) =>
+        expression(m.after.toString)
+      case _ => text
 
   private def unknowns(t: Task) =
     t.unknowns.map(u => s"${u.name}: ${u.meaning} (${if u.integer then "integer" else "real"})").mkString("\n")

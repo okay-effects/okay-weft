@@ -17,6 +17,10 @@ object Changes:
   private def after(name: String, k: Int): String = if k == 0 then name else s"${name}_after$k"
 
   private val word = raw"[A-Za-z_][A-Za-z_0-9]*"
+  /** a number, or a name, `#` before one that is not to be touched: the c of 2c is a name, the c of a2c is not.
+   * (No look-behind anywhere in this module: Scala Native's expressions have none) */
+  private val part = raw"\d+(?:\.\d+)?|#?$word".r
+  private def isName(p: String): Boolean = p.head.isLetter || p.head == '_'
   private val change = raw"(?s)($word)\s*:=\s*(.+)".r
   private val gives = raw"(?s)moved\s*\((.+),\s*($word)\s*->\s*($word)\s*\)".r
 
@@ -33,7 +37,8 @@ object Changes:
         else if !names(v) then fail(s"'$v' is not one of the unknowns (${t.unknowns.map(_.name).mkString(", ")})")
         // the mark keeps it from being taken for the present one
         else if m.group(1) == "start" then s"#$v" else after(v, at(v)))
-      raw"(?<![A-Za-z_0-9#])$word".r.replaceAllIn(chosen, m => after(m.matched, at(m.matched))).replace("#", "")
+      part.replaceAllIn(chosen, m => if isName(m.matched) then after(m.matched, at(m.matched)) else m.matched)
+        .replace("#", "")
 
     def spoken(g: Given): Given =
       if !g.says.contains(":=") && !raw"\bmoved\s*\(".r.findFirstIn(g.says).isDefined then
@@ -43,7 +48,7 @@ object Changes:
         var changed = Set.empty[String]
         def next(v: String, by: String): String =
           if !names(v) then fail(s"'$v' changes and is not one of the unknowns")
-          val others = raw"(?<![A-Za-z_0-9])$word".r.findAllIn(by).toSet.filter(changed) - v
+          val others = part.findAllIn(by).toSet.filter(changed) - v
           if others.nonEmpty then
             fail(s"\"${g.says}\": is ${others.mkString(", ")} here what it was before or after its change? Say it in " +
               "conditions of their own, in order, or moved(amount, c -> a) where one gives to another")
@@ -72,7 +77,7 @@ object Changes:
     val givens = t.givens.map(spoken)
     def asked(s: String): String =
       val bare = raw"\b(?:start|now)\s*\([^()]*\)".r.replaceAllIn(s, "")
-      raw"(?<![A-Za-z_0-9])$word".r.findAllIn(bare).find(v => times(v) > 0).foreach(v =>
+      part.findAllIn(bare).filter(isName).find(v => times(v) > 0).foreach(v =>
         fail(s"$v changes in the task: is start($v) asked, what it was before, or now($v), what it is at the end?"))
       written(s, times)
     val ask = t.ask match

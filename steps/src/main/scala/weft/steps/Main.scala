@@ -8,7 +8,7 @@ import okay.proof.Certificate
 import weft.graph.loop.{Ty, TyJson}
 
 /** `sbt "steps/run <a task's text, or a file's name>"`: read, solved step by step, every step printed as it is judged.
- * WEFT_STEPS_URL (http://127.0.0.1:8090/v1), WEFT_STEPS_MODEL, WEFT_STEPS_BUDGET (40 steps) */
+ * WEFT_STEPS_URL (http://127.0.0.1:8090/v1), WEFT_STEPS_MODEL, WEFT_STEPS_BUDGET (8 steps) */
 object Main:
   def chat(url: String, model: String, tokens: java.util.concurrent.atomic.AtomicInteger)(
       system: String,
@@ -146,7 +146,7 @@ object Main:
       println,
       thinking(url, name, tokens)
     )
-    val budget = sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(40)
+    val budget = sys.env.get("WEFT_STEPS_BUDGET").flatMap(_.toIntOption).getOrElse(8)
     lazy val free = alone(url, name, tokens)(text)
     val r = model.read(text).flatMap(solve(_, model, budget, println, free))
     println(r.fold(why => s"NOT READ: $why", told))

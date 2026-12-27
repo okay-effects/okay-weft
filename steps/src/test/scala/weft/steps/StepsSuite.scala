@@ -711,6 +711,40 @@ class StepsSuite extends munit.FunSuite:
       case Right(Outcome.Determined(Answer.Values(_, es, _, _))) => assert(es.length == 1 && es.head.endsWith("c_after2 = 19"), es)
       case o => fail(o.toString)
 
+  test("'how many' asks for one number: conditions that allow several are asked about, with two examples"):
+    def doubted(text: String, ask: Ask, says: String*) =
+      Reading.doubts(Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("how many"))
+    val least = "There are 20 friends, 4 slices each, 8 in a pizza. How many pizzas does John need?"
+    val said = doubted(least, Ask.Find(List("n")), "8*n >= 20*4")
+    assert(said.length == 1 && said.head.contains("n = 10"), said)
+    assertEquals(doubted(least, Ask.Min("n"), "8*n >= 20*4"), Nil)
+    assertEquals(doubted(least, Ask.Find(List("n")), "8*n = 20*4"), Nil)
+    assertEquals(doubted("What can n be?", Ask.Find(List("n")), "n*n = 9"), Nil)
+
+  test("two readings that differ on the way and are each proved to give the same answer agree"):
+    def t(ask: List[String], says: String*) =
+      Task("", ints("s", "j", "k"), says.toList.map(s => Given(s, s)), Ask.Find(ask))
+    val now = t(List("j"), "s = 9", "j = 2*s - 2")
+    val steps = t(List("k"), "s = 9", "j = 2*s", "k = j - 2")
+    assert(Reading.agree(now, steps))
+    assert(!Reading.agree(now, t(List("j"), "s = 9", "j = 2*s")))
+    assert(Reading.agree(t(List("s", "j"), "s = 9", "j = 1"), t(List("j", "s"), "s = 9", "j = 1")), "by their names")
+    assert(!Reading.agree(t(List("j"), "j >= 1"), t(List("j"), "j >= 1")), "no answer is proved in either")
+    assert(!Reading.agree(t(List("j"), "j*j = 9"), t(List("j"), "j = 3")), "one gives a value more")
+
+  test("names and words beside each other: 2c is twice c, the longest name, the words before what is measured"):
+    val changed = Changes.told(Task("", ints("c", "t"), List(Given("", "c := c - 4"), Given("", "t = 2c + 3*c")),
+      Ask.Find(List("t"))))
+    assertEquals(changed.givens.last.says, "t = 2c_after1 + 3*c_after1")
+    val names = List("a", "ab", "s", "start(a)")
+    assertEquals(Model.named("find ab, a and s", names), List("ab", "a", "s"))
+    assertEquals(Model.named("s, a condition s = a + ab", names), List("s"))
+    assertEquals(Model.named("start(a), s", names), List("start(a)", "s"))
+    assertEquals(Model.named("s where s is their sum", names), List("s"))
+    assertEquals(Model.expression("the largest value of (a + s)"), "(a + s)")
+    assertEquals(Model.expression("max (a, s)"), "max (a, s)")
+    assertEquals(Model.expression("the expression max(a, s)"), "max(a, s)")
+
   test("small things a reading was lost for: 9,300, a question that is a sum, an empty reply, a <-> q"):
     val hike = Task("She will hike 9,300 miles.", ints("t"), List(Given("hike 9,300 miles", "t = 9300")),
       Ask.Find(List("t")))

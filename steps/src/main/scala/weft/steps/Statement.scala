@@ -45,8 +45,8 @@ final class Statement(val names: List[String], val sort: Sort):
     val name = names.sortBy(-_.length).map(java.util.regex.Pattern.quote).mkString(raw"\b(?:", "|", raw")\b")
     val list = s"$name(?:\\s*(?:,\\s*and|,|and)\\s+$name)*"
     val words = (s"($list)\\s+(?:is|are)\\s+(?:both\\s+|all\\s+|an?\\s+)?" +
-      raw"(positive|non-?negative|different|distinct)?\s*(integers?|whole numbers?)?(?=\s*(?:$$|[).,;]|and\b|or\b))").r
-    words.replaceAllIn(bars.replaceAllIn(text, "abs($1)"), m =>
+      raw"(positive|non-?negative|different|distinct)?\s*(integers?|whole numbers?)?(\s*(?:$$|[).,;]|and\b|or\b))").r
+    words.replaceAllIn(bars.replaceAllIn(text, "$1$2abs($3)"), m =>
       val ns = name.r.findAllIn(m.group(1)).toList
       val sign = Option(m.group(2)).toList.flatMap {
         case "positive" => ns.map(n => s"$n > 0")
@@ -55,7 +55,8 @@ final class Statement(val names: List[String], val sort: Sort):
       }
       val whole = Option(m.group(3)).toList.flatMap(_ => ns.map(n => s"$n is an integer"))
       val all = sign ++ whole
-      if all.isEmpty then java.util.regex.Matcher.quoteReplacement(m.matched) else all.mkString("(", " and ", ")")
+      if all.isEmpty then java.util.regex.Matcher.quoteReplacement(m.matched) else
+        all.mkString("(", " and ", ")") + m.group(4)
     )
 
   private def lit(n: BigInt): Term = if sort == Sort.Int then I(n) else D(BigDecimal(n))
@@ -372,7 +373,7 @@ object Statement:
   private val comparisons = Set("=", "!=", "<", "<=", ">", ">=")
 
   /** `|x - y|`: bars in a pair, the first where a number begins; `3 | n` has one */
-  private val bars = raw"(?<=^|[-+*(=<>;,]|and|or|not)\s*\|([^|=<>]+)\|".r
+  private val bars = raw"(^|[-+*(=<>;,]|and|or|not)(\s*)\|([^|=<>]+)\|".r
 
   private val token =
     raw"\s*(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z_0-9]*|<->|<=>|↔|->|=>|<=|>=|!=|<>|==|&&|\|\||[-+*/^%()=<>,;|≤≥≠·×−∧∨¬→∣])".r

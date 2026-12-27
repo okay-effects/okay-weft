@@ -13,9 +13,12 @@ object Reading:
 
   private def plain(s: String): String = s.toLowerCase.replaceAll(raw"[^\p{L}\p{N}]+", " ").trim
   private val number = raw"\d+(?:[.,]\d+)?".r
+  private val run = raw"[\d.,]*\d".r
+  private val thousands = raw"(\d{1,3}(?:,\d{3})+)(\.\d+)?".r
   /** 9,300 is 9300 */
-  private def figures(s: String): String =
-    raw"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])".r.replaceAllIn(s, _.matched.replace(",", ""))
+  private def figures(s: String): String = run.replaceAllIn(s, _.matched match
+    case thousands(n, part) => n.replace(",", "") + Option(part).getOrElse("")
+    case other => other)
 
   /** what is wrong with a reading by itself, each in words for the one who made it */
   def faults(t: Task): List[String] = unquoted(t) ++ unread(t)
@@ -53,7 +56,7 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = several(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -62,12 +65,61 @@ object Reading:
   /** "plus 1 times the square" read as `+ 1 + a^2`: a number that multiplies is added */
   private def added(t: Task): List[String] = t.givens.flatMap { g =>
     times.findAllMatchIn(g.quote).map(_.group(1)).toList.distinct.filter { k =>
-      val alone = raw"(?<![*/\d.^(]\s?|mod\s)\b$k\b(?!\s*[*/(\d.^]|\s*[a-zA-Z])"
       // on its own beside a "+", and nowhere a factor
-      s"\\+\\s*$alone|$alone\\s*\\+".r.findFirstIn(g.says).isDefined &&
+      s"\\b$k\\b".r.findAllMatchIn(g.says).exists { m =>
+        val (before, after) = (m.before.toString, m.after.toString.trim)
+        val alone = "(?:[*/\\d.^(]\\s?|mod\\s)$".r.findFirstIn(before).isEmpty &&
+          !after.headOption.exists(c => c.isLetterOrDigit || "*/(.^".contains(c))
+        alone && (before.trim.endsWith("+") || after.startsWith("+"))
+      } &&
       s"\\b$k\\s*[*(a-zA-Z]|\\*\\s*$k\\b".r.findFirstIn(g.says).isEmpty
     }.map(k => s"\"${g.quote}\" multiplies by $k (\"$k times ...\"), and \"${g.says}\" adds $k: is that what it says?")
   }
+
+  /** "HOW MANY" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can he buy"), or
+   * the least ("how many must he order"), or something the words imply is not said (a price is not 0) */
+  private def several(t: Task): List[String] = t.ask match
+    case Ask.Find(ns) if raw"(?i)\bhow (?:many|much)\b".r.findFirstIn(sentences(t.text).last).isDefined =>
+      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+      val fs = t.givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
+      val look = engines(st, t, Judge())
+      val asked = st.variables.filter(v => ns.contains(v.name))
+      val met = for
+        one <- look.fits(fs).headOption
+        // of a value that is no whole number its neighbours are not looked for
+        if asked.nonEmpty && asked.forall(one(_).whole)
+        same <- asked.map(v => st.read(s"${v.name} = ${one(v)}").toOption).reduce((x, y) =>
+          for a <- x; b <- y yield And(a, b))
+        two <- look.fits(Statement.not(same) :: fs).headOption
+      yield List(one, two).map(m => st.variables.map(v => s"${v.name} = ${m(v)}").mkString(", "))
+      met.toList.map(es => s"the text asks \"how many\", for one answer, and these conditions allow more than one " +
+        s"(${es.mkString("; or ")}): is the most that is possible meant (then ask: max), or the least that is enough " +
+        "(ask: min), or is a condition missing that the words imply (a quantity that is not 0)?")
+    case _ => Nil
+
+  def sentences(text: String): List[String] =
+    val ends = "[.?!]\\s+".r.findAllMatchIn(text.trim).map(_.end).toList
+    (0 :: ends).zip(ends :+ text.trim.length).map((a, b) => text.trim.substring(a, b).trim)
+
+  /** THE SAME ANSWER, whatever each of the two says on the way to it: proved in each to be all that is possible. Asked
+   * of the values by their names, or, where the names asked differ (one calls "what he has now" j, the other what he
+   * had before), in their order */
+  def agree(a: Task, b: Task): Boolean =
+    def values(t: Task): Option[(List[String], Set[List[String]])] = t.ask match
+      case Ask.Find(ns) => Steps.of(t.copy(others = Nil, asks = Nil)).toOption
+          .map(_.solve(_ => (Move.Drop, ""), 1, plain = true).outcome).collect {
+            case Outcome.Determined(Answer.Values(_, es, _, _)) =>
+              ns -> es.map { e =>
+                val at = e.split(", ").map(_.split(" = ")).collect { case Array(n, v) => n -> v }.toMap
+                ns.map(at.getOrElse(_, "?"))
+              }.toSet
+          }.filterNot(_._2.exists(_.contains("?")))
+      case _ => None
+    values(a).exists((ns, x) =>
+      values(b).exists { (ms, y) =>
+        val named = ns.toSet == ms.toSet
+        ns.length == ms.length && x == (if named then y.map(v => ns.map(n => v(ms.indexOf(n)))) else y)
+      })
 
   private def engines(st: Statement, t: Task, judge: Judge): Engines =
     val integers = st.variables.zip(t.unknowns).collect { case (v, u) if u.integer => v }.toSet
