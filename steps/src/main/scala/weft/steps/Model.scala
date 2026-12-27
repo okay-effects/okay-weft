@@ -184,11 +184,12 @@ object Model:
   private val language =
     """STATEMENTS are written so: x + 2*y = 12; 3*x <= 10; x != y; 1 <= x <= 9; n mod 5 = 2; 3 | n (3
 divides n); n is even; joined by "and", "or", "not", "->"; two with "->" apart:
-(x = 1 -> y = 0); (x = 0 -> y = 1). Only the unknowns' names, numbers, + - * ( ) and division by
+(x = 1 -> y >= 5); (x = 2 -> y = 0). "If there is any x, then at least 3 of y": x > 0 -> y >= 3. Only the unknowns' names, numbers, + - * ( ) and division by
 a number, max(a, b, ...), min(a, b, ...), abs(a - b). Say in these words what they are for: between(b, a, c) (b is
 between a and c; "not between": not between(b, a, c)), distinct(a, b, c), exactly 2 of (p, q, r), at least 1 of (p, q),
 at most 1 of (p, q) with statements p, q, r; p <-> q (p exactly when q; of an
-unknown that is 0 or 1, a <-> q says a = 1 exactly when q);
+unknown that is 0 or 1, a <-> q says a = 1 exactly when q; a statement that is itself "if c then not d":
+a <-> (c -> not d));
 groups(p, q, r; one, two, three) (groups of p, q and r members that may
 overlap; one, two, three: how many are in exactly 1, 2, 3 of them: "12 sing, 9 dance and 7 act; how many do exactly
 two?" is groups(12, 9, 7; one, two, three), find two). No division by an unknown (multiply it

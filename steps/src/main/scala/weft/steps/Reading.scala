@@ -1,6 +1,6 @@
 package weft.steps
 
-import okay.proof.{Fns, Formula, Sort, Term}
+import okay.proof.{Fns, Formula, Linear, Sort, Term}
 import okay.proof.Formula.*
 import okay.proof.Term.V
 
@@ -56,7 +56,7 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = several(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = several(t) ++ itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -75,6 +75,19 @@ object Reading:
       s"\\b$k\\s*[*(a-zA-Z]|\\*\\s*$k\\b".r.findFirstIn(g.says).isEmpty
     }.map(k => s"\"${g.quote}\" multiplies by $k (\"$k times ...\"), and \"${g.says}\" adds $k: is that what it says?")
   }
+
+  /** "a1 = a1 + b/2": a quantity before and after a change under one name. It says nothing of that quantity, which
+   * falls out of the equation */
+  private def itself(t: Task): List[String] =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    t.givens.filter(g => st.read(g.says).toOption.toList.flatMap(Statement.parts).exists {
+      case e @ Eq(a, b) =>
+        val both = a.free.intersect(b.free)
+        both.nonEmpty && Linear.comparison(e).exists((form, _, _) =>
+          both.exists(v => !form.coeffs.keysIterator.exists(_.free.contains(v))))
+      case _ => false
+    }).map(g => s"\"${g.says}\" has one quantity on both sides, and it falls out: is it called by one name before and " +
+      "after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
 
   /** "HOW MANY" ASKS FOR ONE NUMBER, and the conditions allow several: the most is meant ("how many can he buy"), or
    * the least ("how many must he order"), or something the words imply is not said (a price is not 0) */

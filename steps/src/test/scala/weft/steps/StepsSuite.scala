@@ -732,6 +732,23 @@ class StepsSuite extends munit.FunSuite:
     assert(!Reading.agree(t(List("j"), "j >= 1"), t(List("j"), "j >= 1")), "no answer is proved in either")
     assert(!Reading.agree(t(List("j"), "j*j = 9"), t(List("j"), "j = 3")), "one gives a value more")
 
+  test("an unknown that is 0 or 1 stands for its statement beside ->, <-> and not, never beside and, or"):
+    val st = Statement(List("a", "c", "d"), Sort.Int)
+    val said = st.read("a = 1 <-> (c = 1 -> d = 0)")
+    assert(said.isRight)
+    assertEquals(st.read("a <-> (c -> d = 0)"), said)
+    assertEquals(st.read("c -> d"), st.read("c = 1 -> d = 1"))
+    assertEquals(st.read("not c"), st.read("not c = 1"))
+    assertEquals(st.read("a <-> (c -> not d)"), st.read("a = 1 <-> (c = 1 -> not d = 1)"))
+    List("a and d >= 3", "a or d = 1", "c -> d and a = 1", "a").foreach(s => assert(st.read(s).isLeft, s))
+
+  test("a quantity that is itself and more: a change under one name is asked about"):
+    def asked(says: String) =
+      Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))
+    assertEquals(asked("b = 3 and a = a + (b/2 + 4)").length, 1)
+    assertEquals(asked("a = a + 5").length, 1)
+    assertEquals(asked("a = 2*a - 3") ++ asked("a*a = a") ++ asked("a = b + 5"), Nil)
+
   test("names and words beside each other: 2c is twice c, the longest name, the words before what is measured"):
     val changed = Changes.told(Task("", ints("c", "t"), List(Given("", "c := c - 4"), Given("", "t = 2c + 3*c")),
       Ask.Find(List("t"))))
