@@ -213,10 +213,6 @@ A grammar fixes the order of the fields, so the WORKING comes first (`reason` be
 `holds`): with the answer first, the model had to answer before it reasoned, and it wrote junk into the answer and the
 working after it (loop39g: trace-L2 answered ":reason"). A text may carry escapes (`\"`), so the working can quote.
 
-The JSON is compact, with ONE place for white space: after a list's `[` a line break with its indent, or a space, may
-come, and then an item must (`G.broken`). A model that breaks its JSON into lines means "there are items" by the break;
-refused it, 16 of 36 readings of school tasks came with an empty list, and none when the prompt asked for one line.
-
 A gateway that knows no `schema` ignores it and the strict reading stays the check (`LOOP_GRAMMAR=0`: asked with none).
 
 ### 3.7 Onto okay-simple's shapes (the plan; step 1 done)

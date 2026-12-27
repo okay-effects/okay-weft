@@ -50,19 +50,6 @@ class TyJsonSuite extends munit.FunSuite:
     assert(!accepts(either, """{"put":[{"at":"rows[1][0]","value":"x"}],"append":[],"remove":[]}"""))
     assert(!accepts(either, """{"put":[{"at":"rows[9][0]","value":3}],"append":[],"remove":[]}"""))
 
-  test("a list may break the line before its first item, and then it has one"):
-    val g = G.of(Ty.Record(List("xs" -> Ty.Many(Ty.Record(List("n" -> Ty.Int))), "ys" -> Ty.Many(Ty.Text))))
-    for t <- List("""{"xs":[],"ys":[]}""", """{"xs":[{"n":1},{"n":2}],"ys":["a"]}""",
-        "{\"xs\":[\n    {\"n\":1},{\"n\":2}],\"ys\":[ \"a\"]}") do
-      assert(accepts(g, t), t)
-      assert(scala.util.Try(Json.fromText(t)).isSuccess, t)
-    for t <- List("{\"xs\":[\n],\"ys\":[]}", "{\"xs\":[ ],\"ys\":[]}", "{\"xs\":[\n\n{\"n\":1}],\"ys\":[]}",
-        "{\"xs\":[\n" + " " * 17 + "{\"n\":1}],\"ys\":[]}", "{ \"xs\":[],\"ys\":[]}") do assert(!accepts(g, t), t)
-    // a list whose items cannot be written stays the empty one, with nothing before its end
-    val none = G.of(Ty.Many(Ty.Enum(Nil)))
-    assert(accepts(none, "[]"))
-    assertEquals(none.d('[').d('\n'), G.Fail)
-
   test("a mode constraint allows a token whose text walks the grammar on, and a stop only when it may end"):
     val vocab = Vector("{\"", "fault", "\":", "false", "true", "}", "x", "<stop>")
     val stop = vocab.size - 1
