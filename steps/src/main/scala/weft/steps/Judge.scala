@@ -161,12 +161,13 @@ final class Judge(val kernel: Kernel = Kernel(Theory.empty)):
   /** over the rationals, at once; then the integers' complete test, a little of it */
   private def linearly(ts: List[Thm], budget: Int): Option[Thm] = rational(ts).orElse(whole(ts, budget))
   private def sort(ts: List[Thm]): Option[Sort] = ts.headOption.flatMap(t => Linear.comparison(t.concl)).map(_._3)
+  // each proof is a run of its own: the caller may be a program itself (a gateway serving a request)
   private def rational(ts: List[Thm]): Option[Thm] =
     sort(ts).flatMap(Linarith.refute(Nil, ts, _, 400))
-      .flatMap(p => run(Infer.by(kernel)(Linarith.emit[Infer](p))).toOption)
+      .flatMap(p => Cek.runIsolated(Infer.by(kernel)(Linarith.emit[Infer](p))).toOption)
   private def whole(ts: List[Thm], budget: Int): Option[Thm] =
     sort(ts).filter(_ == Sort.Int).flatMap(_ => Omega.refute(Nil, ts, budget))
-      .flatMap(p => run(Infer.by(kernel)(Omega.emit[Infer](p))).toOption)
+      .flatMap(p => Cek.runIsolated(Infer.by(kernel)(Omega.emit[Infer](p))).toOption)
   private def multiplied(ts: List[Thm]): Option[Thm] =
     sort(ts).flatMap { s =>
       val wrong = if s == Sort.Int then Lt(I(1), I(0)) else Lt(D(1), D(0))

@@ -83,11 +83,11 @@ enum Seen:
  * `loop`: a task and the classes it may be of, solved. `reply`: what the model writes when only a text of a type can be
  * written — one option of a few, a list of parts. `note`: which calculator was chosen and why a solver refused, for a log;
  * never the message. `used`: each use as it is counted (§4.2). `today`: the date a message counts from when
- * it says none.
+ * it says none. `proved`: the model as it reads a task of conditions (`Proved`); none: that calculator is not offered.
  */
 final class Abilities(root: Path, models: Models, loop: (String, List[String]) => Json, reply: Abilities.Typed,
     note: String => Unit = _ => (), used: Use => Unit = _ => (),
-    today: () => LocalDate = () => weft.graph.Now.local.toLocalDate):
+    today: () => LocalDate = () => weft.graph.Now.local.toLocalDate, proved: Option[Proved.Ask] = None):
   import Json.{Arr, Obj, Str}
 
   private val door = Door(root, models, plain = true)
@@ -155,6 +155,9 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def computed(task: Task, by: Calculator): Reply =
     val facts = domains.find(_.name == by.name).fold(Vector.empty)(told(_, task.text))
     val made = catalogue.usable.find(_.name == by.name)
+    val byProof = by.name == Calculator.conditions.name && proved.nonEmpty
+    // `arithmetic` has no solver: a program is what it is
+    val program = by.classes.isEmpty && made.isEmpty && !byProof
     val solved =
       if facts.nonEmpty then exact(task.copy(facts = facts)) match
         case a: Reply.Answered =>
@@ -163,29 +166,32 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         case other => other
       else if made.nonEmpty then making.solve(made.get, task.text)
       else if by.classes.nonEmpty then Prose(loop(_, by.classes)).solve(task)
+      else if byProof then Proved(proved.get).solve(task)
       else Reply.Cannot("no program could be written that computes it")
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty =>
-        note(if by.classes.isEmpty && made.isEmpty then s"${by.name}: a program" else s"${by.name} refused")
+        note(if program then s"${by.name}: a program" else s"${by.name} refused")
         Programs.written(task.text, models.write)
-          .map(p => if by.classes.isEmpty && made.isEmpty then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
+          .map(p => if program then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
       case other => other
 
   /** the part a model has in the calculators it makes */
   private val making = Making(catalogue, reply, (Calculator.solvers.map(_.name) ++
-    Vector(Calculator.arithmetic.name, Calculator.none)).toSet)
+    Vector(Calculator.conditions.name, Calculator.arithmetic.name, Calculator.none)).toSet)
 
   private def domains: Vector[Domain] = door.domains.flatMap(door.domain(_).toOption).filter(_.relations.nonEmpty)
 
   private def related: Vector[Calculator] =
     domains.map(d => Calculator(d.name, s"who is related to whom in ${d.about}, from given facts"))
 
+  private def solvers: Vector[Calculator] = Calculator.solvers ++ proved.map(_ => Calculator.conditions)
+
   /** all that is offered for a message told in words: what a person switched off is not */
   def calculators: Vector[Calculator] =
     val off = taught.off
-    (Calculator.solvers ++ related).filterNot(c => off(c.name)) ++
+    (solvers ++ related).filterNot(c => off(c.name)) ++
       catalogue.usable.map(m => Calculator(m.name, m.about)) :+ Calculator.arithmetic
 
   /** EVERY CALCULATOR FOR A PERSON (§4.2): what it is, whether it is used, how often it was. What is made is told as
@@ -203,7 +209,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       "definition" -> Str(m.definition), "made" -> Made.json(m)))
     Json.obj("days" -> Json.num(Usage.days.toLong), "messages" -> Usage.messages(uses), "calculators" -> Arr(made ++
       unconfirmed.map(r => entry(r, "relation", "a relation taught from examples", "waiting")) ++
-      related.map(switched(_, "domain")) ++ Calculator.solvers.map(switched(_, "solver")) ++ Vector(
+      related.map(switched(_, "domain")) ++ solvers.map(switched(_, "solver")) ++ Vector(
         entry(Calculator.arithmetic.name, "program", Calculator.arithmetic.about, "on"),
         entry(Abilities.compute, "program", "a program the model wrote itself in the middle of its answer", "on"))))
 

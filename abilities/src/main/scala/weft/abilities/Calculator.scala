@@ -46,6 +46,10 @@ object Calculator:
     of("assignment", "who has what, from given clues, one to one"),
     of("statements", "who tells the truth and who lies, from what they are quoted to say"))
 
+  /** numbers told of by conditions: every step proved (module `steps`), where the gateway gives it a model to read with */
+  val conditions: Calculator = Calculator("conditions", "unknown numbers from given conditions on them: equations, " +
+    "limits, remainders, the largest or smallest that fits, every number that fits")
+
   /** what none of the others takes, by a program written for it */
   val arithmetic: Calculator = Calculator("arithmetic", "any other number, date or list that follows by formulas or " +
     "steps from quantities given in the message")

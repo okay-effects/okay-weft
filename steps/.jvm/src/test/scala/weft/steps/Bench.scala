@@ -4,12 +4,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import okay.effects.json.Json
 
 /** A MEASURE, not a test: prose tasks made for this file, the answer of each by brute force here, never shown to the
- * solver. `sbt "steps/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from
+ * solver. `sbt "stepsJVM/Test/runMain weft.steps.Bench [plain] [hard] [names…]"`; hard: only those from
  * "nineteen" on; plain: the model alone, asked for the
  * numbers */
 object Bench:
-  /** `answers`: every answer, each its numbers in the order asked */
-  final case class Case(name: String, text: String, answers: () => List[List[Int]])
   private def r(a: Int, b: Int) = (a to b).toList
 
   val cases: List[Case] = List(
@@ -271,7 +269,7 @@ object Bench:
     val reply =
       Main.alone(url, name, tokens)(c.text + (if yesNo then " (For yes answer the number 1, for no 0.)" else ""))
     println(reply.takeRight(400))
-    Main.answers(reply.replaceAll(raw"\bANS\w*S:", "ANSWERS:")).orElse(elsewhere(reply))
+    Solver.answers(reply.replaceAll(raw"\bANS\w*S:", "ANSWERS:")).orElse(elsewhere(reply))
       // a fraction where whole numbers are asked for is an answer, and a wrong one
       .map(_.replaceAll(raw"-?\d+\s*/\s*\d+", "-999999"))
       .flatMap(a => scala.util.Try(Json.fromText(a)).toOption).collect { case Json.Arr(xs) =>
@@ -282,7 +280,7 @@ object Bench:
         }.toSet
       }.map(said =>
         // several numbers asked, one answer, written without the inner brackets: [34, 135, 145]
-        val flat = Main.answers(reply).map(raw"-?\d+".r.findAllIn(_).map(_.toInt).toList).getOrElse(Nil)
+        val flat = Solver.answers(reply).map(raw"-?\d+".r.findAllIn(_).map(_.toInt).toList).getOrElse(Nil)
         if said.forall(_.length == 1) && c.answers().exists(a => a.length > 1 && a.length == flat.length) then Set(flat)
         else
         // and so is [[230, 734]], for [[230], [734]]
@@ -347,8 +345,8 @@ object Bench:
               val model = Model(Main.chat(url, name, tokens), println, Main.thinking(url, name, tokens))
               model.read(c.text).flatMap(t =>
                 def freely = Main.alone(url, name, tokens)(c.text)
-                Main.solve(t, model, 25, println, freely).map { r =>
-                  println(Main.told(r)); given_(r, t.ask)
+                Solver.solve(t, model, 8, println, freely).map { r =>
+                  println(Solver.told(r)); given_(r, t.ask)
                 }
               )
           catch case e: Exception => Left(e.toString)

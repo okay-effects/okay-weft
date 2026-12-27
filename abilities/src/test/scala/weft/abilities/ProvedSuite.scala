@@ -1,0 +1,60 @@
+package weft.abilities
+
+import okay.effects.json.Json
+import okay.scala3.{Pure, map, pure, run}
+import weft.graph.loop.Ty
+import weft.organs.door.Models
+
+import java.nio.file.Files
+
+/** a task of conditions answered by the solver that proves it; the model is a script */
+class ProvedSuite extends munit.FunSuite:
+  private def reading(givens: (String, String)*)(ask: String) =
+    s"""{"unknowns": [{"name": "a", "meaning": "Ann's age", "kind": "integer"},
+      {"name": "b", "meaning": "Ben's age", "kind": "integer"}], "givens": [${givens.map((q, s) =>
+        s"""{"quote": "$q", "says": "$s"}""").mkString(", ")}], "ask": {"kind": "find", "says": "$ask"}}"""
+  private val text = "Ann and Ben are 30 together. Ann is 4 older. How old is Ann?"
+  private val right = reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a = b + 4")("a")
+  private def proved(replies: String*) =
+    val it = Iterator.continually(replies).flatten
+    Proved((_, _, _, _) => it.next())
+
+  test("proved: the answer, the conditions it was proved from, and how the words were understood"):
+    proved(right).solve(Task(text)) match
+      case Reply.Answered(understood, because, answer, Sure.Read) =>
+        assertEquals(answer, "a = 17")
+        assert(understood.contains("a + b = 30") && understood.contains("a: Ann's age"), understood)
+        assert(because.exists(_.contains("are 30 together")), because)
+      case other => fail(other.toString)
+
+  test("inside a running program, as a gateway uses it"):
+    val said = run(pure[Unit, Pure](()).map(_ => proved(right).solve(Task(text)).text))
+    assert(said.endsWith("ANSWER: a = 17"), said)
+
+  test("never a guess: conditions that contradict, several answers without end, a reply that is no reading"):
+    def cannot(replies: String*) = proved(replies*).solve(Task(text)) match
+      case Reply.Cannot(why) => why
+      case other => fail(other.toString)
+    val no = reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a = b + 3")("a")
+    assert(cannot(no).nonEmpty)
+    assert(cannot(reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a >= b + 4")("a")).nonEmpty)
+    assert(cannot("I think it is 17").contains("could not be read"))
+
+  test("offered only where there is a model to read with, and used as any calculator"):
+    object NoModel extends Models:
+      def reader = ""
+      def write(messages: Vector[Json], attempt: Int) = "no program"
+      def score(messages: Vector[Json], options: Vector[String]) = options.map(_ => 0.0)
+    var uses = Vector.empty[Use]
+    def abilities(ask: Option[Proved.Ask]) = Abilities(Files.createTempDirectory("proved"), NoModel,
+      (_, _) => Json.obj(), (_, ty) => ty match
+        case Ty.Enum(options) => options.find(_ == "conditions").getOrElse("none")
+        case _ => "", used = u => uses :+= u, proved = ask)
+    assert(!abilities(None).calculators.contains(Calculator.conditions))
+    val a = abilities(Some((_, _, _, _) => right))
+    assert(a.calculators.contains(Calculator.conditions))
+    val said = a.tools.find(_.name == "solve").get.call(Json.obj("task" -> Json.Str(text)))
+    assert(said.endsWith("ANSWER: a = 17"), said)
+    assertEquals(uses.map(u => (u.calculator, u.end)), Vector(("conditions", Use.End.Answered)))
+    a.taught.switch("conditions", on = false)
+    assert(!a.calculators.contains(Calculator.conditions))

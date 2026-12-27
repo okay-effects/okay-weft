@@ -600,14 +600,14 @@ class StepsSuite extends munit.FunSuite:
 
   test("no answer is possible: another route must find none either; asked only then"):
     def end(t: Task, reply: => String) = Steps.of(t).fold(sys.error, identity)
-      .solve(_ => (Move.Drop, ""), 1, freely = () => Main.freely(reply))
+      .solve(_ => (Move.Drop, ""), 1, freely = () => Solver.freely(reply))
     val none = task(ints("x"), Ask.Find(List("x")), "x > 3", "x < 2")
     assert(end(none, "so none.\nANSWERS: [ ]").outcome.isInstanceOf[Outcome.Contradictory])
     val doubted = end(none, "ANSWERS: [[7]]")
     doubted.outcome match
       case Outcome.Open(Doubt.Freely(other), Outcome.Contradictory(_, _)) => assertEquals(other, "[[7]]")
       case o => fail(o.toString)
-    assert(!Main.proved(Right(doubted)))
+    assert(!Solver.proved(Right(doubted)))
     assert(end(task(ints("x"), Ask.Find(List("x")), "x = 3"), sys.error("not asked")).outcome.solved)
 
   test("open: the other reading, and an example of what it allows beside the answer"):

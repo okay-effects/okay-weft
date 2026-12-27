@@ -159,20 +159,21 @@ lazy val organsDoor = crossProject(JVMPlatform, NativePlatform).crossType(CrossT
 /** ABILITIES (specs/abilities.md): what a local model can do exactly, as one thing — the organs and the loop behind one
  * `solve`, `teach` for what is missing. The gateway that serves it gives the model */
 lazy val abilities = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("abilities"))
-  .dependsOn(organsDoor, graph)
-  .settings(name := "okay-weft-abilities", resolvers ++= (organsDoor.jvm / resolvers).value,
+  .dependsOn(organsDoor, graph, steps)
+  .settings(name := "okay-weft-abilities",
+    resolvers ++= (organsDoor.jvm / resolvers).value ++ (steps.jvm / resolvers).value,
     libraryDependencies += munit.value)
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 
 /** STEPS (specs/steps.md): a solver for tasks with no known answer — the model proposes a step, okay-proof's kernel
- * judges it. JVM: okay-proof has no Scala Native build yet */
-lazy val steps = project.in(file("steps")).dependsOn(graph.jvm)
+ * judges it. The program for the terminal and the bench are the JVM's own */
+lazy val steps = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("steps")).dependsOn(graph)
   .settings(name := "okay-weft-steps",
     resolvers += "okay-proof" at "https://okay-effects.github.io/okay-proof/maven",
     resolvers ++= (graph.jvm / resolvers).value,
-    libraryDependencies ++= Seq("io.github.okay-effects" %% "okay-proof" % "0.1.0",
-      "org.scalameta" %% "munit" % "1.2.3" % Test))
+    libraryDependencies ++= Seq("io.github.okay-effects" %%% "okay-proof" % "0.1.0", munit.value))
+  .nativeSettings(nativeLinking)
 
 /** THE `Weigh` EFFECT ON A MODEL: an organ read by any `Lm` on any backend */
 lazy val organsModel = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pure).in(file("organs-model"))
@@ -199,6 +200,6 @@ lazy val root = (project in file(".")).aggregate(
   ((core.componentProjects ++ mlxBackend.componentProjects ++ models.componentProjects ++ app.componentProjects ++
     llmBridge.componentProjects ++ graph.componentProjects ++ graphMcp.componentProjects ++ organs.componentProjects ++
     organsEngines.componentProjects ++ organsModel.componentProjects ++ organsDoor.componentProjects ++
-    abilities.componentProjects)
-    .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (steps: ProjectReference) :+ (organsBench: ProjectReference)): _*)
+    abilities.componentProjects ++ steps.componentProjects)
+    .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (organsBench: ProjectReference)): _*)
   .settings(publish / skip := true)
