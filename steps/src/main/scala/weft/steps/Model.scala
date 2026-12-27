@@ -197,8 +197,12 @@ out), no other functions, no words, no new names: not "n = 7*k + 2 for some k" b
 sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written without
 "for all": x*x + y*y >= 2*x*y."""
 
-  /** The last line matters most: the grammar of the reply has no new lines, and a model about to write one after "["
-   * wrote "]" instead, an empty list, in 16 readings of 36; told of the one line, in none */
+  /** Written as the grammar of the reply has it, with no space between its parts: after an example with spaces the model
+   * began a list so, was not let to, and wrote "]", an empty list, in 16 readings of 36 */
+  private val example =
+    """{"unknowns":[{"name":"p","meaning":"...","kind":"integer"}],"givens":[{"quote":"...","says":"p = 7"}],""" +
+      """"ask":{"kind":"find","says":"p"}}"""
+
   private val readingWords =
     s"""You turn a task into exact conditions. Do NOT solve it and do not say its answer.
 - unknowns: every quantity the conditions speak of, not only the one asked for; one whose number the text gives has a
@@ -222,8 +226,7 @@ sum in brackets: (n^2 + 3*n) mod 7 = 2. A statement about any numbers is written
 $language
 
 Reply with JSON alone, in this form:
-{"unknowns": [{"name": "p", "meaning": "...", "kind": "integer"}], "givens": [{"quote": "...", "says": "p = 7"}],
-"ask": {"kind": "find", "says": "p"}}
+$example
 Write it on one line, with no spaces outside the strings."""
 
   private val caseWords =

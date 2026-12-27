@@ -298,7 +298,22 @@ Each on its own seed, so the rows are not to be compared with each other; no wro
 | GSM8K seed 4, 36 | and small mends | 23, 0, 13 | 35, 0, 1 |
 | Harder 241, 48 | and small mends | 39, 0, 9 | 41, 6, 1 |
 
-**Empty readings: not the grammar, the new lines.** Most of what was not read had an empty list of unknowns. The first
+**With the reply told to be on one line** (30f0f0a, 2026-12-27, new seeds, the model alone on the same tasks):
+
+| set | steps: right, wrong, none | median, mean time | the model alone | median, mean time |
+|---|---|---|---|---|
+| GSM8K seed 6, 36 | 28, **0**, 8 | 33, 59 s | 36, 0, 0 | 10, 10 s |
+| Harder 251, 48 | **40, 0**, 8 | 43, 66 s | 35, 11, 2 | 56, 60 s |
+
+Of the 13 harder tasks the model alone gets wrong or leaves, steps answers 11, all right. On school tasks there is
+nothing to gain but the proof. Why the 16 had no answer, and what was done of it since (tests only, not measured yet):
+"how many can he buy" read as find and not max, with several answers left (asked about now, with two examples);
+`a <-> (c -> d = 0)` not read, and written out by hand wrongly (read now); "if there is any tea" read as t = 0 in
+three tasks of the same family, very like the example the prompt had then (another example now); one name before and
+after a change (asked about); two readings that differ on the way and give the same answer (they agree now: each is
+proved). The model's own steps took minutes in these and found nothing: 8 at most now, none in the gateway.
+
+**Empty readings: not the grammar, the example in the prompt.** Most of what was not read had an empty list of unknowns. The first
 reading alone, no second try, 36 tasks (GSM8K seed 5), temperature 0, the JSON's form told in words in all four:
 
 | | right | wrong | none | empty | tokens, mean |
@@ -308,10 +323,12 @@ reading alone, no second try, 36 tasks (GSM8K seed 5), temperature 0, the JSON's
 | no grammar | 23 | 1 | 12 | 0 | 278 |
 | no grammar, and told of the one line | 23 | 1 | 12 | 0 | 197 |
 
-The last three do not differ by more than chance; the first does. The likely reason, not checked: the model is about to
-write a new line after "[", the grammar has none, and "]" comes next. A first comparison had concluded that the
-grammar itself was to blame: it had changed two things at once (the grammar dropped, the form told in words). Kept: the
-grammar, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
+The last three do not differ by more than chance; the first does. Two explanations were wrong before the right one was
+found (by the session that keeps the gateway, 2026-12-28): that the grammar is to blame (that comparison had changed two
+things at once), and that the model wants a new line the grammar has not (let to write one, it left 17 lists empty). It
+is the EXAMPLE of the form in the prompt, written with spaces between its parts, which the grammar has not: of 18 tasks
+15 lists were empty, and with the same example written without spaces none. Kept: the grammar, the example without
+spaces, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
 30") is read twice alike with Jan's age of today: two readings of one model share such a slip, and nothing here sees it.
 
 ### What did not help, and what is left
@@ -324,7 +341,7 @@ cases until the steps ran out (1).
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
-of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241 of `Harder`; 1 to 5 of GSM8K,
+of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241, 251 of `Harder`; 1 to 6 of GSM8K,
 1 of MATH.
 The next change is measured on another.
 
@@ -348,6 +365,8 @@ proved. With the model: seeds 227, 223, 113 and 73 above.
 - `Steps`: the machine alone, state and move in, state and verdict out; the proposer is a function. It stands on `Posed`
   (the task as the kernel is told it), `Observed` (what the engines see before a step), `Answers` (an answer judged),
   `Settled` (the end against the other readings).
+- `Solver`: from a text to the words of its end, whoever the model is. `Main`, the bench: the JVM's own (`.jvm`); all else
+  is for Scala Native too. `Proved` (module `abilities`): the calculator "conditions" of the gateway.
 - `Worlds`: cases of numbers a reading is tested on.
 - `Changes`: what changes as the text goes on, written out as unknowns of its own.
 - `Reading`, `Model` (what asks a language model), `Main`.
