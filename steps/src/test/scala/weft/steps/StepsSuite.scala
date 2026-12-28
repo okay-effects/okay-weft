@@ -870,6 +870,18 @@ class StepsSuite extends munit.FunSuite:
     // and where one side would not say so itself
     assert(solve(true, "a = 0", "b = 5", "t = 1", "1/(1/a + 1/b) <= t").isInstanceOf[Outcome.Contradictory])
 
+  test("1/5 of a quantity said as x/5: the 1 is not missing; one that stands alone is"):
+    def t(text: String, says: String) = Task(text, List(Unknown("d", "", false), Unknown("x", "", false)),
+      List(Given(text, says)), Ask.Find(List("d")))
+    for text <- List("he runs 1/5 times more", "he runs 1 / 5 more") do
+      assertEquals(Reading.unread(t(text, "d = x + x/5")), Nil)
+      assert(!Reading.doubts(t(text, "d = x + x/5")).exists(_.contains("no statement has")), text)
+      assertEquals(Reading.unread(t(text, "d = x*(1 + 1/5)")), Nil)
+    def lost(text: String, says: String) = Reading.doubts(t(text, says)).filter(_.contains("no statement has"))
+    assert(lost("1 more, and 1/5 of it", "d = x/5").head.contains("has 1,"))
+    assert(lost("1/5 of it", "d = x/4").head.contains("has 5,"))
+    assert(lost("11/5 of it", "d = x/5").head.contains("has 11,"))
+
   test("one name with two values: several quantities, said while names can be added"):
     def said(says: String*) = Reading.doubts(Task("9 12", ints("t", "u"), says.toList.map(Given("9 12", _)),
       Ask.Find(List("t", "u")))).filter(_.contains("a name of its own"))

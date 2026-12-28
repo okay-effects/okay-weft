@@ -39,7 +39,7 @@ object Reading:
       case Ask.Decide(s) => s
       case Ask.Max(s) => s
       case Ask.Min(s) => s)).flatMap(s => number.findAllIn(figures(s))).toSet
-    val out = number.findAllIn(figures(t.text)).toList.distinct.filterNot(used)
+    val out = number.findAllIn(figures(parts(t.text))).toList.distinct.filterNot(used)
     val unused = Option.when(out.nonEmpty)(s"the text's number(s) ${out.mkString(", ")} are in no condition")
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
     // "no smaller one fits", said as a condition with a name of its own, is what is not read here
@@ -61,6 +61,8 @@ object Reading:
   /** ("1 times the square" is the square: no number is lost) */
   private def numbers(s: String): Set[String] =
     number.findAllIn(figures(s).replaceAll(raw"\b1 times\b", "")).map(written).toSet
+  /** "1/5 of it" is x/5: the 1 is in no statement, and none is missing */
+  private def parts(words: String): String = words.replaceAll(raw"(?<![\d.,/])1\s?/\s?(?=\d)", "")
   /** $5.00 is 5 */
   private def written(n: String): String =
     if n.contains(".") then n.reverse.dropWhile(_ == '0').dropWhile(_ == '.').reverse else n
@@ -76,7 +78,7 @@ object Reading:
    * as 40 of both */
   private def careless(gs: List[Given], elsewhere: Set[String]): List[(Given, Set[String])] =
     val said = gs.flatMap(g => numbers(g.says)).toSet ++ elsewhere
-    gs.map(g => g -> (numbers(g.quote) -- said -- shares(g.quote, said))).filter(_._2.nonEmpty)
+    gs.map(g => g -> (numbers(parts(g.quote)) -- said -- shares(g.quote, said))).filter(_._2.nonEmpty)
   private def asked(a: Ask): Set[String] = a match
     case Ask.Find(_) => Set.empty
     case a => numbers(ask(a))
