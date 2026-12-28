@@ -47,7 +47,11 @@
   the gateway (27 legs of 10 animals; 40 euros of 3 and 6; ages 5 + 3 and 7). No change needed. (2026-12-28)
 - [x] Joint work in English; an outvoted reading that only left something out is no doubt: main 56a2ada, installed on the
   gateway, the published classes are those measured. (2026-12-28)
-- [ ] "Three times more points than" is read as 3 times by both readings (GSM8K 13, gsm-8: 10, the key 18).
+- [x] "Three times more points than" is read as 3 times (GSM8K 13, gsm-8: 10, the key 18): left so. Of 26 tasks of GSM8K
+  with such words the keys mean "3 times as many" but in that one; "1/5 times more" adds a fifth, and is read so.
+- [x] A right reading "d + d/5" of "1/5 more" was refused, the 1 being in no statement: mended. 36 tasks with such
+  parts: 30/2/4 both, median 20 s, before 34 (neither "wrong" is one: the key adds the two numbers asked for, or takes
+  1/4 of what is left); GSM8K 15 35/1/0, before 34/2/0 (one of them by a wrong key). (2026-12-28)
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)
 - [x] Empty readings: the reply told to be on one line; 25 of 36 read right at once, was 9. (DONE 2026-12-27)
