@@ -273,7 +273,13 @@ class AbilitiesSuite extends munit.FunSuite:
     Vector("Какой день недели будет послезавтра?" -> "Какой день недели будет послезавтра (2026-12-25)?",
       "Tomorrow or the day after tomorrow?" -> "Tomorrow (2026-12-24) or the day after tomorrow (2026-12-25)?",
       "Сколько дней с 3 марта 2026 до вчера" -> "Сколько дней с 3 марта 2026 до вчера (2026-12-22)",
-      "What day is 5 May?" -> s"What day is 5 May?\n($now.)", "from 2026-01-02, nowhere" -> "from 2026-01-02, nowhere")
+      "What day is 5 May?" -> s"What day is 5 May?\n($now.)", "from 2026-01-02, nowhere" -> "from 2026-01-02, nowhere",
+      // a day known by its name: the next, or the last after "since"
+      "Сколько дней осталось до Нового года?" -> s"Сколько дней осталось до Нового года (2027-01-01)?\n($now.)",
+      "How many days since New Year?" -> s"How many days since New Year (2026-01-01)?\n($now.)",
+      "From today to Christmas Eve?" -> "From today (2026-12-23) to Christmas Eve (2026-12-24)?",
+      "Ile dni do Nowego Roku?" -> s"Ile dni do Nowego Roku (2027-01-01)?\n($now.)",
+      "Weekday of Christmas 2030?" -> s"Weekday of Christmas 2030?\n($now.)")
       .foreach((t, d) => assertEquals(Abilities.dated(t, day), d))
 
   test("used inside a running program, as a gateway uses it"):

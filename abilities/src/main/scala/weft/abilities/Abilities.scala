@@ -514,10 +514,35 @@ object Abilities:
   private val counting = weft.graph.Around(("now|this (?:week|month|year)|сегодняшн[а-я]*|сейчас|зараз|teraz").r,
     !_.isLetterOrDigit, !_.isLetterOrDigit)
 
+  /** days of the year known by a name, the longer first. Рождество is no such day: 25 December or 7 January */
+  private val named: Vector[((Int, Int), weft.graph.Around)] = Vector(
+    (12, 31) -> "new year['’]?s eve|sylwest(?:er|ra|rze)", (12, 24) -> "christmas eve|wigili[aięą]",
+    (1, 1) -> ("new year(?:['’]?s)?(?: day)?|нов(?:ый|ого|ому|ым) год(?:а|у|ом)?|нов(?:ий|ого|ому|им) р(?:ік|оку|оком)|" +
+      "now(?:y|ego|ym) rok(?:u|iem)?"), (12, 25) -> "christmas(?: day)?")
+    .map((d, words) => d -> weft.graph.Around(words.r, !_.isLetterOrDigit, !_.isLetterOrDigit))
+  private val gone = "(?:since|after|from|с|со|после|від|після|od|po)(?: the)?\\s+$".r
+
+  /** "until New Year (2027-01-01)": the next one, or after "since" the last. A task that states a year has its own */
+  private def holidays(text: String, today: LocalDate): String =
+    val low = text.toLowerCase
+    val said = named.foldLeft(Vector.empty[(Int, Int, LocalDate)]) { case (found, ((month, day), words)) =>
+      found ++ words.all(low).collect { case (_, from, to) if !found.exists((a, b, _) => from < b && a < to) =>
+        val at = LocalDate.of(today.getYear, month, day)
+        val past = gone.findFirstIn(low.substring(0, from)).exists(w =>
+          from == w.length || !low.charAt(from - w.length - 1).isLetter)
+        (from, to, if past then (if at.isAfter(today) then at.minusYears(1) else at)
+          else if at.isBefore(today) then at.plusYears(1) else at) } }.sortBy(_._1)
+    if said.isEmpty || low.length != text.length || "\\d{4}".r.findFirstIn(text).nonEmpty then text
+    else
+      val out = StringBuilder()
+      val end = said.foldLeft(0) { case (at, (_, to, d)) => out ++= text.substring(at, to) ++= s" ($d)"; to }
+      (out ++= text.substring(end)).toString
+
   /** a question of dates with the days it counts from written as dates: "tomorrow (2026-12-24)", and what day it is when
    * it names none. A date that is stated must be held (`Validate`): told only what day it is, a model held "the day
    * after tomorrow" as no days from today, and the answer was exact and wrong */
-  private[abilities] def dated(text: String, today: LocalDate): String =
+  private[abilities] def dated(asked: String, today: LocalDate): String =
+    val text = holidays(asked, today)
     val low = text.toLowerCase
     val said = days.foldLeft(Vector.empty[(Int, Int, Int)]) { case (found, (n, words)) =>
       found ++ words.all(low).collect { case (_, from, to) if !found.exists((a, b, _) => from < b && a < to) =>
@@ -528,7 +553,7 @@ object Abilities:
       val end = said.foldLeft(0) { case (at, (_, to, n)) =>
         out ++= text.substring(at, to) ++= s" (${today.plusDays(n)})"; to }
       (out ++= text.substring(end)).toString
-    else if counting.in(low) || date.findFirstIn(weft.graph.loop.Plain.dates(text)).isEmpty then
+    else if text != asked || counting.in(low) || date.findFirstIn(weft.graph.loop.Plain.dates(text)).isEmpty then
       s"$text\n(${day(today)}.)"
     else text
 

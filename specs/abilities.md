@@ -133,7 +133,8 @@ repeated as a fact (33.44 for 29.65).
 **Today.** In a question of dates a day said in a word is written as a date too, "tomorrow (2026-12-24)", and a question
 that names no full date is told what day it is, by this machine's clock; the answer says so. A model left to itself took a
 day of its training ("today is June 25, 2025"); told only the day, it held "the day after tomorrow" as no days from today,
-"exact" and wrong. As a stated date it must be held, or the task is refused.
+"exact" and wrong. As a stated date it must be held, or the task is refused. New Year and Christmas are written as dates the same way
+(the next one; the last one after "since"), unless the task states a year.
 
 **A turn's own calls** (okay-llm `Abled`) end when the same call is made again, after six rounds, or after two minutes. A
 turn that would then end with nothing said is begun once more without the tools: "write a function that adds 45 days" was
