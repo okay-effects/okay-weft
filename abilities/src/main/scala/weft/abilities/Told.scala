@@ -39,13 +39,20 @@ object Told:
   // lazy: the cases above are made before this line is reached
   private lazy val english =
     Vector("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "yes", "no")
+  private def words(text: String) = text.split("[^\\p{L}]+")
   private val polish = Set("ile", "jaki", "jaka", "jakie", "jest", "kiedy", "który", "która", "dni", "czy", "oblicz")
+
+  // "Який день тижня буде 1 березня?" has none of the letters Russian lacks
+  private val ukrainian = Set("який", "яка", "яке", "якого", "якій", "як", "що", "чи", "де", "коли", "чому",
+    "буде", "тижня", "треба")
 
   /** the language a message is in, by its letters: of a code or a table in it, only the words beside count */
   def in(message: String): Told =
     val low = message.toLowerCase
     val cyrillic = low.count(c => c >= 'а' && c <= 'ґ')
     if cyrillic * 3 > low.count(_.isLetter) then
-      if low.exists("ыэъё".contains(_)) || !low.exists("іїєґ".contains(_)) then Russian else Ukrainian
-    else if low.exists("ąęłńśźż".contains(_)) || low.split("[^\\p{L}]+").exists(polish) then Polish
+      if low.exists("ыэъё".contains(_)) then Russian
+      else if low.exists("іїєґ".contains(_)) || words(low).exists(ukrainian) then Ukrainian
+      else Russian
+    else if low.exists("ąęłńśźż".contains(_)) || words(low).exists(polish) then Polish
     else English

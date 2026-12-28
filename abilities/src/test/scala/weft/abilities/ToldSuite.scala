@@ -3,7 +3,8 @@ package weft.abilities
 class ToldSuite extends munit.FunSuite:
   test("the language of a message, by its letters"):
     Vector("Какой день недели 1 марта 2027?" -> Told.Russian, "Сколько хостов в /28?" -> Told.Russian,
-      "Який день тижня буде завтра? Скільки днів?" -> Told.Ukrainian, "Ile dni do Nowego Roku?" -> Told.Polish,
+      "Який день тижня буде завтра? Скільки днів?" -> Told.Ukrainian,
+      "Який день тижня буде 1 березня 2027?" -> Told.Ukrainian, "Ile dni do Nowego Roku?" -> Told.Polish,
       "Jaką ratę zapłacę?" -> Told.Polish, "How many hosts fit in a /28?" -> Told.English, "2 + 2" -> Told.English,
       "Is the café in the Львів list open?" -> Told.English, "" -> Told.English)
       .foreach((m, l) => assertEquals(Told.in(m), l, m))
