@@ -53,8 +53,12 @@
   none in 420), coins 41 (287), but tickets 235 (37), sum 57 (25), guests 34 (9).
 - [ ] A reading that clashes with ITSELF is no contradiction of the task: "c2 = c2 - c2/2 - 6", one name for before and
   after, was a first reading of those marbles when asked again alone (the second reading was right, and it was solved).
-  A statement no numbers meet by itself, with the signs, is to be a doubt told to the reader, before the search. Only
-  then may a contradiction be told to the model; the same 18 tasks, and new ones with an answer.
+  Written: an equation with one quantity on both sides that no amounts from 0 up meet is a doubt told to the reader
+  (`Reading.itself`). Of 149 such equations kept from the measures it finds 7 more, all slips, none of a right answer.
+  To measure with the model, after18 against tested46e, on tasks not seen: `Harder` seed 293 and GSM8K 16, 48 and 36
+  tasks; it goes in if no more are wrong, none wrong on `Harder`, at most 2 fewer right.
+- [ ] A contradiction told to the model again only after that is in, and only where no one of the 18 tasks nor of new
+  ones with an answer is called impossible.
 - [x] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
   the line of `conditions` says "the largest number of people who can speak two languages" now, that of `counting` "how
   many different sequences, codes or rolls of a given length". Choice test (2026-12-28): 6 of 6 such questions go to

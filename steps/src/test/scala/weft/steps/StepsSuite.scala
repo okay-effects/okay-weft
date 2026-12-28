@@ -931,6 +931,12 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(asked("b = 3 and a = a + (b/2 + 4)").length, 1)
     assertEquals(asked("a = a + 5").length, 1)
     assertEquals(asked("a = 2*a - 3") ++ asked("a*a = a") ++ asked("a = b + 5"), Nil)
+    // it does not fall out here: a would be -12, and the task was told to have no answer
+    def unmet(says: String) = Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a")))
+      .filter(_.contains("no amounts"))
+    assertEquals(unmet("a = a - a/2 - 6 and 2 | a").length, 1)
+    assertEquals(unmet("a = a/2 - b - 3").length, 1)
+    assertEquals(List("a = 2*a - 3", "a = a/2 + 6", "a = a - a/3 - b", "a*a = a + 6", "a = b - 5").flatMap(unmet), Nil)
 
   test("names and words beside each other: 2c is twice c, the longest name, the words before what is measured"):
     val changed = Changes.told(Task("", ints("c", "t"), List(Given("", "c := c - 4"), Given("", "t = 2c + 3*c")),

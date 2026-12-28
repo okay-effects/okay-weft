@@ -106,17 +106,25 @@ object Reading:
     }.map(k => s"\"${g.quote}\" multiplies by $k (\"$k times ...\"), and \"${g.says}\" adds $k: is that what it says?")
   }
 
-  /** "a1 = a1 + b/2": a quantity before and after a change under one name. It says nothing of that quantity, which
-   * falls out of the equation */
+  /** "a1 = a1 + b/2", "c = c - c/2 - 6": a quantity before and after a change under one name. It falls out of the
+   * equation, which says nothing of it then; or no amounts meet it, c being -12 ("a number is 6 less than twice itself"
+   * is met by 6). A slip of the reading, that would be proved to be a task with no answer */
   private def itself(t: Task): List[String] =
     val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
-    t.givens.filter(g => st.read(g.says).toOption.toList.flatMap(Statement.parts).exists {
-      case e @ Eq(a, b) =>
+    val judge = Judge()
+    def met(e: Formula): Boolean =
+      val amounts = e.free.toList.flatMap(v => st.read(s"${v.name} >= 0").toOption)
+      engines(st, t, judge).follows(False, (e :: amounts ++ st.definitions.flatMap(_.says)).map(judge.assume)).isEmpty
+    def slip(f: Formula): Option[String] = f match
+      case e @ Eq(a, b) if a.free.intersect(b.free).nonEmpty =>
         val both = a.free.intersect(b.free)
-        both.nonEmpty && Linear.comparison(e).exists((form, _, _) =>
+        val out = Linear.comparison(e).exists((form, _, _) =>
           both.exists(v => !form.coeffs.keysIterator.exists(_.free.contains(v))))
-      case _ => false
-    }).map(g => s"\"${g.says}\" has one quantity on both sides, and it falls out: is it called by one name before " +
+        if out then Some("it falls out") else Option.when(!met(e))("no amounts from 0 up meet that")
+      case _ => None
+    val wrong = t.givens.flatMap(g =>
+      st.read(g.says).toOption.toList.flatMap(Statement.parts).flatMap(slip).headOption.map(g -> _))
+    wrong.map((g, why) => s"\"${g.says}\" has one quantity on both sides, and $why: is it called by one name before " +
       "and after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
 
   private val forOne = (raw"(?i)\bhow (?:many|much)\b|\bwhich (?:whole )?number\b|" +
