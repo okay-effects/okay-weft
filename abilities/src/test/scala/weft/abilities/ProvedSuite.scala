@@ -27,6 +27,22 @@ class ProvedSuite extends munit.FunSuite:
         assert(because.exists(_.contains("are 30 together")), because)
       case other => fail(other.toString)
 
+  test("the answer is told as a value: of a largest or smallest with what reaches it, of a fraction worked out"):
+    def answer(kind: String, ask: String, number: String, givens: (String, String)*) =
+      val r = reading(givens*)(ask).replace("\"find\"", s"\"$kind\"").replace("\"integer\"", s"\"$number\"")
+      proved(r).solve(Task(text)) match
+        case Reply.Answered(_, because, a, _) => a -> because
+        case other => fail(other.toString)
+    val sum = "are 30 together" -> "a + b = 30"
+    val (most, how) = answer("max", "a", "integer", sum, "Ann is 4 older" -> "b >= 4")
+    assertEquals(most, "a = 26")
+    assert(how.contains("reached at a = 26, b = 4"), how)
+    assertEquals(answer("min", "a", "integer", sum, "Ann is 4 older" -> "a >= b + 4")._1, "a = 17")
+    assertEquals(answer("max", "a - b", "integer", sum, "Ann is 4 older" -> "b >= 4")._1, "a - b = 22")
+    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + b")._1, "a = 25")
+    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + 2*b")._1, "a = 180/7")
+    assertEquals(answer("find", "a", "integer", sum, "Ann is 4 older" -> "a*b = 224")._1, "a = 16 or a = 14")
+
   test("inside a running program, as a gateway uses it"):
     val said = run(pure[Unit, Pure](()).map(_ => proved(right).solve(Task(text)).text))
     assert(said.endsWith("ANSWER: a = 17"), said)

@@ -81,8 +81,8 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++ empty(t) ++
-    careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++
+    empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")

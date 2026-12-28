@@ -1,6 +1,6 @@
 package weft.abilities
 
-import weft.steps.{Answer, Engines, Model, Move, Outcome, Reading, Steps}
+import weft.steps.{Answer, Ask as Asks, Engines, Model, Move, Outcome, Reading, Steps}
 
 /** A TASK OF CONDITIONS, ITS ANSWER PROVED (specs/steps.md): read twice by the model into conditions on unknowns, and
  * what follows from them, and that nothing else is possible, proved by okay-proof's kernel. `ask`: the model. The
@@ -20,8 +20,14 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
         def told(answer: String, because: Vector[String]) =
           Reply.Answered(understood, because :+ "proved from these conditions", answer, Sure.Read)
         steps.solve(_ => (Move.Drop, ""), 1, plain = true).outcome match
-          case Outcome.Determined(Answer.Values(says, _, rests, _)) =>
-            told(says, rests.toVector :+ "nothing else is possible")
+          case Outcome.Determined(Answer.Values(says, examples, rests, _)) =>
+            t.ask match
+              case Asks.Max(_) | Asks.Min(_) =>
+                told(Proved.valued(says),
+                  rests.toVector ++ examples.map(e => s"reached at $e") :+ "nothing better is possible")
+              case Asks.Find(names) =>
+                told(Proved.found(names, examples).getOrElse(says), rests.toVector :+ "nothing else is possible")
+              case _ => told(says, rests.toVector :+ "nothing else is possible")
           case Outcome.Determined(Answer.Yes(_)) => told("yes", Vector.empty)
           case Outcome.Determined(Answer.No(example)) => told("no", Vector(s"it is not so for $example"))
           // a slip of the reading ends so too, so it is not told as the answer
@@ -31,5 +37,20 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
           case Outcome.Unknown(_) => Reply.Cannot("neither proved nor refuted")
 
 object Proved:
+  /** a bound that is reached, as a value: `e <= 82` is `e = 82`, `52 <= n` is `n = 52` */
+  private def valued(bound: String): String = bound.split(" <= ") match
+    case Array(n, e) if n.forall(c => c.isDigit || c == '-') => s"$e = $n"
+    case Array(e, n) => s"$e = $n"
+    case _ => bound
+
+  /** what is asked, a value each: `d = 350/9`, proved as `9*d = 350`. None: a value no fraction is */
+  private def found(names: List[String], examples: List[String]): Option[String] =
+    val all = examples.map { e =>
+      val at = e.split(", ").map(_.split(" = ")).collect { case Array(n, v) => n -> v }.toMap
+      names.map(n => at.get(n).map(v => s"$n = $v"))
+    }
+    Option.when(all.nonEmpty && all.forall(_.forall(_.nonEmpty)))(
+      all.map(_.flatten.mkString(" and ")).distinct.mkString(" or "))
+
   /** the system's words, the user's, the type of the reply, the temperature => the reply */
   type Ask = (String, String, weft.graph.loop.Ty, Double) => String

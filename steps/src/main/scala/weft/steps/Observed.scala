@@ -19,8 +19,12 @@ private[steps] final class Observed(posed: Posed):
         if met.length > 8 then Nil
         else
           examples(given_(met.map(Statement.not)*)).headOption match
-            case Some(m) if vs.forall(m(_).whole) =>
-              also(met :+ vs.map(v => Eq(v, literal(v, m(v).n)): Formula).reduceRight(And(_, _)))
+            // 180/7 is said as 7*a = 180. Of any amounts there are values without end: one more is looked for, not
+            // eight
+            case Some(m) if vs.forall(m(_).whole) || met.length < 2 =>
+              also(met :+ vs.map(v =>
+                if m(v).whole then Eq(v, literal(v, m(v).n)): Formula
+                else st.read(s"${v.name} = ${m(v)}").fold(sys.error, identity)).reduceRight(And(_, _)))
             case Some(_) => Nil
             case None => met
       whole.map(t => Statement.options(t.concl)).fold(also(Nil))(os => if os.length > 8 then Nil else os).map(show)

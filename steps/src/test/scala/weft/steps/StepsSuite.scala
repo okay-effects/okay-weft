@@ -797,6 +797,17 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(asked("The largest of three numbers is 5. Find the sum.", it, "n = 5"), Nil)
     assert(asked("What is the greatest number which divides 12 and 18?", it, "n = 6").head.contains("the max of n"))
 
+  test("an answer that is a fraction no decimal is: found and proved by the search, without a step of the proposer"):
+    def alone(says: String*) =
+      val reals = List("a", "b").map(Unknown(_, "", false))
+      Steps.of(Task("", reals, says.toList.map(s => Given(s, s)), Ask.Find(List("a")))).fold(sys.error, identity)
+        .solve(_ => fail("the proposer is asked"), 1, plain = true).outcome
+    alone("a + b = 30", "a = 6*b") match
+      case Outcome.Determined(Answer.Values(a, List(e), _, _)) =>
+        assertEquals((a, e), ("7*a = 180", "a = 180/7, b = 30/7"))
+      case o => fail(o.toString)
+    intercept[munit.FailException](alone("a + b = 30", "a >= 6*b"))
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))
