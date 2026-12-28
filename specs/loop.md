@@ -143,7 +143,8 @@ A model edits a model of a task through the same tools, in a small language (`lo
   item at its end; `remove`: list items go. The edits are made in that order: puts and removes by the paths of the model
   as it is (removes from the last item, so the paths of the others hold), appends after.
 - A patch is ITSELF A VALUE OF A TYPE, made from the model's type and the model as it is (`PatchLang.ty`): a put's case
-  is named by its path, so the value after it is of that place's type; a remove is one of the items there are. So the
+  is named by its path, so the value after it is of that place's type; a remove is one of the items there are,
+  each at most once (`Ty.Several`: a model wrote one place ~200 times, until its 1800 tokens were spent). So the
   interpretations of the one tree serve it unchanged: its grammar is `G.of(PatchLang.ty(..))` (a path that is not a
   place of this model, or a value not of its place's type, cannot be written), its template `Doc.describe`, its wire
   `Wire`. A refusal names the model's place (`parts[1].value: 'two' is not a number with a unit`), not the patch's.

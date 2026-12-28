@@ -24,3 +24,12 @@ the vocabulary is the okay-effects family's (`../okay-effects/CONCEPT.md`).
   MLX native libs, `MLX_SCALA_LIB`, and the 4-bit Qwen models in the HuggingFace cache), `inlay`, `llmBridge`.
 - A change to an operation: the reference first, then MLX, and an agreement test in `MlxSuite`.
 - MLX streams belong to the thread that made them: load and run a model on one thread (see `WeftBackend`).
+
+## symdex (2026-12-28)
+
+- Who calls, implements or uses a symbol, and which tests to run after a change: ask symdex, not grep: it
+  knows unqualified calls, overloads and dispatch. Text, comments, JSON, scripts: grep. MCP `symdex`, or
+  `~/.symdex/current/symdex/bin/symdex` with `references query=GrammarMode.next callers=true`,
+  `query 'goal=tests_for(@GrammarMode.next, T)'`.
+- The index follows the last JVM compile of THIS checkout: `sbt Test/compile`; a worktree needs its own.
+  The MCP entry is each machine's own: `claude mcp add -s local symdex -- <symdex> serve --root <checkout> --lean`.
