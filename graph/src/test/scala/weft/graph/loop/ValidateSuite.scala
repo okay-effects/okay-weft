@@ -39,6 +39,20 @@ class ValidateSuite extends munit.FunSuite:
     assertEquals(Validate.check(d("2026-11-20"), prose), Nil)
     assert(Validate.check(d("2026-11-21"), prose).nonEmpty)
 
+  test("a count is not of the largest, and leaves out no figure the task states"):
+    val guests = "Of 36 guests, 22 speak Polish, 12 speak Czech and 26 speak Greek. Everyone speaks at least one of " +
+      "the three, and at least 5 speak all three. What is the largest number of guests who can speak exactly two?"
+    val unused = List("22", "12", "26", "5").map(Unused(_, "the model has no field for it"))
+    val wrong = Counting(3, 1, 36, List(Constraint.SumIs(36)), Ask("the number of ways", AskKind.Count), unused)
+    val said = Validate.check(wrong, guests).map(_.toString)
+    assert(said.exists(_.contains("largest")) && said.exists(_.contains("'22'")), said)
+    val dice = "How many ways can 3 dice show a sum of 10? Dice show 1 to 6."
+    val good = Counting(3, 1, 6, List(Constraint.SumIs(10)), Ask("the number of ways", AskKind.Count))
+    assertEquals(Validate.check(good, dice), Nil)
+    assertEquals(Validate.check(good, dice + " At least one way is known."), Nil)
+    assert(Validate.check(good.copy(unused = List(Unused("the first shows 4", "not held"))), dice).nonEmpty)
+    assert(Validate.check(good, dice + " Какая наибольшая сумма?").nonEmpty)
+
   test("a key held as the modulus is refused"):
     val prose = "A table has 7 slots. Insert keys 10, 17, 3 with h(k) = k mod 7 and linear probing step 1."
     val good = Hashing(7, List(10, 17, 3), ProbeRule.Linear(1), 7, ask)

@@ -478,6 +478,11 @@ object Abilities:
   private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
     "say what the message does not state."
 
+  /** the figures of the message the answer was computed without: who reads it can tell that one of them matters */
+  private def unused(model: Json): Option[String] =
+    model.field("unused").toVector.flatMap(_.list).flatMap(_.field("text")).collect { case Json.Str(t) => t }
+      .filter(_.exists(_.isDigit)).reduceOption((a, b) => s"$a, $b")
+
   /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out. An address
    * the text does not state is not told: "how many hosts in a /28" was understood as 0.0.0.0/28, and nobody said that */
   private[abilities] def shown(model: Json, text: String): String =
@@ -496,7 +501,8 @@ object Abilities:
       case Json.Obj(fs) =>
         val held = fs.filterNot((k, v) => Set("class", "ask", "unused")(k) || invented(v)).map((k, v) => s"$k: ${say(v)}")
         s"${model.field("class").fold("")(say)}; ${held.mkString("; ")}; asked: " +
-          model.field("ask").flatMap(_.field("what")).fold("")(say)
+          model.field("ask").flatMap(_.field("what")).fold("")(say) +
+          unused(model).fold("")(u => s"; stated, not used: $u")
       case other => say(other)
 
   private[abilities] val python = "Only Python with math, itertools and datetime runs here"
