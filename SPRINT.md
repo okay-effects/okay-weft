@@ -47,6 +47,11 @@
   the gateway (27 legs of 10 animals; 40 euros of 3 and 6; ages 5 + 3 and 7). No change needed. (2026-12-28)
 - [x] Joint work in English; an outvoted reading that only left something out is no doubt: main 56a2ada, installed on the
   gateway, the published classes are those measured. (2026-12-28)
+- [ ] A contradiction PROVED is told as "CANNOT ... nothing was computed", and the model may not believe it: "94 stamps,
+  Bob 1/5 more than Ann, Cid 1/4 of Bob's and 4 more" (43.2 for Bob) was refused rightly in half a minute, and then the
+  model wrote five programs, over 4 minutes (2026-12-28, the gateway's log 11:58 to 12:02). To say what is proved: no
+  numbers meet these conditions; are they what the text says? Then the task has no answer. Measure: contradictory tasks,
+  time and whether the model says so; and that no answerable task is called impossible.
 - [x] "Three times more points than" is read as 3 times (GSM8K 13, gsm-8: 10, the key 18): left so. Of 26 tasks of GSM8K
   with such words the keys mean "3 times as many" but in that one; "1/5 times more" adds a fifth, and is read so.
 - [x] A right reading "d + d/5" of "1/5 more" was refused, the 1 being in no statement: mended. 36 tasks with such
