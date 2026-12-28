@@ -1,6 +1,6 @@
 package weft.steps
 
-import okay.proof.{Formula, Term}
+import okay.proof.{Formula, Linear, Sort, Term}
 import okay.proof.Formula.*
 import okay.proof.Kernel.Thm
 import okay.proof.Term.V
@@ -50,9 +50,21 @@ private[steps] final class Answers(posed: Posed):
                   "say every unknown's value there (claim them), or show that case impossible"))
             case Nil => solved(es.flatMap(_._2), options)
 
-  /** the number itself: `x = 3`, where `x + 1 = 4` is a condition as good, and no answer to stop at */
+  /** the number itself: `x = 3`, where `x + 1 = 4` is a condition as good, and no answer to stop at; or, there being no
+   * other word for a fraction, what `x = 180/7` is read as */
   def valued(vs: List[V], o: Formula): Boolean = vs.forall(v =>
-    Statement.parts(o).exists { case Eq(a, b) => Set(a, b)(v) && Set(a, b).exists(_.free.isEmpty); case _ => false })
+    Statement.parts(o).exists {
+      case e @ Eq(a, b) => Set(a, b)(v) && Set(a, b).exists(_.free.isEmpty) || fraction(v, e)
+      case _ => false
+    })
+  private def fraction(v: V, e: Eq): Boolean = v.sort == Sort.Dec && e.free == Set(v) &&
+    (Linear.comparison(e).map(_._1) match
+      case Some(l) => l.coeffs.toList match
+          case List((`v`, c)) =>
+            val n = Rat.zero - Rat.of(BigDecimal(l.const)) / Rat.of(BigDecimal(c))
+            !n.whole && st.read(s"${v.name} = $n").contains(e)
+          case _ => false
+      case None => false)
 
   /** a number for each of what is asked */
   def gives(vs: List[V], o: Formula): Boolean = vs.forall(v =>

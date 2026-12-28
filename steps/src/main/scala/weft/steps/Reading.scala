@@ -41,7 +41,21 @@ object Reading:
     val out = number.findAllIn(figures(t.text)).toList.distinct.filterNot(used)
     val unused = Option.when(out.nonEmpty)(s"the text's number(s) ${out.mkString(", ")} are in no condition")
     val form = Steps.of(t).left.toOption.map(why => s"a statement cannot be read: $why")
-    form.toList ++ unused
+    // "no smaller one fits", said as a condition with a name of its own, is what is not read here
+    form.toList ++ form.flatMap(_ => extreme(t)) ++ unused
+
+  private val best =
+    (raw"(?i)\b(?:find|determine|give|what(?:'s| is)|which is)\s+(?:me\s+)?the\s+(?:(smallest|least|lowest|fewest)|" +
+      raw"(?:largest|greatest|biggest|highest))\s+(?:\w+\s+){0,4}?" +
+      raw"(?:that|which|such|for which|with|leaving|divisible)\b").r
+  /** "FIND THE SMALLEST n THAT ..." asked as "find n", and that nothing smaller fits written as a condition on n: it
+   * says so of n itself, and nothing fits, or the wrong one */
+  private def extreme(t: Task): Option[String] = t.ask match
+    case Ask.Find(List(n)) =>
+      best.findFirstMatchIn(sentences(t.text).last).map(m =>
+        s"\"${m.matched}\" is what is asked, and no condition: ask for the " +
+          s"${if m.group(1) != null then "min" else "max"} of $n, and leave out the condition that no other is better")
+    case _ => None
 
   /** ("1 times the square" is the square: no number is lost) */
   private def numbers(s: String): Set[String] =
@@ -67,8 +81,8 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++ empty(t) ++
-    careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++
+    empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -196,9 +210,16 @@ object Reading:
     case x => x == v
 
   /** names worked out and then not used: "b1 = b - 4", and what follows goes on from b again */
-  private def idle(t: Task): List[String] = t.ask match
-    case Ask.Find(asked) =>
-      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+  private def idle(t: Task): List[String] =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    def of(x: Either[String, Set[V]]) = x.toOption.map(_.map(_.name))
+    val spoken = t.ask match
+      case Ask.Find(ns) => Some(ns.toSet)
+      case Ask.Max(s) => of(st.readTerm(s).map(_.free.toSet))
+      case Ask.Min(s) => of(st.readTerm(s).map(_.free.toSet))
+      case Ask.Prove(s) => of(st.read(s).map(_.free.toSet))
+      case Ask.Decide(s) => of(st.read(s).map(_.free.toSet))
+    spoken.toList.flatMap { asked =>
       val atoms = t.givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts)
       st.variables.filterNot(v => asked.contains(v.name) || Changes.is(v.name)).filter { v =>
         // "b1 >= 0" ties it to nothing
@@ -206,7 +227,7 @@ object Reading:
           case List(Eq(a, b)) => is(a, v) || is(b, v)
           case _ => false
       }.map(_.name)
-    case _ => Nil
+    }
 
   /** a sum of money, called real, that is 23 times a count of chests and so on, is whole as they are. One unknown not
    * whole makes all the task's numbers fractions for the judge, and what holds of whole chests only is not provable */

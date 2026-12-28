@@ -776,6 +776,38 @@ class StepsSuite extends munit.FunSuite:
     val much = asked("What is the percentage chance?", "50%" -> "s = 50", "" -> "p = s*48")
     assert(much.exists(_.contains("p = 2400")), much)
 
+  test("a number given to a name no other condition has is asked about whatever the question is"):
+    def asked(ask: Ask, says: String*) =
+      Reading.doubts(Task("", ints("n", "p", "t"), says.toList.map(s => Given(s, s)), ask))
+        .filter(_.contains("used in no"))
+    assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t <= p").length, 1)
+    assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t + p <= n"), Nil)
+    assertEquals(asked(Ask.Min("n - t"), "n = 34", "p = 23", "t <= p"), Nil)
+    assertEquals(asked(Ask.Decide("t < n"), "n = 34", "p = 23", "t <= p"), Nil)
+
+  test("the smallest that fits is what is asked, and no condition"):
+    def asked(text: String, ask: Ask, says: String*) =
+      val t = Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)
+      (Reading.unread(t) ++ Reading.doubts(t)).filter(_.contains("no other is better"))
+    val text = "Find the smallest positive integer that leaves 3 when divided by 7."
+    val it = Ask.Find(List("n"))
+    assertEquals(asked(text, it, "n > 0 and (n < 7 -> not n mod 7 = 3)").length, 1)
+    assertEquals(asked(text, it, "n > 0 and (m < n -> not m mod 7 = 3)").length, 2, "said with the refusal too")
+    assertEquals(asked(text, Ask.Min("n"), "n mod 7 = 3", "n > 0"), Nil)
+    assertEquals(asked("The largest of three numbers is 5. Find the sum.", it, "n = 5"), Nil)
+    assert(asked("What is the greatest number which divides 12 and 18?", it, "n = 6").head.contains("the max of n"))
+
+  test("an answer that is a fraction no decimal is: found and proved by the search, without a step of the proposer"):
+    def alone(says: String*) =
+      val reals = List("a", "b").map(Unknown(_, "", false))
+      Steps.of(Task("", reals, says.toList.map(s => Given(s, s)), Ask.Find(List("a")))).fold(sys.error, identity)
+        .solve(_ => fail("the proposer is asked"), 1, plain = true).outcome
+    alone("a + b = 30", "a = 6*b") match
+      case Outcome.Determined(Answer.Values(a, List(e), _, _)) =>
+        assertEquals((a, e), ("7*a = 180", "a = 180/7, b = 30/7"))
+      case o => fail(o.toString)
+    intercept[munit.FailException](alone("a + b = 30", "a >= 6*b"))
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))
