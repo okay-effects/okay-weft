@@ -144,6 +144,8 @@ A model edits a model of a task through the same tools, in a small language (`lo
   as it is (removes from the last item, so the paths of the others hold), appends after.
 - A patch is ITSELF A VALUE OF A TYPE, made from the model's type and the model as it is (`PatchLang.ty`): a put's case
   is named by its path, so the value after it is of that place's type; a remove is one of the items there are. So the
+  (`Ty.Several`: each at most once. A model decoding greedily wrote one place ~200 times, until its 1800 tokens were
+  spent.)
   interpretations of the one tree serve it unchanged: its grammar is `G.of(PatchLang.ty(..))` (a path that is not a
   place of this model, or a value not of its place's type, cannot be written), its template `Doc.describe`, its wire
   `Wire`. A refusal names the model's place (`parts[1].value: 'two' is not a number with a unit`), not the patch's.
