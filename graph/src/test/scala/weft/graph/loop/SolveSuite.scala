@@ -92,6 +92,9 @@ class SolveSuite extends munit.FunSuite:
     assert(Solve(bridge("how pretty is it")).isLeft)
     // the parts carry different currents, and the question names none
     assert(Solve(bridge("What current flows?")).isLeft)
+    // a part told by its value, when one part has it
+    assertEqualsDouble(v("the current through the 40 ohm resistor"), v("the current through R3"), 1e-12)
+    assert(Solve(bridge("the current through the 60 ohm resistor")).isLeft)
     val row = Circuit(List(Part("V", PartKind.Source, q("9 V"), Ends("b", "a")),
       Part("Resistor1", PartKind.Resistor, q("150 ohm"), Ends("a", "c")),
       Part("Resistor2", PartKind.Resistor, q("47 ohm"), Ends("c", "b"))), "b",
