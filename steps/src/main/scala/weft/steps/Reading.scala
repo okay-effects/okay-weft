@@ -142,7 +142,7 @@ object Reading:
 
   private val chance = raw"(?i)\b(?:chances?|probability)\b".r
   /** AN ANSWER THAT CANNOT BE ONE: "how much more" comes to -6, a chance to 2400 % */
-  private def beyond(t: Task): List[String] = t.ask match
+  def beyond(t: Task): List[String] = t.ask match
     case Ask.Find(List(n)) =>
       val question = sentences(t.text).last
       val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)

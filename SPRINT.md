@@ -41,8 +41,8 @@
   asked about whatever the question is; "the smallest that ..." written as a condition is asked for as min (of five such
   tasks 5 solved, 3 before); an answer that is a fraction is found by the search, without the model (the gateway has no
   model's steps, and refused them all); `conditions` tells a value, "e = 82", and what reaches it, not "e <= 82".
-- [ ] A count that comes to less than 0 in the answer's example (47 of 41 guests): asked about.
-- [ ] The unit beside the value in `conditions` (2000, meant in cents).
+- [x] A count that comes to less than 0 in the answer's example (47 of 41 guests): asked about. (2026-12-28)
+- [x] The meaning, with its unit, beside the value in `conditions`. (2026-12-28)
 - [ ] Conditions proved to contradict each other: say so to the model, not only "refused".
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)

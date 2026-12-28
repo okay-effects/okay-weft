@@ -16,7 +16,9 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     first(text).flatMap { a =>
       log("reading 1:\n" + show(a))
       settle(a, again(a), 2, Nil, Nil)
-    }.flatMap(consistent)
+    }.flatMap(consistent).flatMap(t =>
+      // asked about once already, and read so again: a right proof of it would be a wrong answer
+      Reading.beyond(t).headOption.fold(Right(t))(why => Left(s"the answer could not be one: $why")))
 
   /** CONDITIONS THAT CONTRADICT EACH OTHER are a task with no answer, or a slip two readings share: looked for once,
    * and what is found counts only if a reading not told of it says the same. An outvoted reading that contradicts
