@@ -223,6 +223,11 @@ be gone through in most of them.
 | seed 103 | the model alone | 48 | 0 | 0 | 27, 27 s |
 | | steps | 40 | 0 | 8 | 50, 78 s |
 
+Measured, right / wrong / none, new against 6dbe42e. With the rule as first made: Harder 281 46/0/2 and 43/0/5, 283
+48/0/0 and 45/0/3; GSM8K 12 31/2/3 and 33/2/1 (one of the two wrong by a wrong key), 13 27/2/7 and 29/1/6: failed,
+the oven. With the last condition above, new seeds: Harder 287 47/0/1 and 45/0/3, GSM8K 14 35/0/1 and 35/0/1; six
+tasks of joint work 6, before 3.
+
 **The wrong answer** (seed 107, remainder-2), the first the solver gave on a set it was not mended on: asked for a
 remainder, the settled reading asked whether it is 0, 1 or 2, and this was proved without a fault. The readings had
 differed in the question, and that was not looked at. Now one more reading has to agree. This rule is tested
