@@ -79,6 +79,11 @@ reading, where a name can still be added; all later ones keep to its names, so t
 fractions numbers alone are worked out (`1/(1/4 + 1/7)`, `5*6/(5 + 6)` were refused there, in whole numbers not).
 Joint work, six tasks: 5 proved, before 3.
 
+**Conditions that contradict each other are told to the first reading**, the fewest that do. Most often one name stands
+for what there was at the start and at the end, and a name can be added there only: later readings keep to the names of
+the first. Asked of those too, the model left out what did not fit, and a task with no answer had one. So a settled
+reading that says only what an outvoted, contradictory one says, and less, is not settled.
+
 **An outvoted reading that only left something out is no doubt.** Where all it says follows from the settled reading,
 it does not say otherwise, it says less ("everyone speaks one of them" forgotten, one side of what an islander says).
 It stays a doubt where

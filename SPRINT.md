@@ -51,13 +51,13 @@
   18 tasks on the gateway, 46e70eb: a task with an answer (86, 44, 84 marbles) was called impossible, before it was
   right; the rule said beforehand was: not one. Of 8 with no answer all 8 were told so (before 7): stamps 28 s (before
   none in 420), coins 41 (287), but tickets 235 (37), sum 57 (25), guests 34 (9).
-- [ ] A reading that clashes with ITSELF is no contradiction of the task: "c2 = c2 - c2/2 - 6", one name for before and
+- [x] A reading that clashes with ITSELF is no contradiction of the task: "c2 = c2 - c2/2 - 6", one name for before and
   after, was a first reading of those marbles when asked again alone (the second reading was right, and it was solved).
   Written: an equation with one quantity on both sides that no amounts from 0 up meet is a doubt told to the reader
   (`Reading.itself`). Of 149 such equations kept from the measures it finds 7 more, all slips, none of a right answer.
   Measured (after18, tested46e; `Harder` 293: 48/0/0, 46/0/2; GSM8K 16: 30/2/4, 28/5/3, two keys wrong): the doubt was
   raised in none of 98 tasks, so it does no harm, and its use is not shown.
-- [ ] What clashes is most often no single condition: "a1 = a" at the start, "a = 48" at the end, and the later look at
+- [x] What clashes is most often no single condition: "a1 = a" at the start, "a = 48" at the end, and the later look at
   a contradiction could not mend it, being held to the same names. So conditions that contradict each other are a
   doubt told at the first reading, the fewest of them shown (`Reading.clash`). It goes in with the one above if, against
   tested46e: of 16 tasks with no answer none is given one more than before; on new tasks (`Harder` 307, GSM8K 17) none
@@ -68,6 +68,9 @@
   Mended (after20): the clash is asked of the first reading alone; a settled reading that says only what a clashing one
   says, less, is not settled; "how old", "how long" cannot be less than 0. The same rule, on 8 more tasks with no
   answer (24), `Harder` 311, GSM8K 18, the marbles. (Said beforehand.)
+  Measured (after20): IN. No answer given to any of 24 tasks that have none (tested46e: 1); marbles 14 of 14 solved (12
+  of 14); `Harder` 311 47/0/1 (46/0/2); GSM8K 18 29/1/6 both, the same task wrong: a week's pay taken for a month's.
+  One of `Harder` (liars-1) is lost to "with all that was read its conditions contradict each other". (2026-12-28)
 - [ ] A contradiction told to the model again only after that is in, and only where no one of the 18 tasks nor of new
   ones with an answer is called impossible.
 - [x] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
