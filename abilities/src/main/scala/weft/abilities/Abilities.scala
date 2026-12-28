@@ -470,8 +470,8 @@ object Abilities:
   /** the tool that runs a program of the model's own */
   val compute = "compute"
   /** what is said beside values a program printed for a message that asks one value */
-  private val done = "If a printed value is what the message asks, answer with it, and with the formula in a line if it " +
-    "helps: do not compute it again, by a tool or by hand."
+  private val done = "If a printed value is what the message asks, answer with it, and with the formula in a line if " +
+    "it helps: do not compute it again, by a tool or by hand."
   /** what is left when no calculator could be made for a message */
   private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
     "say what the message does not state."
