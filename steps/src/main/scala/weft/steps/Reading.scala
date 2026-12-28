@@ -86,7 +86,7 @@ object Reading:
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
   def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ shared(t) ++
-    itself(t) ++ clash(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+    itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -128,9 +128,10 @@ object Reading:
       "and after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
 
   /** CONDITIONS THAT CONTRADICT EACH OTHER, the fewest that do: "a1 = a" at the start and "a = 48" at the end. Said
-   * here, where a name can still be added: a second reading keeps to the names of the first, and could not mend it.
-   * Those that clash in whole numbers alone are asked about apart (`pieces`) */
-  private def clash(t: Task): List[String] =
+   * of the first reading alone, where a name can still be added: held to the names there are, the model left out
+   * "30 in two days", and a task with no answer had one. Those that clash in whole numbers alone are asked about
+   * apart (`pieces`) */
+  def clash(t: Task): List[String] =
     if t.givens.length < 2 || !contradicts(t, t.givens) || pieces(t).nonEmpty then Nil
     else
       val fewest = t.givens.foldLeft(t.givens) { (kept, g) =>
@@ -166,6 +167,7 @@ object Reading:
         "that is not negative)?")
     case _ => Nil
 
+  private val amount = raw"(?i)\bhow (?:many|much|old|long|far|tall|heavy)\b".r
   private val chance = raw"(?i)\b(?:chances?|probability)\b".r
   /** AN ANSWER THAT CANNOT BE ONE: "how much more" comes to -6, a chance to 2400 % */
   def beyond(t: Task): List[String] = t.ask match
@@ -176,8 +178,9 @@ object Reading:
       val value =
         for v <- st.variables.find(_.name == n); m <- engines(st, t, Judge()).fits(fs).headOption yield m(v)
       value.toList.flatMap { x =>
-        if x.compare(Rat.zero) < 0 && raw"(?i)\bhow (?:many|much)\b".r.findFirstIn(question).isDefined then
-          List(s"the text asks how much or how many, and by these conditions $n = $x, less than 0: does it ask of " +
+        if x.compare(Rat.zero) < 0 && amount.findFirstIn(question).isDefined then
+          List(s"the text asks for an amount (how many, how much, how old), and by these " +
+            s"conditions $n = $x, less than 0: does it ask of " +
             "other quantities (what they were before a change), or is one of the conditions the wrong way round?")
         else if x.compare(Rat(100)) > 0 && chance.findFirstIn(question).isDefined then
           List(s"by these conditions $n = $x, and a chance is at most 100 percent: is a division by 100 missing?")
@@ -319,6 +322,13 @@ object Reading:
       if more.isEmpty then integer else go(integer ++ more)
     val are = go(unknowns.filter(_.integer).map(_.name).toSet)
     unknowns.map(u => u.copy(integer = are(u.name)))
+
+  /** `less` says nothing that `more` does not say in the same words, and leaves something out */
+  def within(t: Task, less: List[Given], more: List[Given]): Boolean =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    def said(gs: List[Given]) = gs.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts).toSet
+    val (a, b) = (said(less), said(more))
+    a.subsetOf(b) && a != b
 
   /** the conditions cannot all hold: so the task has no answer, or it is misread */
   def contradicts(t: Task, givens: List[Given], judge: Judge = Judge()): Boolean =

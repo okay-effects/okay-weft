@@ -34,7 +34,12 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
    * and what is found counts only if a reading not told of it says the same. An outvoted reading that contradicts
    * itself is no doubt of one that does not */
   private def consistent(t: Task): Either[String, Task] =
-    if !Reading.contradicts(t, t.givens) then Right(t.copy(others = t.others.filterNot(Reading.contradicts(t, _))))
+    if !Reading.contradicts(t, t.givens) then
+      val (clash, others) = t.others.partition(Reading.contradicts(t, _))
+      // unless it says all the settled one does and more: then the settled one left out what does not fit
+      if clash.exists(Reading.within(t, t.givens, _)) then
+        Left("the task's reading is not settled: with all that was read its conditions contradict each other")
+      else Right(t.copy(others = others))
     else
       log("the conditions contradict each other: read once more")
       def same(a: Task, b: Task) = Reading.compare(a, b).exists(_.isEmpty)
@@ -55,7 +60,8 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
             case _ => Left("the task's reading is not settled: read one way its conditions contradict each other")
         case _ => Right(t)
 
-  private def attempt(system: String, user: String, tries: Int)(make: Json => Task): Either[String, Task] =
+  private def attempt(system: String, user: String, tries: Int, ofIt: Task => List[String] = Reading.doubts)(
+      make: Json => Task): Either[String, Task] =
     def go(n: Int, said: String, doubted: Boolean): Either[String, Task] =
       val reply = ask(system, user + said, taskShape, if said == Model.nothing then 0.7 else 0)
       val made =
@@ -65,7 +71,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
         }
       // the last time a quote not of the text is let be: right readings were lost for "(implied: not negative)"
       val wrong = made.fold(List(_), if n <= 1 then Reading.unread else Reading.faults)
-      val doubts = if doubted || wrong.nonEmpty then Nil else made.fold(_ => Nil, Reading.doubts)
+      val doubts = if doubted || wrong.nonEmpty then Nil else made.fold(_ => Nil, ofIt)
       if doubts.nonEmpty then
         log(s"reading doubted: ${doubts.mkString("; ")}")
         go(
@@ -89,7 +95,7 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     go(tries, "", doubted = false)
 
   private def first(text: String): Either[String, Task] =
-    attempt(readingWords, s"TASK:\n$text", 3)(task(text, _))
+    attempt(readingWords, s"TASK:\n$text", 3, t => Reading.clash(t) ++ Reading.doubts(t))(task(text, _))
 
   /** a second reading over the same unknowns, the first's conditions not shown */
   private def again(a: Task): Either[String, Task] =

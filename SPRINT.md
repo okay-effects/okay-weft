@@ -62,6 +62,12 @@
   doubt told at the first reading, the fewest of them shown (`Reading.clash`). It goes in with the one above if, against
   tested46e: of 16 tasks with no answer none is given one more than before; on new tasks (`Harder` 307, GSM8K 17) none
   wrong on `Harder`, no more wrong by hand, at most 2 fewer right; on the marbles no fewer answered. (Said beforehand.)
+  Measured (after19): NOT in: of 16 tasks with no answer 2 were given one, before none. "30 cups in two days" was left
+  out by the settling reading, asked of the clash too with the names fixed; "how old" came to -160. `Harder` 307 47/0/1
+  (46/0/2), GSM8K 17 32/1/3 (31/1/4), marbles 13 of 14 solved (12).
+  Mended (after20): the clash is asked of the first reading alone; a settled reading that says only what a clashing one
+  says, less, is not settled; "how old", "how long" cannot be less than 0. The same rule, on 8 more tasks with no
+  answer (24), `Harder` 311, GSM8K 18, the marbles. (Said beforehand.)
 - [ ] A contradiction told to the model again only after that is in, and only where no one of the 18 tasks nor of new
   ones with an answer is called impossible.
 - [x] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:

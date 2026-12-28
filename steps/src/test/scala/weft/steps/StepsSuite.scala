@@ -940,14 +940,26 @@ class StepsSuite extends munit.FunSuite:
 
   test("conditions that contradict each other: the fewest that do are asked about while names can be added"):
     def asked(says: String*) =
-      Reading.doubts(Task("", ints("a", "a1", "b"), says.map(Given("", _)).toList, Ask.Prove("a = a")))
-        .filter(_.contains("no numbers meet"))
+      Reading.clash(Task("", ints("a", "a1", "b"), says.map(Given("", _)).toList, Ask.Prove("a = a")))
     val one = asked("b >= 0", "a1 = a", "b = 3", "a = a1 - b", "a = 48")
     assertEquals(one.length, 1)
     assert(one.head.contains("\"a1 = a\", \"b = 3\", \"a = a1 - b\". Is"), one.head)
     assertEquals(asked("b >= 0", "b = 3", "a = a1 - b", "a = 48"), Nil)
     // in whole numbers alone: whether a part of it is possible is asked apart
     assertEquals(asked("b = 7", "36 = b*a"), Nil)
+
+  test("a settled reading that only left out what does not fit is not settled"):
+    val t = Task("", ints("s", "a", "b"), Nil, Ask.Find(List("b")))
+    def gs(says: String*) = says.map(Given("", _)).toList
+    val all = gs("s = 30 and s = a + b", "a = 12", "b = 2*a")
+    assert(Reading.within(t, gs("s = 30", "a = 12", "b = 2*a"), all))
+    assert(!Reading.within(t, all, all) && !Reading.within(t, gs("s = 30", "a = 13"), all))
+
+  test("an age less than 0 cannot be the answer"):
+    def asked(q: String) = Reading.beyond(Task(q, ints("t", "s"),
+      List(Given("", "t = 4*s"), Given("", "t + 10 = 5*(s + 10)")), Ask.Find(List("t"))))
+    assertEquals(asked("How old is Tom now?").length, 1)
+    assertEquals(asked("What is t?"), Nil)
 
   test("names and words beside each other: 2c is twice c, the longest name, the words before what is measured"):
     val changed = Changes.told(Task("", ints("c", "t"), List(Given("", "c := c - 4"), Given("", "t = 2c + 3*c")),
