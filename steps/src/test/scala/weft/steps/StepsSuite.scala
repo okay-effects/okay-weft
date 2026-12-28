@@ -44,6 +44,7 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x = 90/y + 6/y"), Right("y != 0 and x*y = 96"))
     assertEquals(s("6/x < 2"), Right("(0 < x and 6 < 2*x) or (x < 0 and 2*x < 6)"))
     List("3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))
+    assert(s("Ann's rate = 1/4").left.exists(_.contains("\"Ann's\" is words")))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
 
   test(

@@ -75,6 +75,10 @@ guests there is indeed no answer.
 **One name for several quantities.** `t = 9`, `t = 12` and `1/t = 1/9 + 1/12`: the two pipes and both. Said to the first
 reading, where a name can still be added; all later ones keep to its names, so there it could not be mended.
 
+**What was refused of right readings.** `t = 1/(1/a + 1/b)` is read now, with a, b and a + b not 0; and where the task has
+fractions numbers alone are worked out (`1/(1/4 + 1/7)`, `5*6/(5 + 6)` were refused there, in whole numbers not).
+Joint work, six tasks: 5 proved, before 3.
+
 **An outvoted reading that only left something out is no doubt.** Where all it says follows from the settled reading,
 it does not say otherwise, it says less ("everyone speaks one of them" forgotten, one side of what an islander says).
 It stays a doubt where

@@ -443,8 +443,10 @@ object Statement:
     while at < s.length do
       token.findPrefixMatchOf(s.substring(at)) match
         case Some(m) => { out += same.getOrElse(m.group(1), m.group(1)); at += m.end }
-        case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood: a name is one word, of letters " +
-            "alone, and is among the unknowns")
+        case None if s.charAt(at) == '\'' || s.charAt(at) == '’' =>
+          fail(s"\"${s.take(at + 2)}\" is words, no name: add the quantity to the unknowns, a name of one word, or " +
+            "write the condition with their names and numbers alone")
+        case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood")
     // "n is even", "n is an integer"
     out.result().filterNot(Set("is", "an"))
 
