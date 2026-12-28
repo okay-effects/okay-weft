@@ -778,11 +778,24 @@ class StepsSuite extends munit.FunSuite:
 
   test("a number given to a name no other condition has is asked about whatever the question is"):
     def asked(ask: Ask, says: String*) =
-      Reading.doubts(Task("", ints("n", "p", "t"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("used in no"))
+      Reading.doubts(Task("", ints("n", "p", "t"), says.toList.map(s => Given(s, s)), ask))
+        .filter(_.contains("used in no"))
     assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t <= p").length, 1)
     assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t + p <= n"), Nil)
     assertEquals(asked(Ask.Min("n - t"), "n = 34", "p = 23", "t <= p"), Nil)
     assertEquals(asked(Ask.Decide("t < n"), "n = 34", "p = 23", "t <= p"), Nil)
+
+  test("the smallest that fits is what is asked, and no condition"):
+    def asked(text: String, ask: Ask, says: String*) =
+      val t = Task(text, ints("n"), says.toList.map(s => Given(s, s)), ask)
+      (Reading.unread(t) ++ Reading.doubts(t)).filter(_.contains("no other is better"))
+    val text = "Find the smallest positive integer that leaves 3 when divided by 7."
+    val it = Ask.Find(List("n"))
+    assertEquals(asked(text, it, "n > 0 and (n < 7 -> not n mod 7 = 3)").length, 1)
+    assertEquals(asked(text, it, "n > 0 and (m < n -> not m mod 7 = 3)").length, 2, "said with the refusal too")
+    assertEquals(asked(text, Ask.Min("n"), "n mod 7 = 3", "n > 0"), Nil)
+    assertEquals(asked("The largest of three numbers is 5. Find the sum.", it, "n = 5"), Nil)
+    assert(asked("What is the greatest number which divides 12 and 18?", it, "n = 6").head.contains("the max of n"))
 
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
