@@ -285,7 +285,10 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def looked(text: String, started: Long): Seen =
     Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { n =>
       val program = Programs.inside(text)
-      val plan = if n.whole || program.nonEmpty then Vector.empty else several(text)
+      // formulas alone are one program: listing their parts took as long as writing it
+      val formulas = n.by.name == Calculator.arithmetic.name && Abilities.ends(text) == text
+      val plan = if n.whole || program.nonEmpty then Vector.empty
+        else if formulas then Vector(step(n.by, text, "")) else several(text)
       if plan.nonEmpty then planned(text, plan, started) else once(text, n, program)
     }
 
@@ -342,12 +345,17 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         case Right((by, task, _)) if steps.exists(s => s.by.name == by.name && s.task == task) =>
           left(steps, s"${by.name} was given this task already")
         case Right((by, task, name)) =>
-          val step = Step(by, task, worded(Task(task), by, Use.How.Part), name)
-          val fresh = step.value.exists(!known.contains(_))
-          go(steps :+ step, if fresh then 0 else idle + 1)
+          val next = step(by, task, name)
+          val fresh = next.value.exists(!known.contains(_))
+          go(steps :+ next, if fresh then 0 else idle + 1)
     first match
       case Vector(Step(_, `text`, a: Reply.Answered, _)) if nothingMore(text, a.answer) => answered(text, a)
+      case Vector(s) if s.value.isEmpty && s.by.name == Calculator.arithmetic.name =>
+        left(first, "there is nothing to compute from")
       case _ => go(first, if values(first).isEmpty then 1 else 0)
+
+  private def step(by: Calculator, task: String, name: String) =
+    Step(by, task, worded(Task(task), by, Use.How.Part), name)
 
   /** what is still to be computed of a message: a calculator, its task and what it finds; or `Left`: whether that is
    * because nothing is missing. Each value is told with what it is: of 1000, 1260 and 210 alone, a profit was taken
@@ -368,8 +376,13 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     if name.toLowerCase.startsWith(Calculator.nothing) || name.isEmpty && by.isEmpty then Left(true)
     else
       val stated = Programs.stated((text +: known).mkString("\n"))
-      val task = Some(field("task")).filter(t => t.nonEmpty && Programs.numbers(t).subsetOf(stated))
-      by.map((_, task.getOrElse(Calculator.only(text, known, name)), name)).toRight(false)
+      by.map { c =>
+        // one program computes all that is left, each value from the one before: a program a value took 8 steps for 5
+        val rest = c.name == Calculator.arithmetic.name && Abilities.ends(text) == text
+        val task = Some(field("task")).filter(t => !rest && t.nonEmpty && Programs.numbers(t).subsetOf(stated))
+        (c, task.getOrElse(Calculator.only(text, known, if rest then Calculator.left else name)),
+          if rest then "" else name)
+      }.toRight(false)
 
   /** whether what was computed is ALL a message asks for, so that it is the answer and no model goes on from it. A
    * model given exact values computed them once more whatever it was told of them: 52 s of a turn of 103. The
@@ -402,9 +415,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       task <- if alone then Some(text)
         else p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
     yield (by, task)
-    put.distinct.grouped(Calculator.together).toVector.flatMap(
-      Abilities.atOnce(_)((by, task) =>
-        Step(by, task, worded(Task(task), by, Use.How.Part), if alone then "" else task)))
+    // what formulas give is one program, however many values it prints
+    val (plain, solved) = put.distinct.partition(_._1.name == Calculator.arithmetic.name)
+    val program = plain.headOption.map((by, _) => (by, plain.map(_._2).mkString("\n")))
+    (solved ++ program).grouped(Calculator.together).toVector.flatMap(
+      Abilities.atOnce(_)((by, task) => step(by, task, if alone then "" else task)))
 
   /** this turn's message was computed from: nothing is missing that `teach` could add */
   @volatile private var settled = false

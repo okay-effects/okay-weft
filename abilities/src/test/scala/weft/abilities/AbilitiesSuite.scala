@@ -143,7 +143,7 @@ class AbilitiesSuite extends munit.FunSuite:
     // more is asked: a program written for it, run, and told with what it gave
     val source = "```python\nk = 37 + 5\nprint(\"k:\", k)\n```"
     look("part: why 37 times?", source) match
-      case Seen.Findings(t) =>
+      case Seen.Computed(t) =>
         assert(t.contains("k = 37 + 5") && t.contains("PRINTED: k: 42") && t.contains("does not state: 5"), t)
       case other => fail(other.toString)
     assertEquals(look("part: why?", "NONE"), Seen.Nothing)
@@ -182,7 +182,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("several values, all computed from all the message says, are the answer; one left out, or more asked, is not"):
     def one(t: String) = s"""{"first":{"calculator":"counting","task":"$t"},"others":[]}"""
     def look(message: String, task: String) = { parts = one(task); abilities().look(message) }
-    val text = "Part: 35 heads, 94 legs. How many hens and rabbits?"
+    val text = "Legs: 35 heads, 94 legs. How many hens and rabbits?"
     assertEquals(look(text, text), Seen.Answer(s"6 * 7\nSURE: ${Sure.Read.say}\nANSWER: 42"))
     // an only part is computed from the message itself, whatever the model put for it
     asked = Vector.empty
@@ -198,7 +198,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("a plan made step by step: what is missing is named and computed until nothing is"):
     def step(missing: String, t: String, c: String = "counting") =
       s"""{"missing":"$missing","calculator":"$c","task":"$t"}"""
-    val text = "Part: 35 heads, 94 legs: how many hens? What are they worth at 7 each, and why?"
+    val text = "Legs: 35 heads, 94 legs: how many hens? What are they worth at 7 each, and why?"
     parts = """{"first":{"calculator":"counting","task":"how many hens?"},"others":[]}"""
     val replies = Iterator.from(42) // a new value each time
     def plan(steps: String*) =
@@ -237,7 +237,7 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(asked.size, Calculator.most)
 
   test("a plan whose steps give nothing new ends"):
-    val text = "Part: 35 heads, 94 legs: how many hens, and why?"
+    val text = "Legs: 35 heads, 94 legs: how many hens, and why?"
     parts = """{"first":{"calculator":"counting","task":"how many hens?"},"others":[]}"""
     left = (1 to 9).map(n => s"""{"missing":"m$n","calculator":"counting","task":"35${"?" * n}"}""").toList
     val seen = abilities().look(s"$text Explain it.")
@@ -258,8 +258,8 @@ class AbilitiesSuite extends munit.FunSuite:
 
   test("what was computed before the model answers needs no teaching"):
     val a = abilities()
-    parts = """{"first":{"calculator":"counting","task":"Part: 3 of 5"},"others":[]}"""
-    assert(a.look("Part: 3 of 5, and what do you advise?").isInstanceOf[Seen.Computed])
+    parts = """{"first":{"calculator":"counting","task":"Legs: 3 of 5"},"others":[]}"""
+    assert(a.look("Legs: 3 of 5, and what do you advise?").isInstanceOf[Seen.Computed])
     val said = use(a, "teach", lesson(examples))
     assert(said.startsWith("NOT NEEDED"), said)
     assert(use(abilities(), "teach", lesson(examples)).startsWith("LEARNED"))

@@ -121,9 +121,12 @@ the last two (11 in the first), 7 of 12 answered with no model after the calcula
 **A plan made step by step.** What needs an earlier result ("and what would the takings be at 15 euros?") is not planned
 ahead: a plan written whole solved 20 of 39 tasks in the orchestra, one made step by step 38. When the first parts are
 computed, the model is asked what is STILL missing, seeing the values: `{missing, calculator, task}`. Code computes it
-and asks again. Each value is told with what it is, its task or its name: told as bare numbers, 1000, 1260 and 210 gave
-a profit of 26 % for 47, "exact" for a task that was put wrongly. A task with a number that neither the message nor a value has was half done by the model in its
-head: the calculator is given the message, the values and the name of what is missing instead. The plan ends:
+and asks again. What formulas give is ONE step, however many values it is: a program prints up to eight, each from the
+one before. A step a value took 8 steps for 5 values, 45 s against 36 with no plan at all; so a message of formulas alone
+is given to a program without a list, and rounds are left for what needs another calculator. Each value is told with
+what it is, its task or its name: told as bare numbers, 1000, 1260 and 210 gave a profit of 26 % for 47, "exact" for a
+task that was put wrongly. A task with a number that neither the message nor a value has was half done by the model in
+its head: the calculator is given the message, the values and the name of what is missing instead. The plan ends:
 
 | when | the model then |
 |---|---|

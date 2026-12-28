@@ -106,6 +106,7 @@ object Calculator:
   /** the task of a step when the model's own words for it will not do */
   def only(text: String, known: Vector[String], missing: String): String =
     s"$text\n\nComputed already, exactly:\n${known.mkString("\n")}\n\nFind only this: $missing"
+  val left = "every value the message asks for that is not computed yet"
   val nothing = "nothing"
   def lacks(names: List[String]): Ty =
     Ty.Record(List("missing" -> Ty.Text, "calculator" -> Ty.Enum(names), "task" -> Ty.Text))
