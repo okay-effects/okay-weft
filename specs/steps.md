@@ -391,6 +391,11 @@ for 40" read as 40 each): asked about, and read so again. So such an answer, les
 a chance over 100, is not given at all when the reading asked about it still says it: of all the logs' five negative
 answers none was right. That is after the measure, and made of tests and that one task.
 
+**Work done together** ("one pipe fills a tank in 9 hours, another in 12"): `1/t = 1/9 + 1/12` is read since a division
+by an unknown is, and proved, 36/7, in 6 to 14 s. The choice sent such tasks to `arithmetic`, where the model often gave
+no answer at all; told of them in the line of `conditions`, it sends 5 of 5 there, and of 77 other messages none moves.
+The wording matters: "how long several take together, each at a given speed" took 3 of 5, and moved a bug report.
+
 A count below 0 where the largest or smallest is reached is asked about: the 47 of 41 guests, read again, gets its
 conditions `>= 0`, and no wrong answer. The meaning of what is asked stands beside the value, "a = 17 (Ann's age)", in the
 language of the task, and the reader is asked for the unit.

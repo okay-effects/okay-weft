@@ -21,6 +21,9 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
         def meant(answer: String) =
           t.unknowns.filter(u => u.meaning.trim.nonEmpty && s"\\b${u.name}\\b".r.findFirstIn(answer).isDefined) match
             case Nil => ""
+            // the reader writes of a Russian task in English as often as not: then the task's own question
+            case us if us.exists(u => Proved.cyrillic(u.meaning) != Proved.cyrillic(task.text)) =>
+              s" (${Reading.sentences(task.text).last})"
             case List(u) => s" (${u.meaning.trim})"
             case us => us.map(u => s"${u.name}: ${u.meaning.trim}").mkString(" (", ", ", ")")
         def told(answer: String, because: Vector[String]) =
@@ -44,6 +47,8 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
           case Outcome.Unknown(_) => Reply.Cannot("neither proved nor refuted")
 
 object Proved:
+  private def cyrillic(s: String): Boolean = s.exists(c => c >= 'а' && c <= 'ґ')
+
   /** a bound that is reached, as a value: `e <= 82` is `e = 82`, `52 <= n` is `n = 52` */
   private def valued(bound: String): String = bound.split(" <= ") match
     case Array(n, e) if n.forall(c => c.isDigit || c == '-') => s"$e = $n"

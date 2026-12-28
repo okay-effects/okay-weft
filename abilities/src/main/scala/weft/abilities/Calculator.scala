@@ -49,7 +49,8 @@ object Calculator:
 
   /** numbers told of by conditions: every step proved (module `steps`), where the gateway gives it a model to read with */
   val conditions: Calculator = Calculator("conditions", "unknown numbers from given conditions on them: equations, " +
-    "limits, remainders, every number that fits; the most that can be made or earned within given limits, the least " +
+    "limits, remainders, every number that fits; the time a job or a tank takes with several at work together, from the " +
+    "time each takes alone; the most that can be made or earned within given limits, the least " +
     "that is enough")
 
   /** what none of the others takes, by a program written for it */
