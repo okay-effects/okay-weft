@@ -30,10 +30,15 @@
   (DONE 2026-12-26)
 - [x] Tasks of others (GSM8K, MATH levels 4-5; `Bench file=...`). GSM8K 13 of 24 at first, 31 of 36 other ones once every
   quantity is to be named (the model alone 35); MATH 1 of 24: out of the language's reach. (DONE 2026-12-26)
-- [~] **Merge and republish everything** (the owner, 2026-12-27: "merge all into main and republish, do not forget"), once
+- [x] **Merge and republish everything** (the owner, 2026-12-27: "merge all into main and republish, do not forget"), once
   the measures are no worse: okay-weft `steps` -> main; okay-proof `native` -> master; both republished on Pages as
   0.1.0 (never a new version), a clean ivy home builds; the other session's branches (grammar-list-break, parts-at-once,
   okay-mlx proved-ask) by that session, rebased second; then the gateway installed and its version checked.
+  DONE 2026-12-28: okay-weft main a21b7f3 (steps, gravity, parts at once) and Pages; okay-proof 975c725; okay-mlx 8f42edd
+  installed on :8090. Checked: a new project with empty caches solves by the published jar, its classes are the ones
+  measured (1030d79); `conditions` is called on the installed gateway.
+- [ ] `steps-after`: an unused number asked about whatever the question is (not measured). A largest or smallest told as
+  its value, not as "e <= 90". Conditions proved to contradict each other: say so to the model, not only "refused".
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)
 - [x] Empty readings: the reply told to be on one line; 25 of 36 read right at once, was 9. (DONE 2026-12-27)
