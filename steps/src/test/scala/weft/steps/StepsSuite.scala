@@ -776,6 +776,14 @@ class StepsSuite extends munit.FunSuite:
     val much = asked("What is the percentage chance?", "50%" -> "s = 50", "" -> "p = s*48")
     assert(much.exists(_.contains("p = 2400")), much)
 
+  test("a number given to a name no other condition has is asked about whatever the question is"):
+    def asked(ask: Ask, says: String*) =
+      Reading.doubts(Task("", ints("n", "p", "t"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("used in no"))
+    assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t <= p").length, 1)
+    assertEquals(asked(Ask.Max("t"), "n = 34", "p = 23", "t + p <= n"), Nil)
+    assertEquals(asked(Ask.Min("n - t"), "n = 34", "p = 23", "t <= p"), Nil)
+    assertEquals(asked(Ask.Decide("t < n"), "n = 34", "p = 23", "t <= p"), Nil)
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))

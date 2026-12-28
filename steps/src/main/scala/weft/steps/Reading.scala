@@ -196,9 +196,16 @@ object Reading:
     case x => x == v
 
   /** names worked out and then not used: "b1 = b - 4", and what follows goes on from b again */
-  private def idle(t: Task): List[String] = t.ask match
-    case Ask.Find(asked) =>
-      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+  private def idle(t: Task): List[String] =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    def of(x: Either[String, Set[V]]) = x.toOption.map(_.map(_.name))
+    val spoken = t.ask match
+      case Ask.Find(ns) => Some(ns.toSet)
+      case Ask.Max(s) => of(st.readTerm(s).map(_.free.toSet))
+      case Ask.Min(s) => of(st.readTerm(s).map(_.free.toSet))
+      case Ask.Prove(s) => of(st.read(s).map(_.free.toSet))
+      case Ask.Decide(s) => of(st.read(s).map(_.free.toSet))
+    spoken.toList.flatMap { asked =>
       val atoms = t.givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts)
       st.variables.filterNot(v => asked.contains(v.name) || Changes.is(v.name)).filter { v =>
         // "b1 >= 0" ties it to nothing
@@ -206,7 +213,7 @@ object Reading:
           case List(Eq(a, b)) => is(a, v) || is(b, v)
           case _ => false
       }.map(_.name)
-    case _ => Nil
+    }
 
   /** a sum of money, called real, that is 23 times a count of chests and so on, is whole as they are. One unknown not
    * whole makes all the task's numbers fractions for the judge, and what holds of whole chests only is not provable */
