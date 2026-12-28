@@ -82,8 +82,8 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ itself(t) ++
-    added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ pieces(t) ++
+    itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -180,6 +180,23 @@ object Reading:
         case below => List(s"these conditions allow ${below.mkString(", ")}: if that is a count of things, it cannot " +
               "be less than 0, and a condition must say so")
     }
+
+  /** WHOLE NUMBERS WHERE A PART IS POSSIBLE: "how many hours" read as a count, and 36 = 7*t has no answer. Asked, and
+   * not changed here: of guests it has none indeed */
+  private def pieces(t: Task): List[String] =
+    val parts = t.copy(unknowns = t.unknowns.map(_.copy(integer = false)))
+    val st = Statement(t.unknowns.map(_.name), Sort.Dec)
+    val read = t.givens.filter(_.says.trim.nonEmpty).map(g => st.read(g.says))
+    if !t.unknowns.exists(_.integer) || read.exists(_.isLeft) || !contradicts(t, t.givens) then Nil
+    else
+      val fs = read.flatMap(_.toOption) ++ st.definitions.flatMap(_.says)
+      engines(st, parts, Judge()).fits(fs).headOption.toList.flatMap(m =>
+        st.variables.zip(t.unknowns).collect { case (v, u) if u.integer && !m(v).whole => s"${v.name} = ${m(v)}" }
+      ) match
+        case Nil => Nil
+        case are => List(s"in whole numbers these conditions contradict each other, and ${are.mkString(", ")} would " +
+              "fit them: is that a count of things, which must be whole (then leave it an integer), or a time, a " +
+              "length, a weight, an amount, of which there can be a part (then its kind is real)?")
 
   def sentences(text: String): List[String] =
     val ends = "[.?!]\\s+".r.findAllMatchIn(text.trim).map(_.end).toList

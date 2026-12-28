@@ -66,6 +66,11 @@ A condition that quotes a number no statement has ("at most 47 kg and 40 litres"
 once. In an outvoted reading such a condition is replaced by the settled one; all else that reading says still stands
 as a doubt.
 
+**Whole numbers where a part is possible.** "How many hours do both need together?" was read as a count, and
+`36 = 7*t` has no answer in whole numbers: refused each time. Where the conditions contradict each other in whole
+numbers alone, the one who read is asked once, with the value that would fit (`t = 36/7`), whether that is a count of
+things or a quantity that has parts. The kind is not changed by code: of guests there is indeed no answer.
+
 **An outvoted reading that only left something out is no doubt.** Where all it says follows from the settled reading,
 it does not say otherwise, it says less ("everyone speaks one of them" forgotten, one side of what an islander says).
 It stays a doubt where

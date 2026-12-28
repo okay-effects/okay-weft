@@ -829,6 +829,15 @@ class StepsSuite extends munit.FunSuite:
     assert(no.left.exists(_.contains("t = -110")), no)
     assert(Model((_, _, _, _) => reply("t = 90 - 40 + 0*5")).read(prose).isRight)
 
+  test("whole numbers that contradict each other where parts would fit: asked about, not changed"):
+    def t(kind: Boolean, says: String*) = Task("Together?", List(Unknown("t", "hours for both together", kind)),
+      says.toList.map(Given("Together?", _)), Ask.Find(List("t")))
+    val pipes = "t/9 + t/12 = 1"
+    assert(Reading.doubts(t(true, pipes)).exists(_.contains("t = 36/7")))
+    assertEquals(Reading.doubts(t(false, pipes)), Nil)
+    assertEquals(Reading.doubts(t(true, "t/3 + t/6 = 1")), Nil)
+    assert(!Reading.doubts(t(true, "t = 3", "t = 4")).exists(_.contains("whole numbers")), "parts help nothing")
+
   test("an outvoted reading that only left something out is no doubt; one that understood the words otherwise is"):
     def end(ask: Ask, says: String*)(other: String*) =
       def gs(of: Seq[String]) = of.toList.map(s => Given(s, s))
