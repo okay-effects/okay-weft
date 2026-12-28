@@ -61,8 +61,9 @@ object Reading:
   /** ("1 times the square" is the square: no number is lost) */
   private def numbers(s: String): Set[String] =
     number.findAllIn(figures(s).replaceAll(raw"\b1 times\b", "")).map(written).toSet
-  /** "1/5 of it" is x/5: the 1 is in no statement, and none is missing */
-  private def parts(words: String): String = words.replaceAll(raw"(?<![\d.,/])1\s?/\s?(?=\d)", "")
+  /** "1/5 of it" is x/5: the 1 is in no statement, and none is missing (no look-around: Scala Native's regular
+   * expressions refuse it) */
+  private def parts(words: String): String = words.replaceAll(raw"(^|[^\d.,/])1\s?/\s?(\d)", "$1$2")
   /** $5.00 is 5 */
   private def written(n: String): String =
     if n.contains(".") then n.reverse.dropWhile(_ == '0').dropWhile(_ == '.').reverse else n
