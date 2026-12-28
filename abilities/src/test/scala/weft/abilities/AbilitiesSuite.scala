@@ -226,7 +226,7 @@ class AbilitiesSuite extends munit.FunSuite:
       case Seen.Findings(t) =>
         assert(t.contains("PRINTED: n: 6") && t.contains("SAID: not the balance"), t)
         // the value is there: the model is told to use it, and no calculator is made for it in this turn
-        assert(t.endsWith("by a tool or by hand."), t)
+        assert(t.endsWith("in the language of the message."), t)
         assert(use(a, "teach", """{"question":"solve this"}""").startsWith("NOT NEEDED"))
       case other => fail(other.toString)
     // only the day is known: the model computes on, nothing says that it is done
