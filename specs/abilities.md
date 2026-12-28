@@ -136,6 +136,10 @@ day of its training ("today is June 25, 2025"); told only the day, it held "the 
 "exact" and wrong. As a stated date it must be held, or the task is refused. New Year and Christmas are written as dates the same way
 (the next one; the last one after "since"), unless the task states a year.
 
+**In the person's language.** A whole answer goes to the person as it is, so its own words, a weekday, yes and no are
+said in the language of the message (`Told`: English, Russian, Ukrainian, Polish, told by the letters). What a model reads
+stays the English lines of `Reply.text`. How the task was understood and why are the engine's words, not translated.
+
 **A turn's own calls** (okay-llm `Abled`) end when the same call is made again, after six rounds, or after two minutes. A
 turn that would then end with nothing said is begun once more without the tools: "write a function that adds 45 days" was
 an empty answer after two minutes of trying the function out. `teach` is refused in a turn whose values were computed: a

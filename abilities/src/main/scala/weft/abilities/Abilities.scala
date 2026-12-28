@@ -285,7 +285,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       case None if whole => worded(Task(text), by, Use.How.Whole)
       case None => several(text).getOrElse(worded(Task(text), by, Use.How.Part))
     said match
-      case a: Reply.Answered if whole => Seen.Answer(a.text)
+      case a: Reply.Answered if whole => Seen.Answer(Told.in(text).text(a, text))
       case Reply.Answered(understood, because, answer, sure) =>
         val found = Option.when(understood.nonEmpty)(s"UNDERSTOOD: $understood") ++: because :+ s"RESULT: $answer"
         rest(Reply.Partly(s"a part of the message, by `${by.name}`", found, sure))

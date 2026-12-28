@@ -21,7 +21,8 @@ object Calculator:
     // as "projectile" it lost a thrown ball to "beam" now and then
     Calculator("thrown-ball", "height, range or time of flight of a ball or another body thrown at a given speed and " +
       "angle", List("projectile")),
-    of("reaction", "masses or moles in a chemical reaction with given amounts"),
+    // as "masses or moles in a chemical reaction" it took hens and rabbits, told in Russian or Ukrainian
+    of("reaction", "grams or moles of chemical substances in a reaction with given amounts"),
     of("genetics", "chance of offspring with a phenotype from given parents"),
     of("memory-hierarchy", "average access time of caches with given hit rates and times"),
     of("subnet", "network, broadcast or host count of a given IPv4 address and prefix"),
