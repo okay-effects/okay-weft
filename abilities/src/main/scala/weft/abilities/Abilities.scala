@@ -268,6 +268,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
    * to the model, which answers the rest and may ask `solve` again */
   def look(text: String): Seen =
     val started = System.nanoTime()
+    turn = true
     val seen = looked(text)
     used(Use("", Use.How.Message, seen match
       case Seen.Nothing => Use.End.Nothing
@@ -318,6 +319,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** this turn's message was computed from: nothing is missing that `teach` could add */
   @volatile private var settled = false
+  /** a message is being answered (`look` saw it): not a person or an MCP client who asks for calculators one by one */
+  @volatile private var turn = false
+  /** what was refused in this turn already: each making is up to six replies of the model, and asked again in other
+   * words it ended the same way ("a throw on the Moon": three makings, 40 s, nothing) */
+  @volatile private var refused = false
   private def rest(p: Reply.Partly): Seen =
     settled = true
     Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
@@ -329,7 +335,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def learn(args: Json): String =
     val question = args.field("question").collect { case Str(s) => s }.getOrElse("")
     if question.nonEmpty && args.field("examples").forall(_.list.isEmpty) then
-      make(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
+      if turn && refused then s"NOT LEARNED: one was tried for this message already. ${Abilities.instead}"
+      else
+        val answer = args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString }
+        val said = make(question, answer)
+        refused = said.startsWith("NOT LEARNED")
+        if turn && refused then s"$said\n${Abilities.instead}" else said
     else relation(question, args)
 
   /** a calculator for the questions of this one's kind, made by the model and checked by code */
@@ -453,6 +464,9 @@ object Abilities:
 
   /** the tool that runs a program of the model's own */
   val compute = "compute"
+  /** what is left when no calculator could be made for a message */
+  private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
+    "say what the message does not state."
 
   /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */
   private[abilities] def shown(model: Json): String =

@@ -192,6 +192,23 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(said.startsWith("NOT NEEDED"), said)
     assert(use(abilities(), "teach", lesson(examples)).startsWith("LEARNED"))
 
+  test("a calculator that could not be made for a message is not tried again in its turn"):
+    // the model's reply holds no calculator: every making is refused
+    parts = "{}"
+    val a = abilities()
+    val question = """{"question":"how far does it fly on the Moon?"}"""
+    assertEquals(a.look("Fix the build, please"), Seen.Nothing)
+    val first = use(a, "teach", question)
+    assert(first.startsWith("NOT LEARNED") && first.contains("`compute`"), first)
+    val again = use(a, "teach", """{"question":"the range of a throw on the Moon?"}""")
+    assert(again.contains("was tried for this message already"), again)
+    // a relation is still learned: it is another thing, and code tells what its examples lack
+    assert(use(a, "teach", lesson(examples)).startsWith("LEARNED"))
+    // a person, or an MCP client, asks for as many as they want
+    val b = abilities()
+    use(b, "teach", question)
+    assert(!use(b, "teach", question).contains("tried for this message"))
+
   test("how a task was understood is said in words that can be checked"):
     val model = Json.fromText("""{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},
       {"name":"L2","hitRate":0.6,"time":"12 ns"}],"memoryTime":"80 ns","ask":{"what":"average time","kind":{}},

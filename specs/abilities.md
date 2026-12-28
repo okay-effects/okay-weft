@@ -138,7 +138,9 @@ day of its training ("today is June 25, 2025"); told only the day, it held "the 
 **A turn's own calls** (okay-llm `Abled`) end when the same call is made again, after six rounds, or after two minutes. A
 turn that would then end with nothing said is begun once more without the tools: "write a function that adds 45 days" was
 an empty answer after two minutes of trying the function out. `teach` is refused in a turn whose values were computed: a
-model that had both of them told went on to have a calculator made, a minute and more. How each hidden call ended is in the gateway's log.
+model that had both of them told went on to have a calculator made, a minute and more. One that could not be
+made is tried once a turn: asked again in other words ("a throw on the Moon") it was refused three times, 40 s, and the
+answer came from `compute` in the end; the refusal now says to go there. How each hidden call ended is in the gateway's log.
 
 Measured on Qwen4-35B, the option held by the grammar, on 105 messages (39 generated tasks, 28 written questions, 38
 about code or with nothing to compute):
