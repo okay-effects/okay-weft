@@ -331,6 +331,27 @@ is the EXAMPLE of the form in the prompt, written with spaces between its parts,
 spaces, and the one line. The wrong one (gsm-24: "Two years ago Mark was 5 years older than half Jan's age. If Jan is
 30") is read twice alike with Jan's age of today: two readings of one model share such a slip, and nothing here sees it.
 
+**11888d4 against the version before it on the same tasks** (2026-12-28; "before" is about c9e3538; "wrong" is really
+wrong: one school task, in both sets, has a wrong key, 3 for 3.5, and is counted nowhere):
+
+| set | before: right, wrong, none | 11888d4: right, wrong, none |
+|---|---|---|
+| GSM8K seed 7, 36 | 30, 0, 5 | 31, 1, 3 |
+| GSM8K seed 8, 36 | 30, 2, 3 | 29, 2, 4 |
+| Harder 257, 48 | 44, 0, 4 | 45, 0, 3 |
+| Harder 263, 48 | not measured | 42, 0, 6 |
+
+No better and no worse than chance allows. Each wrong answer is a right proof of a wrong reading, the same slip in both
+readings: 50 % read as 0.5, asked where the 50 had gone, and then half of the formula in percents (2400 % for 24 %);
+"originally" passed over, -6 to "how much more"; two even numbers on a die for three; one more in the version before.
+So about 3 in 100 school tasks are proved wrong, and "0 wrong" of the seeds before was luck of small sets. Mended after
+it: a share said as 0.3, 0.7 or 1.3 is no lost number; an answer less than 0 to "how many", or a chance over 100, is
+asked about. The die is not to be seen by either.
+
+**A division by an unknown** (`n = 90/p + 90/s`) was refused and cost a reading each time; it is read now, multiplied
+out, and the comparison itself says that p is not 0 (taken as given it would be false: a step that divides by p would
+prove it). "The least n" and "n" are one question where one n is proved to be all there is.
+
 ### What did not help, and what is left
 
 A draft (`WEFT_STEPS_DRAFT=1`: the model solves freely first and sees it as an unchecked plan) was expected to help and
@@ -341,8 +362,8 @@ cases until the steps ran out (1).
 Left: a reading that swaps two numbers holds back a right answer (load-4 of seed 41); suppositions that together cover
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
-of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241, 251 of `Harder`; 1 to 6 of GSM8K,
-1 of MATH.
+of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241, 251,
+257, 263, 269 of `Harder`; 1 to 9 of GSM8K, 1 of MATH (the sets of GSM8K overlap a little).
 The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
