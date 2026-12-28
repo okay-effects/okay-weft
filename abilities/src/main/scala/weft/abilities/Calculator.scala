@@ -74,23 +74,41 @@ object Calculator:
    * One part is always there (`first`): a list was left empty by a model that wanted to begin with a word */
   val parts: String = "Which calculators give what this message asks for? List the parts they compute, each with its " +
     "calculator and its task: one question, complete in itself, with every value and condition it needs copied from " +
-    "the message as written there. The same calculator may come twice. `needs`: `earlier` when a part is worked out " +
-    "from the result of one before it, which is then given to it; else `nothing`. An explanation, advice or a change " +
-    "of code is not listed: it is done later. Never write a result. Reply with JSON only: {\"first\":" +
-    "{\"calculator\":\"subnet\",\"needs\":\"nothing\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
-    "\"needs\":\"earlier\",\"task\":\"...\"}]}; one part leaves others empty."
-  val earlier = "earlier"
+    "the message as written there. The same calculator may come twice. A part that needs the result of another, an " +
+    "explanation, advice or a change of code is not listed: it is done later. Never write a result. Reply with JSON " +
+    "only: {\"first\":{\"calculator\":\"subnet\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
+    "\"task\":\"...\"}]}; one part leaves others empty."
   def listed(names: List[String]): Ty =
-    val part = Ty.Record(List("calculator" -> Ty.Enum(names), "needs" -> Ty.Enum(List("nothing", earlier)),
-      "task" -> Ty.Text))
+    val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
     Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))
   /** asked beside the values computed for a message of several: told the values are right, or it judges them instead */
   val enough: String = "A calculator was given a message and gave values. The values are right: that is not the " +
     "question. You say whether they are all the message asks for. `all`: it asks only to be told values, and every " +
     "value it asks for is given. `more`: a value it asks for is not given, or it also asks to explain, show steps, " +
     "check, compare, advise, write or make something."
-  /** more parts than this are left to the model */
-  val most = 4
+
+  /** THE NEXT STEP, seeing what is computed. The value is NAMED first: asked to choose among "all", "compute" and "only
+   * words are left", the model chose words for 27 of 54 messages; naming what is missing it was right on all of 33 */
+  def next(known: Vector[String], refused: Vector[String]): String =
+    val done = if known.isEmpty then "" else
+      s"Some of it is computed already, exactly:\n${known.mkString("\n")}\n\nThe values are right. "
+    val not = if refused.isEmpty then "" else "These calculators could not do these tasks, do not ask them the same " +
+      s"again:\n${refused.mkString("\n")}\n\n"
+    done + not + "What is still to be computed? `missing`: the name of a value the message asks for (a number, a " +
+      "date, a name, a sum, a share, a price) that is not among those computed, in the words of the message, or " +
+      s"`$nothing`. Explanations, steps, equations, checks, advice, texts and code are not computed. `calculator`: " +
+      "the one that gives it. `task`: one question for it, complete in itself, with every value and condition it " +
+      "needs copied from the message or from what is computed. Never write a result. When nothing is missing, " +
+      s"`calculator` is `$none` and `task` is empty. Reply with JSON only."
+  val nothing = "nothing"
+  def lacks(names: List[String]): Ty =
+    Ty.Record(List("missing" -> Ty.Text, "calculator" -> Ty.Enum(names), "task" -> Ty.Text))
+  /** no plan is longer: one that needs so many steps goes round in a ring */
+  val most = 16
+  /** no step is begun later than this after the message came */
+  val seconds = 120
+  /** as many are computed at the same time: each is a request to the same model */
+  val together = 4
 
   /** WHAT A MESSAGE NEEDS, as one reply of three fields: the calculator; whether its result is wanted or only work done
    * about it ("write tests for the hash table"); whether that is all. One reply and not three: the message is read

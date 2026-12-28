@@ -38,9 +38,10 @@ class AbilitiesSuite extends munit.FunSuite:
     "rel(X, Y) :- parent(P, Y), parent(G, P), parent(G, S), S != P, parent(S, X)."
   private var asked = Vector.empty[String]
   private var parts = "" // what the model lists as the parts of a message
+  private var left = List.empty[String] // what it names as missing, one a time
   private var offered = List.empty[String]
   private var uses = Vector.empty[Use]
-  override def beforeEach(c: BeforeEach): Unit = { asked = Vector.empty; parts = ""; uses = Vector.empty }
+  override def beforeEach(c: BeforeEach): Unit = { asked = Vector.empty; parts = ""; left = Nil; uses = Vector.empty }
   private def abilities(rules: String = cousins,
       loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
     Abilities(Files.createTempDirectory("abilities"), Fake(rules),
@@ -54,6 +55,10 @@ class AbilitiesSuite extends munit.FunSuite:
           Json.Obj(fields.toVector.collect { case (name, Ty.Enum(options)) =>
             val scores = Fake(rules).score(messages, options.toVector)
             name -> Json.Str(options(scores.indexOf(scores.max))) }).render
+        case Ty.Record(fields) if fields.head._1 == "missing" => synchronized {
+          val said = left.headOption.getOrElse("""{"missing":"nothing","calculator":"none","task":""}""")
+          left = left.drop(1)
+          said }
         case _ => parts, used = u => synchronized(uses :+= u), today = () => java.time.LocalDate.of(2026, 12, 23))
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
@@ -167,7 +172,7 @@ class AbilitiesSuite extends munit.FunSuite:
       "others":[${part("subnet", "hosts of a /22?")},${part("loan", "pay on 13000 at 6%?")}]}"""
     val text = "12000 at 6%: what do I pay, how many hosts has a /22, and is it wise?"
     abilities().look(text) match
-      case Seen.Findings(t) =>
+      case Seen.Computed(t) =>
         // computed at once, so in any order; told in the order of the message
         assertEquals(asked.toSet, Set("pay on 12000 at 6%?", "hosts of a /22?"))
         assert(t.indexOf("PART: pay on 12000") < t.indexOf("PART: hosts"), t)
@@ -184,26 +189,54 @@ class AbilitiesSuite extends munit.FunSuite:
     look(s"$text At most 9 rabbits.", text)
     assertEquals(asked, Vector(s"$text At most 9 rabbits."))
     val explained = s"$text Explain it."
-    assert(look(explained, explained).isInstanceOf[Seen.Findings])
+    assert(look(explained, explained).isInstanceOf[Seen.Computed]) // the values are there, the words are not
     // two parts, all that is asked: the model says them, and computes nothing
     parts = s"""{"first":{"calculator":"counting","task":"$text"},"others":[{"calculator":"loan","task":"$text"}]}"""
     val two = abilities().look(text) // not inside `assert`: it holds the suite, which the second part's thread asks for
     assert(two.isInstanceOf[Seen.Computed], two.toString)
 
-  test("a small plan: a part that needs an earlier one is computed after it, with its result"):
-    def part(needs: String, t: String) = s"""{"calculator":"counting","needs":"$needs","task":"$t"}"""
-    val text = "Part: 35 heads, 94 legs: how many hens? What are they worth at 7 each?"
-    // the first can wait for nothing
-    parts = s"""{"first":${part("earlier", "35 heads, 94 legs: how many hens?")},
-      "others":[${part("earlier", "worth at 7 each?")}]}"""
-    val seen = abilities().look(text)
-    assertEquals(asked, Vector("35 heads, 94 legs: how many hens?",
-      "worth at 7 each?\n\nComputed already, exactly:\n42"))
-    assert(seen.isInstanceOf[Seen.Computed], seen.toString)
-    // one that was put with a number of nobody's is missing: not all is there
-    parts = s"""{"first":${part("nothing", "35 heads?")},"others":[${part("earlier", "worth at 8?")}]}"""
-    val less = abilities().look(text)
-    assert(less.isInstanceOf[Seen.Findings], less.toString)
+  test("a plan made step by step: what is missing is named and computed until nothing is"):
+    def step(missing: String, t: String, c: String = "counting") =
+      s"""{"missing":"$missing","calculator":"$c","task":"$t"}"""
+    val text = "Part: 35 heads, 94 legs: how many hens? What are they worth at 7 each, and why?"
+    parts = """{"first":{"calculator":"counting","task":"how many hens?"},"others":[]}"""
+    val replies = Iterator.from(42) // a new value each time
+    def plan(steps: String*) =
+      asked = Vector.empty; left = steps.toList
+      Abilities(Files.createTempDirectory("abilities"), Fake(""),
+        (t, _) => { asked :+= t; Json.fromText(s"""{"answer":"${replies.next()}","because":[],"by":"solver"}""") },
+        (_, ty) => ty match
+          case Ty.Enum(_) => "more"
+          case Ty.Record(fields) if fields.map(_._1).contains("wants") =>
+            """{"calculator":"counting","wants":"result","alone":"no"}"""
+          case Ty.Record(fields) if fields.head._1 == "missing" =>
+            val said = left.headOption.getOrElse(step("nothing", "", "none")); left = left.drop(1); said
+          case _ => parts).look(text)
+    // 42 is of no one but the first step
+    plan(step("their worth", "42 hens at 7 each?")) match
+      case Seen.Computed(t) =>
+        assertEquals(asked, Vector(text, "42 hens at 7 each?"))
+        assert(t.contains("RESULT: 42") && t.contains("RESULT: 43") && t.contains("Every value"), t)
+      case other => fail(other.toString)
+    // a number of nobody's, a task that comes again, a value no calculator gives: the model goes on from what there is
+    assert(plan(step("worth", "at 8 each?")).isInstanceOf[Seen.Findings])
+    assertEquals(asked.size, 1)
+    assert(plan(step("worth", "at 7 each?"), step("worth", "at 7 each?")).isInstanceOf[Seen.Findings])
+    assertEquals(asked.size, 2)
+    assert(plan(step("the owner", "", "none")).isInstanceOf[Seen.Findings])
+    // a long way is gone to its end, one with no end is not
+    assert(plan((1 to 9).map(n => step(s"value $n", "at 7 each" + "?" * n))*).isInstanceOf[Seen.Computed])
+    assertEquals(asked.size, 10)
+    assert(plan((1 to 40).map(n => step(s"value $n", "at 7 each" + "?" * n))*).isInstanceOf[Seen.Findings])
+    assertEquals(asked.size, Calculator.most)
+
+  test("a plan whose steps give nothing new ends"):
+    val text = "Part: 35 heads, 94 legs: how many hens, and why?"
+    parts = """{"first":{"calculator":"counting","task":"how many hens?"},"others":[]}"""
+    left = (1 to 9).map(n => s"""{"missing":"m$n","calculator":"counting","task":"35${"?" * n}"}""").toList
+    val seen = abilities().look(s"$text Explain it.")
+    assert(seen.isInstanceOf[Seen.Findings], seen.toString)
+    assertEquals(asked.size, 3) // 42 each time
 
   test("the parts are computed at once, kept in order, and one that fails fails them when all have ended"):
     val both = java.util.concurrent.CountDownLatch(2)
@@ -220,7 +253,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("what was computed before the model answers needs no teaching"):
     val a = abilities()
     parts = """{"first":{"calculator":"counting","task":"Part: 3 of 5"},"others":[]}"""
-    assert(a.look("Part: 3 of 5, and what do you advise?").isInstanceOf[Seen.Findings])
+    assert(a.look("Part: 3 of 5, and what do you advise?").isInstanceOf[Seen.Computed])
     val said = use(a, "teach", lesson(examples))
     assert(said.startsWith("NOT NEEDED"), said)
     assert(use(abilities(), "teach", lesson(examples)).startsWith("LEARNED"))
