@@ -213,8 +213,12 @@ class AbilitiesSuite extends munit.FunSuite:
     val model = Json.fromText("""{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},
       {"name":"L2","hitRate":0.6,"time":"12 ns"}],"memoryTime":"80 ns","ask":{"what":"average time","kind":{}},
       "unused":[]}""")
-    assertEquals(Abilities.shown(model), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
+    assertEquals(Abilities.shown(model, ""), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
       "(name L2, hitRate 0.6, time 12 ns); memoryTime: 80 ns; asked: average time")
+    // an address the model had to write and nobody stated
+    val net = Json.fromText("""{"class":"subnet","address":"0.0.0.0","prefix":28,"ask":{"what":"how many hosts"}}""")
+    assertEquals(Abilities.shown(net, "How many hosts in a /28?"), "subnet; prefix: 28; asked: how many hosts")
+    assert(Abilities.shown(net, "How many hosts in 0.0.0.0/28?").contains("address: 0.0.0.0"))
 
   test("why no solver answered is told beside what a program computed"):
     val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"not the balance of a loan"}""")

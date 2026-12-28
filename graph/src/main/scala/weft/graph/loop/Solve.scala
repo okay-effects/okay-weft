@@ -315,12 +315,18 @@ object Solve:
     val low = what.toLowerCase
     val part = res.find(r => raw"\b${java.util.regex.Pattern.quote(r.name)}\b".r.findFirstIn(what).nonEmpty)
     val node = nodes.find(nm => raw"(?i)(node|at|of)\s+${java.util.regex.Pattern.quote(nm)}\b".r.findFirstIn(what).nonEmpty)
+    // "what current flows?" names no part, and needs none where every resistor carries the same: one of them, or all in
+    // a row. Where the currents differ it stays unanswered
+    def through(r: Part) = Math.abs(volt(r.between.a) - volt(r.between.b)) / v(r)
+    val alike = res.headOption.map(through).filter(i => res.forall(r => Math.abs(through(r) - i) <= 1e-9 * i) &&
+      Math.abs(Math.abs(drawn) - i) <= 1e-9 * i)
     val answer: Option[Double] =
       if low.contains("equivalent") || (low.contains("resistance") && part.isEmpty) then Some(srcs.map(v).sum / drawn)
       else if low.contains("power") then part.map(r => Math.pow(volt(r.between.a) - volt(r.between.b), 2) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source"))(srcs.map(v).sum * drawn))
       else if low.contains("current") then part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b)) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source") || low.contains("drawn"))(drawn))
+        .orElse(alike.filter(_ => node.isEmpty))
       else if low.contains("voltage") || low.contains("potential") then node.map(volt)
         .orElse(part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b))))
       else None

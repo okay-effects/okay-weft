@@ -90,6 +90,13 @@ class SolveSuite extends munit.FunSuite:
       Ask("What power is dissipated in R5", AskKind.Quantity("W", 0.02)))
     assertEqualsDouble(Solve(l3).toOption.map(_.answer).flatMap(_.toDouble).get, 0.016447352766210618, 1e-9)
     assert(Solve(bridge("how pretty is it")).isLeft)
+    // the parts carry different currents, and the question names none
+    assert(Solve(bridge("What current flows?")).isLeft)
+    val row = Circuit(List(Part("V", PartKind.Source, q("9 V"), Ends("b", "a")),
+      Part("Resistor1", PartKind.Resistor, q("150 ohm"), Ends("a", "c")),
+      Part("Resistor2", PartKind.Resistor, q("47 ohm"), Ends("c", "b"))), "b",
+      Ask("What current flows through the circuit, in mA?", AskKind.Quantity("mA", 0.02)))
+    assertEqualsDouble(Solve(row).toOption.flatMap(_.answer.toDouble).get, 45.68527918781726, 1e-6)
 
   test("the question picks what is answered: knaves counted, a reagent left over, a named key"):
     val st = Statements(List("A", "B"), List(Says("A", Statement.IsKnight("B", false)), Says("B", Statement.ExactlyKnights(1))),

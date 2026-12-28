@@ -27,12 +27,12 @@ final class Prose(run: String => Json) extends Ability:
         val because = r.field("because").map(_.list.toVector.map(words)).getOrElse(Vector.empty)
         // the engine is exact, the model of the words was only checked for what can be checked: a memory written as a
         // cache was once "exact" and wrong. So how the task was understood is shown, and the answer is exact for that
-        Reply.Answered(r.field("model").fold("")(Abilities.shown), because.filterNot(_.matches("h\\d+")), words(a),
+        Reply.Answered(r.field("model").fold("")(Abilities.shown(_, task.text)), because.filterNot(_.matches("h\\d+")), words(a),
           Sure.Read)
       case None => r.field("exit").orElse(r.field("state")).fold("no answer")(words) match
         // solved, and more than one answer fits: that IS the answer. Told as a finding, or left to a program, the model
         // still named one of them
-        case why if why.endsWith(Solve.undecided) => Reply.Answered(r.field("model").fold("")(Abilities.shown),
+        case why if why.endsWith(Solve.undecided) => Reply.Answered(r.field("model").fold("")(Abilities.shown(_, task.text)),
           Vector("solved exactly: there is no single answer"), why, Sure.Read)
         case why => Reply.Cannot(why)
 
@@ -468,8 +468,12 @@ object Abilities:
   private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
     "say what the message does not state."
 
-  /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */
-  private[abilities] def shown(model: Json): String =
+  /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out. An address
+   * the text does not state is not told: "how many hosts in a /28" was understood as 0.0.0.0/28, and nobody said that */
+  private[abilities] def shown(model: Json, text: String): String =
+    def invented(v: Json) = v match
+      case Json.Str(s) => s.matches("\\d{1,3}(\\.\\d{1,3}){3}") && !text.contains(s)
+      case _ => false
     def say(j: Json): String = j match
       case Json.Str(s) => s
       case Json.Arr(xs) if xs.forall { case _: Json.Obj | _: Json.Arr => false; case _ => true } =>
@@ -480,7 +484,7 @@ object Abilities:
       case other => other.render
     model match
       case Json.Obj(fs) =>
-        val held = fs.filterNot((k, _) => Set("class", "ask", "unused")(k)).map((k, v) => s"$k: ${say(v)}")
+        val held = fs.filterNot((k, v) => Set("class", "ask", "unused")(k) || invented(v)).map((k, v) => s"$k: ${say(v)}")
         s"${model.field("class").fold("")(say)}; ${held.mkString("; ")}; asked: " +
           model.field("ask").flatMap(_.field("what")).fold("")(say)
       case other => say(other)
