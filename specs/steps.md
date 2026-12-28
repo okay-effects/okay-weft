@@ -348,6 +348,18 @@ So about 3 in 100 school tasks are proved wrong, and "0 wrong" of the seeds befo
 it: a share said as 0.3, 0.7 or 1.3 is no lost number; an answer less than 0 to "how many", or a chance over 100, is
 asked about. The die is not to be seen by either.
 
+With the mends (1030d79), the same way of counting; seeds 7 and 8 are those it was mended on:
+
+| set | 11888d4 | 1030d79 |
+|---|---|---|
+| GSM8K seed 9, 36 (new) | 32, 1, 3 | 33, 1, 2 |
+| Harder 269, 48 (new) | not measured | 41, 0, 7 |
+| GSM8K seed 7, 36 | 31, 1, 3 | 31, 0, 4 |
+| GSM8K seed 8, 36 | 29, 2, 4 | 29, 1, 5 |
+
+The wrong one left is one task, the die, in the sets of 8 and 9 both. Of the harder, most left without an answer are
+groups that overlap and hands (6 of 7).
+
 **A division by an unknown** (`n = 90/p + 90/s`) was refused and cost a reading each time; it is read now, multiplied
 out, and the comparison itself says that p is not 0 (taken as given it would be false: a step that divides by p would
 prove it). "The least n" and "n" are one question where one n is proved to be all there is.

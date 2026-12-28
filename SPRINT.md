@@ -34,6 +34,8 @@
   the measures are no worse: okay-weft `steps` -> main; okay-proof `native` -> master; both republished on Pages as
   0.1.0 (never a new version), a clean ivy home builds; the other session's branches (grammar-list-break, parts-at-once,
   okay-mlx proved-ask) by that session, rebased second; then the gateway installed and its version checked.
+  2026-12-28: okay-weft main 28d797e and Pages have 11888d4; the next round (`steps-next` 1030d79 + the other session's
+  `gravity`) measured as good or better, to be merged and republished once, then okay-mlx and the install.
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)
 - [x] Empty readings: the reply told to be on one line; 25 of 36 read right at once, was 9. (DONE 2026-12-27)
