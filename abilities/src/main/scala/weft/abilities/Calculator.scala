@@ -74,12 +74,15 @@ object Calculator:
    * One part is always there (`first`): a list was left empty by a model that wanted to begin with a word */
   val parts: String = "Which calculators give what this message asks for? List the parts they compute, each with its " +
     "calculator and its task: one question, complete in itself, with every value and condition it needs copied from " +
-    "the message as written there. The same calculator may come twice. A part that needs the result of another, an " +
-    "explanation, advice or a change of code is not listed: it is done later. Never write a result. Reply with JSON " +
-    "only: {\"first\":{\"calculator\":\"subnet\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
-    "\"task\":\"...\"}]}; one part leaves others empty."
+    "the message as written there. The same calculator may come twice. `needs`: `earlier` when a part is worked out " +
+    "from the result of one before it, which is then given to it; else `nothing`. An explanation, advice or a change " +
+    "of code is not listed: it is done later. Never write a result. Reply with JSON only: {\"first\":" +
+    "{\"calculator\":\"subnet\",\"needs\":\"nothing\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
+    "\"needs\":\"earlier\",\"task\":\"...\"}]}; one part leaves others empty."
+  val earlier = "earlier"
   def listed(names: List[String]): Ty =
-    val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
+    val part = Ty.Record(List("calculator" -> Ty.Enum(names), "needs" -> Ty.Enum(List("nothing", earlier)),
+      "task" -> Ty.Text))
     Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))
   /** asked beside the values computed for a message of several: told the values are right, or it judges them instead */
   val enough: String = "A calculator was given a message and gave values. The values are right: that is not the " +

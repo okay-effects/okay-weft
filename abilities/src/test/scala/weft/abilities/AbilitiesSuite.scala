@@ -25,7 +25,7 @@ class AbilitiesSuite extends munit.FunSuite:
         if (o == "work") == asked.contains("write tests") then 1.0 else 0.0)
       if options.contains("none") then return options.map(o => if asked.contains("what is " + o) then 1.0 else 0.0)
       if options == Vector("all", "more") then
-        return if asked.contains("explain") then Vector(0.0, 1.0) else Vector(1.0, 0.0)
+        return if asked.contains("explain") || asked.contains("advise") then Vector(0.0, 1.0) else Vector(1.0, 0.0)
       if options == Vector("yes", "no") then
         return if asked.contains("solve") then Vector(1.0, 0.0) else Vector(0.0, 1.0)
       val question = asked.linesIterator.find(_.startsWith("question: ")).getOrElse(asked)
@@ -179,15 +179,31 @@ class AbilitiesSuite extends munit.FunSuite:
     def look(message: String, task: String) = { parts = one(task); abilities().look(message) }
     val text = "Part: 35 heads, 94 legs. How many hens and rabbits?"
     assertEquals(look(text, text), Seen.Answer(s"6 * 7\nSURE: ${Sure.Read.say}\nANSWER: 42"))
-    // what the task leaves out, the calculator never saw
-    assert(look(s"$text At most 9 rabbits.", text).isInstanceOf[Seen.Findings])
+    // an only part is computed from the message itself, whatever the model put for it
+    asked = Vector.empty
+    look(s"$text At most 9 rabbits.", text)
+    assertEquals(asked, Vector(s"$text At most 9 rabbits."))
     val explained = s"$text Explain it."
     assert(look(explained, explained).isInstanceOf[Seen.Findings])
-    // two parts, their values named by nothing: told to the model
+    // two parts, all that is asked: the model says them, and computes nothing
     parts = s"""{"first":{"calculator":"counting","task":"$text"},"others":[{"calculator":"loan","task":"$text"}]}"""
     val two = abilities().look(text) // not inside `assert`: it holds the suite, which the second part's thread asks for
-    assert(two.isInstanceOf[Seen.Findings], two.toString)
-    assert(Abilities.covered("Сколько кур, 12?", "12: сколько  КУР") && !Abilities.covered("12 or 13", "12 or 1"))
+    assert(two.isInstanceOf[Seen.Computed], two.toString)
+
+  test("a small plan: a part that needs an earlier one is computed after it, with its result"):
+    def part(needs: String, t: String) = s"""{"calculator":"counting","needs":"$needs","task":"$t"}"""
+    val text = "Part: 35 heads, 94 legs: how many hens? What are they worth at 7 each?"
+    // the first can wait for nothing
+    parts = s"""{"first":${part("earlier", "35 heads, 94 legs: how many hens?")},
+      "others":[${part("earlier", "worth at 7 each?")}]}"""
+    val seen = abilities().look(text)
+    assertEquals(asked, Vector("35 heads, 94 legs: how many hens?",
+      "worth at 7 each?\n\nComputed already, exactly:\n42"))
+    assert(seen.isInstanceOf[Seen.Computed], seen.toString)
+    // one that was put with a number of nobody's is missing: not all is there
+    parts = s"""{"first":${part("nothing", "35 heads?")},"others":[${part("earlier", "worth at 8?")}]}"""
+    val less = abilities().look(text)
+    assert(less.isInstanceOf[Seen.Findings], less.toString)
 
   test("the parts are computed at once, kept in order, and one that fails fails them when all have ended"):
     val both = java.util.concurrent.CountDownLatch(2)
