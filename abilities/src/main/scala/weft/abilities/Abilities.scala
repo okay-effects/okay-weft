@@ -517,7 +517,8 @@ object Abilities:
   /** days of the year known by a name, the longer first. Рождество is no such day: 25 December or 7 January */
   private val named: Vector[((Int, Int), weft.graph.Around)] = Vector(
     (12, 31) -> "new year['’]?s eve|sylwest(?:er|ra|rze)", (12, 24) -> "christmas eve|wigili[aięą]",
-    (1, 1) -> ("new year(?:['’]?s)?(?: day)?|нов(?:ый|ого|ому|ым) год(?:а|у|ом)?|нов(?:ий|ого|ому|им) р(?:ік|оку|оком)|" +
+    (1, 1) -> ("new year(?:['’]?s)?(?: day)?|нов(?:ый|ого|ому|ым) год(?:а|у|ом)?|" +
+      "нов(?:ий|ого|ому|им) р(?:ік|оку|оком)|" +
       "now(?:y|ego|ym) rok(?:u|iem)?"), (12, 25) -> "christmas(?: day)?")
     .map((d, words) => d -> weft.graph.Around(words.r, !_.isLetterOrDigit, !_.isLetterOrDigit))
   private val gone = "(?:since|after|from|с|со|после|від|після|od|po)(?: the)?\\s+$".r
