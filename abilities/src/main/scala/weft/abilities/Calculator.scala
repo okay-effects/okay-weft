@@ -99,7 +99,12 @@ object Calculator:
       s"`$nothing`. Explanations, steps, equations, checks, advice, texts and code are not computed. `calculator`: " +
       "the one that gives it. `task`: one question for it, complete in itself, with every value and condition it " +
       "needs copied from the message or from what is computed. Never write a result. When nothing is missing, " +
-      s"`calculator` is `$none` and `task` is empty. Reply with JSON only."
+      s"`calculator` is `$none` and `task` is empty. Reply with JSON only: " +
+      "{\"missing\":\"the price of the fence\",\"calculator\":\"arithmetic\",\"task\":\"...\"} or " +
+      s"{\"missing\":\"$nothing\",\"calculator\":\"$none\",\"task\":\"\"}."
+  /** the task of a step when the model's own words for it will not do */
+  def only(text: String, known: Vector[String], missing: String): String =
+    s"$text\n\nComputed already, exactly:\n${known.mkString("\n")}\n\nFind only this: $missing"
   val nothing = "nothing"
   def lacks(names: List[String]): Ty =
     Ty.Record(List("missing" -> Ty.Text, "calculator" -> Ty.Enum(names), "task" -> Ty.Text))

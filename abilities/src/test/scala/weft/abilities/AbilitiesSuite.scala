@@ -218,9 +218,12 @@ class AbilitiesSuite extends munit.FunSuite:
         assertEquals(asked, Vector(text, "42 hens at 7 each?"))
         assert(t.contains("RESULT: 42") && t.contains("RESULT: 43") && t.contains("Every value"), t)
       case other => fail(other.toString)
-    // a number of nobody's, a task that comes again, a value no calculator gives: the model goes on from what there is
-    assert(plan(step("worth", "at 8 each?")).isInstanceOf[Seen.Findings])
-    assertEquals(asked.size, 1)
+    // a number the model worked out itself: the message and the values are given in place of its task
+    assert(plan(step(": worth", "at 8 each?")).isInstanceOf[Seen.Computed])
+    assert(asked.last.startsWith(text) && asked.last.endsWith("Find only this: worth"), asked.last)
+    assert(plan(step(": nothing", "", "none")).isInstanceOf[Seen.Computed])
+    assert(plan(step(":", "", "none")).isInstanceOf[Seen.Computed])
+    // a task that comes again, a value no calculator gives: the model goes on from what there is
     assert(plan(step("worth", "at 7 each?"), step("worth", "at 7 each?")).isInstanceOf[Seen.Findings])
     assertEquals(asked.size, 2)
     assert(plan(step("the owner", "", "none")).isInstanceOf[Seen.Findings])

@@ -349,7 +349,8 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       case _ => go(first, if values(first).isEmpty then 1 else 0)
 
   /** what is still to be computed of a message: a calculator and its task; or `Left`: whether that is because nothing
-   * is missing. A task with a number neither the message nor a value has is not the message's */
+   * is missing. A task with a number that neither the message nor a value has was worked out by the model in its head
+   * (70 mugs left of 250 and 180): the message itself is given then, with the values and the name of what is missing */
   private def missing(text: String, steps: Vector[Step], known: Vector[String]): Either[Boolean, (Calculator, String)] =
     val all = calculators
     val refused = steps.filter(s => Abilities.value(s.reply).isEmpty).map(s => s"${s.by.name}: ${s.task}")
@@ -357,11 +358,14 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       message("user", s"The message:\n\n$text\n\n${Calculator.next(known, refused)}")),
       Calculator.lacks(all.map(_.name).toList :+ Calculator.none)))
     def field(name: String) = said.field(name).collect { case Str(s) => s.trim }.getOrElse("")
-    val stated = Programs.stated((text +: known).mkString("\n"))
-    note(s"missing: ${field("missing").take(80)}, ${field("calculator")}")
-    if field("missing").toLowerCase.startsWith(Calculator.nothing) then Left(true)
-    else all.find(_.name == field("calculator")).map(_ -> field("task"))
-      .filter((_, task) => task.nonEmpty && Programs.numbers(task).subsetOf(stated)).toRight(false)
+    val name = field("missing").dropWhile(!_.isLetterOrDigit)
+    val by = all.find(_.name == field("calculator"))
+    note(s"missing: ${name.take(80)}, ${field("calculator")}")
+    if name.toLowerCase.startsWith(Calculator.nothing) || name.isEmpty && by.isEmpty then Left(true)
+    else
+      val stated = Programs.stated((text +: known).mkString("\n"))
+      val task = Some(field("task")).filter(t => t.nonEmpty && Programs.numbers(t).subsetOf(stated))
+      by.map(_ -> task.getOrElse(Calculator.only(text, known, name))).toRight(false)
 
   /** whether what was computed is ALL a message asks for, so that it is the answer and no model goes on from it. A
    * model given exact values computed them once more whatever it was told of them: 52 s of a turn of 103. The

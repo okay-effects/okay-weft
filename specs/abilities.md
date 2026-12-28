@@ -121,7 +121,8 @@ the last two (11 in the first), 7 of 12 answered with no model after the calcula
 **A plan made step by step.** What needs an earlier result ("and what would the takings be at 15 euros?") is not planned
 ahead: a plan written whole solved 20 of 39 tasks in the orchestra, one made step by step 38. When the first parts are
 computed, the model is asked what is STILL missing, seeing the values: `{missing, calculator, task}`. Code computes it
-and asks again. A task with a number that neither the message nor a value has is not taken. The plan ends:
+and asks again. A task with a number that neither the message nor a value has was half done by the model in its
+head: the calculator is given the message, the values and the name of what is missing instead. The plan ends:
 
 | when | the model then |
 |---|---|
