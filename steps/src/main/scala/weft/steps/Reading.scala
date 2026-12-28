@@ -44,19 +44,30 @@ object Reading:
     form.toList ++ unused
 
   /** ("1 times the square" is the square: no number is lost) */
-  private def numbers(s: String): Set[String] = number.findAllIn(figures(s).replaceAll(raw"\b1 times\b", "")).toSet
+  private def numbers(s: String): Set[String] =
+    number.findAllIn(figures(s).replaceAll(raw"\b1 times\b", "")).map(written).toSet
+  /** $5.00 is 5 */
+  private def written(n: String): String =
+    if n.contains(".") then n.reverse.dropWhile(_ == '0').dropWhile(_ == '.').reverse else n
+  private val percent = raw"(\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)".r
+  /** 30% said as 0.3 of it, or as the 0.7 left, or as the 1.3 there is then */
+  private def shares(quote: String, said: Set[String]): Set[String] =
+    percent.findAllMatchIn(figures(quote)).map(_.group(1)).filter { n =>
+      val share = BigDecimal(n) / 100
+      List(share, 1 - share, 1 + share).exists(x => said(written(x.bigDecimal.toPlainString)))
+    }.map(written).toSet
 
   /** a condition that quotes a number no statement of its reading has: "at most 47 kg and 40 litres" read
    * as 40 of both */
   private def careless(gs: List[Given], elsewhere: Set[String]): List[(Given, Set[String])] =
     val said = gs.flatMap(g => numbers(g.says)).toSet ++ elsewhere
-    gs.map(g => g -> (numbers(g.quote) -- said)).filter(_._2.nonEmpty)
+    gs.map(g => g -> (numbers(g.quote) -- said -- shares(g.quote, said))).filter(_._2.nonEmpty)
   private def asked(a: Ask): Set[String] = a match
     case Ask.Find(_) => Set.empty
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = several(t) ++ itself(t) ++ added(t) ++ empty(t) ++
+  def doubts(t: Task): List[String] = several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++ empty(t) ++
     careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
@@ -113,6 +124,25 @@ object Reading:
         s"(${es.mkString("; or ")}): is the most that is possible meant (then ask: max), or the least that is enough " +
         "(ask: min), or is a condition missing that the words imply (a quantity that is not 0, a number " +
         "that is not negative)?")
+    case _ => Nil
+
+  private val chance = raw"(?i)\b(?:chances?|probability)\b".r
+  /** AN ANSWER THAT CANNOT BE ONE: "how much more" comes to -6, a chance to 2400 % */
+  private def beyond(t: Task): List[String] = t.ask match
+    case Ask.Find(List(n)) =>
+      val question = sentences(t.text).last
+      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+      val fs = t.givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
+      val value =
+        for v <- st.variables.find(_.name == n); m <- engines(st, t, Judge()).fits(fs).headOption yield m(v)
+      value.toList.flatMap { x =>
+        if x.compare(Rat.zero) < 0 && raw"(?i)\bhow (?:many|much)\b".r.findFirstIn(question).isDefined then
+          List(s"the text asks how much or how many, and by these conditions $n = $x, less than 0: does it ask of " +
+            "other quantities (what they were before a change), or is one of the conditions the wrong way round?")
+        else if x.compare(Rat(100)) > 0 && chance.findFirstIn(question).isDefined then
+          List(s"by these conditions $n = $x, and a chance is at most 100 percent: is a division by 100 missing?")
+        else Nil
+      }
     case _ => Nil
 
   def sentences(text: String): List[String] =
