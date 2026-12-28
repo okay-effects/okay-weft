@@ -8,7 +8,7 @@ import okay.effects.json.Json
  * an object of one key naming its kind:
  *
  * {{{
- * {"qty":[1,0,-1,0,0,0,0]} {"qty":null} {"enum":["a","b"]} {"many":T} {"optional":T} {"record":[["k",T],..]}
+ * {"qty":[1,0,-1,0,0,0,0]} {"qty":null} {"enum":["a","b"]} {"many":T} {"several":["a","b"]} {"optional":T} {"record":[["k",T],..]}
  * {"variant":"class","cases":[["name",{"record":..}],..]} {"tuple":[T,..]} {"dep":F}
  * }}}
  *
@@ -21,6 +21,7 @@ object TyJson:
     case Ty.Qty(d) => obj("qty" -> d.fold(Null: Json)(x => Arr(x.e.map(n => Num(BigDecimal(n))))))
     case Ty.Enum(os) => obj("enum" -> Arr(os.map(Str(_)).toVector))
     case Ty.Many(i) => obj("many" -> write(i))
+    case Ty.Several(os) => obj("several" -> Arr(os.map(Str(_)).toVector))
     case Ty.Optional(i) => obj("optional" -> write(i))
     case Ty.Record(fs) => obj("record" -> fields(fs))
     case Ty.Variant(k, cs) => obj("variant" -> Str(k), "cases" -> fields(cs))
@@ -43,6 +44,7 @@ object TyJson:
     case Obj(Vector(("qty", Null))) => Right(Ty.Qty(None))
     case Obj(Vector(("qty", Arr(es)))) => ints(es).map(e => Ty.Qty(Some(Dim(e))))
     case Obj(Vector(("enum", Arr(os)))) => strs(os).map(Ty.Enum(_))
+    case Obj(Vector(("several", Arr(os)))) => strs(os).map(Ty.Several(_))
     case Obj(Vector(("many", i))) => read(i).map(Ty.Many(_))
     case Obj(Vector(("optional", i))) => read(i).map(Ty.Optional(_))
     case Obj(Vector(("record", fs))) => fieldsOf(fs).map(Ty.Record(_))

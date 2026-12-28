@@ -103,6 +103,7 @@ object G:
     case t if Ty.form(t).isDefined => q(ofForm(Ty.form(t).get))
     case Ty.Text => str
     case Ty.Enum(os) => alts(os.map(o => Lit("\"" + o + "\"")))
+    case Ty.Several(os) => seqs(List(Lit("["), alt(Lit("]"), distinct(os, Lit("]")))))
     case Ty.Many(i) =>
       val g = of(i)
       seqs(List(Lit("["), alt(Lit("]"), seqs(List(g, Rep(seq(Lit(","), g)), Lit("]"))))))
@@ -116,6 +117,13 @@ object G:
         val items = ts.zipWithIndex.flatMap((t, i) => List(Lit(if i == 0 then "" else ","), of(t)))
         seqs(Lit("[") :: items ::: List(Lit("]")))
     case Ty.Dep(_) => Fail   // a dependent type is a field's, read in its record (`record`)
+
+  /** a list of options, each at most once, then `end`: a list of places to remove, or used, is a set, and a model
+   * decoding greedily wrote one place over and over until its tokens were spent (1800 of them, 13 s) */
+  private def distinct(os: List[String], end: G): G =
+    bind(alts(os.map(o => Lit("\"" + o + "\""))), Nil, said =>
+      val left = os.filterNot(o => said == "\"" + o + "\"")
+      if left.isEmpty then end else alt(end, seq(Lit(","), distinct(left, end))))
 
   /** a record's fields, `open` written before them; a field of a dependent type (`Ty.Dep`) is BOUND: the text of the
    * fields before it is read as their values (`done`, the values of earlier chunks), its family resolved on them, and

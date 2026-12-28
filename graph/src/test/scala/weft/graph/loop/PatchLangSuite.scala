@@ -27,6 +27,8 @@ class PatchLangSuite extends munit.FunSuite:
     assert(!accepts(g, """{"put":[{"at":"parts[7].value","value":"250 ohm"}],"append":[],"remove":[]}"""))  // no place
     assert(!accepts(g, """{"put":[{"at":"parts[1].value","value":250}],"append":[],"remove":[]}"""))  // a Qty is text
     assert(!accepts(g, """{"put":[{"at":"parts[1].kind","value":"Capacitor"}],"append":[],"remove":[]}"""))  // no kind
+    assert(accepts(g, """{"put":[],"append":[],"remove":["parts[1]","parts[0]"]}"""))
+    assert(!accepts(g, """{"put":[],"append":[],"remove":["parts[1]","parts[1]"]}"""))    // a set of places
     assert(!accepts(g, """{"put":[],"append":[],"remove":["ground"]}"""))                  // not an item of a list
     assert(PatchLang.puts(ty, v).map(_._1).contains("ask.kind.unit"))
 

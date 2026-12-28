@@ -19,6 +19,9 @@ enum Ty:
   /** one of a fixed set of names (a sum of nullary cases) */
   case Enum(options: scala.List[String])
   case Many(item: Ty)
+  /** some of a fixed set of names, each at most once: places to remove. A list to every reader; the grammar knows that a
+   * name taken is not taken again */
+  case Several(options: scala.List[String])
   case Optional(item: Ty)
   case Record(fields: scala.List[(String, Ty)])
   /** a sum with data: the object names its case under `key`, then holds the case's fields */
@@ -29,11 +32,12 @@ enum Ty:
   case Dep(family: Family)
 
   def atomic: Boolean = this match
-    case Many(_) | Optional(_) | Record(_) | Variant(_, _) | Tuple(_) | Dep(_) => false
+    case Many(_) | Several(_) | Optional(_) | Record(_) | Variant(_, _) | Tuple(_) | Dep(_) => false
     case _ => true
   def name: String = this match
     case Qty(Some(_)) => "Qty"
     case Many(i) => s"Many[${i.name}]"
+    case Several(_) => "Several"
     case Optional(i) => s"Optional[${i.name}]"
     case Record(_) => "Record"
     case Variant(_, _) => "Variant"
@@ -42,6 +46,8 @@ enum Ty:
     case other => other.toString
 
 object Ty:
+  /** `Several` as the list it is to whoever does not write under a grammar */
+  def listed(s: Several): Many = Many(Enum(s.options))
   /** the atomic types a writer may name for a value of free type (a fact's value), by name */
   val named: Map[String, Ty] = Map("Bool" -> Bool, "Int" -> Int, "Frac" -> Frac, "Pct" -> Pct, "Dec" -> Dec, "Text" -> Text,
     "Ip" -> Ip, "Cidr" -> Cidr, "Date" -> Date, "Qty" -> Qty(None))

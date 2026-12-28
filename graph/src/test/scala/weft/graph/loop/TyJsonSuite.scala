@@ -11,7 +11,8 @@ class TyJsonSuite extends munit.FunSuite:
 
   private val rnd = scala.util.Random(20261218)
   private val atoms = List(Ty.Bool, Ty.Int, Ty.Frac, Ty.Pct, Ty.Dec, Ty.Text, Ty.Ip, Ty.Cidr, Ty.Date, Ty.Qty(None),
-    Ty.Qty(Some(okay.calc.Dim.length)), Ty.Enum(List("x", "y")), Ty.Enum(Nil))
+    Ty.Qty(Some(okay.calc.Dim.length)), Ty.Enum(List("x", "y")), Ty.Enum(Nil),
+    Ty.Several(List("x", "y")))
   private def genTy(depth: Int): Ty =
     if depth == 0 || rnd.nextInt(3) == 0 then atoms(rnd.nextInt(atoms.size))
     else rnd.nextInt(5) match

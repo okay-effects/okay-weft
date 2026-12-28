@@ -249,11 +249,24 @@ object Solve:
     val extents = moles.map((n, m, c) => (n, m / c))
     val (limiting, extent) = extents.minBy(_._2)
     val prod = r.species.filter(_.side == Side.Product).headOption.getOrElse(return left("no product"))
-    val inMol = r.ask.kind match { case AskKind.Quantity("mol", _) => true; case _ => false }
+    val low = r.ask.what.toLowerCase
+    // what the answer is in: grams or moles, or another unit of a mass or an amount; nothing else is computed here.
+    // "How many atoms are in 12 g of carbon?", a count, was answered 12, its grams, and said to be solved
+    val (inMol, unit) = r.ask.kind match
+      case _ if raw"\b(?:molecule|atom|particle|ion|electron)s?\b".r.findFirstIn(low).nonEmpty =>
+        return left("molecules or atoms are not counted here, only grams and moles")
+      case _ if low.contains("limiting") => (false, BigDecimal(1))
+      case AskKind.Quantity(u, _) => Q.parse(s"1 $u") match
+        case Some(q) if q.dim == okay.calc.Dim.amount => (true, si(q))
+        case Some(q) if q.dim == okay.calc.Dim.mass => (false, si(q) * 1000)
+        case _ => return left(s"a reaction is solved in grams or moles, not in $u")
+      case _ if raw"\bmol(?:e|es|s)?\b".r.findFirstIn(low).nonEmpty => (true, BigDecimal(1))
+      case AskKind.Count | AskKind.Index(_) if raw"\b(?:g|grams?|mass|weight|weigh)\b".r.findFirstIn(low).isEmpty =>
+        return left("a reaction is solved in grams or moles, not as a count")
+      case _ => (false, BigDecimal(1))
     def show(mol: BigDecimal, sp: Species) =
       val out = if inMol then mol else mol * sp.molarMass.quantity.value.toBigDecimal * 1000   // kg/mol -> g
-      Val.dec(out.setScale(6, BigDecimal.RoundingMode.HALF_UP))
-    val low = r.ask.what.toLowerCase
+      Val.dec((out / unit).setScale(6, BigDecimal.RoundingMode.HALF_UP))
     val facts = extents.map((n, e) => s"$n would allow extent $e mol")
     val asked = r.species.find(sp => raw"\b${java.util.regex.Pattern.quote(sp.name)}\b".r.findFirstIn(r.ask.what).nonEmpty)
     if low.contains("limiting") then Right(Solution(Val.names(List(limiting)), facts))

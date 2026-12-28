@@ -76,6 +76,15 @@ class SolveSuite extends munit.FunSuite:
     // H2: 2 mol / 2 = 1; O2: 0.25 / 1 = 0.25 -> O2 limits; water = 0.25 * 2 * 18 = 9 g
     assertEquals(num(r), Right("9"))
     assert(Solve(r).toOption.get.facts.exists(_.contains("limiting: O2")))
+    def asked(what: String, kind: AskKind) = num(r.copy(ask = Ask(what, kind)))
+    assertEquals(asked("mass of water", AskKind.Quantity("kg", 0.01)), Right("0.009"))
+    assertEquals(asked("amount of water", AskKind.Quantity("mmol", 0.01)), Right("500"))
+    assertEquals(asked("how many moles of water", AskKind.Count), Right("0.5"))
+    assertEquals(asked("how many grams of water", AskKind.Count), Right("9"))
+    // what it does not compute it does not answer in grams
+    assert(asked("volume of water", AskKind.Quantity("m^3", 0.01)).isLeft)
+    assert(asked("how many bottles of water", AskKind.Count).isLeft)
+    assert(asked("how many atoms are in the water", AskKind.Quantity("mol", 0.01)).isLeft)
 
   test("circuit: the bridge, by the question's words"):
     def bridge(what: String) = Circuit(List(Part("V", PartKind.Source, q("6 V"), Ends("A", "D")), Part("R1", PartKind.Resistor, q("60 ohm"), Ends("A", "B")),

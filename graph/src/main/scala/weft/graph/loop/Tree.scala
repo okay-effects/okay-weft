@@ -288,6 +288,7 @@ object Typing:
   private def go(ty: Ty, v: Val, here: Path): List[String] =
     def no(what: String) = List(s"${if here.isRoot then "the value" else here.show}: $what")
     (ty, v) match
+      case (s: Ty.Several, _) => go(Ty.listed(s), v, here)
       case (Ty.Many(i), VList(xs)) => xs.zipWithIndex.flatMap((x, n) => go(i, x, here(n)))
       case (Ty.Tuple(ts), VList(xs)) =>
         if ts.size != xs.size then no(s"${xs.size} items, the tuple has ${ts.size}")

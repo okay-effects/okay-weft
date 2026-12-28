@@ -19,6 +19,7 @@ object Wire:
     case (Ty.Bool, Val.VBool(b)) => Json.bool(b)
     case (Ty.Int, Val.VInt(n)) => Json.Num(BigDecimal(n))
     case (Ty.Dec, Val.VDec(r)) => Json.Num(r.toBigDecimal)
+    case (s: Ty.Several, _) => toJson(Ty.listed(s), v)
     case (Ty.Many(i), Val.VList(xs)) => Json.Arr(xs.map(toJson(i, _)).toVector)
     case (Ty.Optional(i), Val.VOpt(x)) => x.fold(Json.Null: Json)(toJson(i, _))
     case (Ty.Record(fs0), Val.VRec(vs)) =>
@@ -45,6 +46,7 @@ object Wire:
       case Ty.Text => Val.VText(text)
       case Ty.Enum(os) => val t = text; if os.contains(t) then Val.VEnum(t) else bad(s"$path: '$t' is none of ${os.mkString(", ")}")
       case a if a.atomic => atomic(a, text, path)
+      case s: Ty.Several => fromJson(Ty.listed(s), j, path)
       case Ty.Many(i) => j match
         case Json.Arr(xs) => Val.VList(xs.toList.zipWithIndex.map((x, n) => fromJson(i, x, s"$path[$n]")))
         case other => bad(s"$path: expected a list, found ${Json.kind(other)}")
@@ -85,6 +87,7 @@ object Doc:
     case Ty.Dec => "0.0"
     case Ty.Text => "\"text\""
     case Ty.Enum(os) => os.map(o => "\"" + o + "\"").mkString("|")
+    case s: Ty.Several => describe(Ty.listed(s))
     case Ty.Many(i) => "[" + describe(i) + ", ...]"
     case Ty.Optional(i) => describe(i) + "|null"
     case Ty.Record(fs) => "{" + fs.map((k, t) => "\"" + k + "\":" + describe(t)).mkString(",") + "}"

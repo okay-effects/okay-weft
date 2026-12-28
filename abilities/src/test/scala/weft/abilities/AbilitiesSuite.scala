@@ -223,7 +223,7 @@ class AbilitiesSuite extends munit.FunSuite:
   test("why no solver answered is told beside what a program computed"):
     val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"not the balance of a loan"}""")
     a.look("solve this") match
-      case Seen.Findings(t) =>
+      case Seen.Computed(t) =>
         assert(t.contains("PRINTED: n: 6") && t.contains("SAID: not the balance"), t)
         // the value is there: the model is told to use it, and no calculator is made for it in this turn
         assert(t.endsWith("in the language of the message."), t)

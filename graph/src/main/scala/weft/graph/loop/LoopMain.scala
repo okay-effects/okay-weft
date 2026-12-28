@@ -216,7 +216,7 @@ object ChatHost:
   def answers(p: Problem): Ty =
     val places = Tree.nodes(Problem.typed.toVal(p)).map(_._1).filterNot(_.isRoot).map(_.show).distinct
     Record(List("answers" -> Many(Record(List("reason" -> Text, "value" -> valueTy(p),
-      "uses" -> Many(if places.isEmpty then Text else Enum(places)))))))
+      "uses" -> (if places.isEmpty then Many(Text) else Several(places)))))))
   /** the type of an answer: the one asked (`Typed`, a count, a choice), else text (a quantity with its unit, a list) -
    * so under a grammar a value is written in its type (loop39q genetics-L3 wrote ":dec 0.0563" as text) */
   def valueTy(p: Problem): Ty = p.ask.kind match

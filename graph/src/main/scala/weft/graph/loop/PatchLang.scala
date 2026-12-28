@@ -45,7 +45,7 @@ object PatchLang:
       if ps.isEmpty then Ty.Many(Ty.Enum(Nil)) else Ty.Many(Ty.Variant(key, cases(ps)))
     val rs = removes(ty, v)
     Ty.Record(List("put" -> many("at", puts(ty, v)), "append" -> many("to", appends(ty, v)),
-      "remove" -> Ty.Many(Ty.Enum(rs))))
+      "remove" -> Ty.Several(rs)))
 
   /** the grammar of a patch: what a writer decoding under it can produce is a patch of this value */
   def grammar(ty0: Ty, v: Val): G = G.of(ty(ty0, v))

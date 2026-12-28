@@ -12,6 +12,7 @@ object Bridge:
     case Ty.Dec => Schema.Number(Nil)
     case Ty.Text => Schema.Text(Nil)
     case Ty.Enum(os) => Schema.Choice(os)
+    case s: Ty.Several => schema(Ty.listed(s))
     case Ty.Many(i) => Schema.Many(schema(i), 0, None)
     case Ty.Optional(i) => Schema.Optional(schema(i))
     case Ty.Record(fs) => record(fs)

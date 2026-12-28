@@ -74,6 +74,8 @@ enum Seen:
   case Answer(text: String)
   /** what was computed, or why it could not be: the model goes on from it */
   case Findings(text: String)
+  /** all that was asked, computed by a program written for it: the model has only to say it */
+  case Computed(text: String)
 
 /**
  * ALL A LOCAL MODEL CAN DO EXACTLY, AS ONE THING (specs/abilities.md): `solve` for a task, `teach` for what is
@@ -273,7 +275,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     used(Use("", Use.How.Message, seen match
       case Seen.Nothing => Use.End.Nothing
       case _: Seen.Answer => Use.End.Answer
-      case _: Seen.Findings => Use.End.Findings, (System.nanoTime() - started) / 1_000_000))
+      case _: Seen.Findings | _: Seen.Computed => Use.End.Findings, (System.nanoTime() - started) / 1_000_000))
     seen
 
   private def looked(text: String): Seen = Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { n =>
@@ -295,7 +297,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       // Moon printed, the model computed it once more, had a calculator tried, and worked it out by hand: 25 s
       case p: Reply.Partly if p.sure == Sure.Read && p.found.exists(_.startsWith("PRINTED: ")) =>
         settled = true
-        Seen.Findings(s"${p.text}\n${Abilities.done}")
+        Seen.Computed(s"${p.text}\n${Abilities.done}")
       case other => Seen.Findings(other.text)
   }
 
