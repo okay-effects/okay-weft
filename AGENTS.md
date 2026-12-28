@@ -22,6 +22,9 @@ the vocabulary is the okay-effects family's (`../okay-effects/CONCEPT.md`).
 - `sbt test` runs everything; modules: `core` (no native code), `mlxBackend`, `models`, `organs`, `organsEngines`, `organsModel`, `organsBench` (specs/organs.md),
   `app` (real models; needs the
   MLX native libs, `MLX_SCALA_LIB`, and the 4-bit Qwen models in the HuggingFace cache), `inlay`, `llmBridge`.
+- One suite, whatever its module: `sbt "jvm/testOnly weft.steps.StepsSuite"`; `jvm` is every module without Native.
+  okay-mlx's `code_check` works by it: compiles, runs the tests that reach your edits, and names those it does not run
+  because they load a model. Call it before you commit.
 - A change to an operation: the reference first, then MLX, and an agreement test in `MlxSuite`.
 - MLX streams belong to the thread that made them: load and run a model on one thread (see `WeftBackend`).
 

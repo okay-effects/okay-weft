@@ -17,6 +17,8 @@ ThisBuild / developers := List(Developer("sergey-scherbina", "Sergiy Shcherbyna"
 ThisBuild / scmInfo := Some(ScmInfo(url("https://github.com/okay-effects/okay-weft"),
   "scm:git@github.com:okay-effects/okay-weft.git"))
 ThisBuild / versionScheme := Some("early-semver")
+// `sbt --client` (code_check) leaves a server of 1 GB beside the model, for 7 days by default: here for 10 minutes
+Global / serverIdleTimeout := Some(scala.concurrent.duration.DurationInt(10).minutes)
 
 /** RELEASES, ON GITHUB PAGES: `sbt publish` writes the Maven repository into target/pages-maven, which goes to the
  * gh-pages branch under maven/ — https://okay-effects.github.io/okay-weft/maven */
@@ -202,4 +204,12 @@ lazy val root = (project in file(".")).aggregate(
     organsEngines.componentProjects ++ organsModel.componentProjects ++ organsDoor.componentProjects ++
     abilities.componentProjects ++ steps.componentProjects)
     .map(p => p: ProjectReference) :+ (inlay: ProjectReference) :+ (organsBench: ProjectReference)): _*)
+  .settings(publish / skip := true)
+
+/** THE JVM ALONE: `sbt "jvm/testOnly weft.steps.StepsSuite"` finds the suite in any module and links no Native program
+ * (okay-mlx's `code_check` compiles and tests by it) */
+lazy val jvm = project.in(file("target/jvm")).aggregate(
+  Seq(core, mlxBackend, models, app, llmBridge, graph, graphMcp, organs, organsEngines, organsModel, organsDoor,
+    abilities, steps).map(p => p.jvm: ProjectReference) :+ (inlay: ProjectReference) :+
+    (organsBench: ProjectReference): _*)
   .settings(publish / skip := true)
