@@ -218,6 +218,9 @@ class AbilitiesSuite extends munit.FunSuite:
     // an address the model had to write and nobody stated
     val net = Json.fromText("""{"class":"subnet","address":"0.0.0.0","prefix":28,"ask":{"what":"how many hosts"}}""")
     assertEquals(Abilities.shown(net, "How many hosts in a /28?"), "subnet; prefix: 28; asked: how many hosts")
+    val left = Json.fromText("""{"class": "counting", "length": 3, "ask": {"what": "ways"},
+      "unused": [{"text": "22 speak Polish", "why": "no field"}, {"text": "guests", "why": "a word"}]}""")
+    assertEquals(Abilities.shown(left, ""), "counting; length: 3; asked: ways; stated, not used: 22 speak Polish")
     assert(Abilities.shown(net, "How many hosts in 0.0.0.0/28?").contains("address: 0.0.0.0"))
 
   test("why no solver answered is told beside what a program computed"):

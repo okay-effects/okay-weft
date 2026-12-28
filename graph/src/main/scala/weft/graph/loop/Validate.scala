@@ -181,6 +181,11 @@ object Validate:
 
   // ---- complete against the prose ---------------------------------------------------------------------------------
 
+  /** a question of an extreme, in the languages people write in ("at least" and "at most" are conditions) */
+  private val extreme = (raw"\b(?:largest|greatest|biggest|highest|smallest|lowest|fewest|maximum|maximal|" +
+    raw"minimum|minimal|the most|the least)\b|(?:наибольш|наименьш|максимальн|минимальн|найбільш|найменш|мінімальн)\p{L}*|" +
+    raw"(?:największ|najmniejsz|najwięcej|maksymaln|minimaln)\p{L}*").r
+
   def complete(p: Problem, written: String): List[Issue] =
     val held = p.mentions.filter(_.kind == MentionKind.Number)
     val heldScans = held.map(m => m -> scan(units(m.text)))
@@ -257,8 +262,19 @@ object Validate:
     val tolerance = List("toleran", "precis", "significant", "digit", "format", "round", "error", "accura")
     val dropped = p.unused.filter(u => u.text.contains("%") && !tolerance.exists(w => u.why.toLowerCase.contains(w)))
       .map(u => Issue(Incomplete, "unused", s"'${u.text}' is a stated figure of the task, dropped: the model has no place for it, so it cannot answer this task"))
+    // 36 guests, 22 of them, 12 of them, "the largest number who": counted as 595 sequences, the 22 and the 12 put aside
+    val miscounted = p match
+      case c: Counting =>
+        val left = c.unused.filter(u => scan(u.text).nums.nonEmpty &&
+          !tolerance.exists(w => u.why.toLowerCase.contains(w)))
+        left.map(u =>
+          Issue(Incomplete, "unused", s"'${u.text}' is a stated figure of the task, dropped: a count that leaves out " +
+            "a condition is of something else, so this model cannot answer this task")) ++
+          extreme.findFirstIn(lower).map(w => Issue(Incomplete, "ask", s"the task asks for the '$w': a count of " +
+            "sequences is not that, so this model cannot answer this task"))
+      case _ => Nil
     val vague = p.unused.filter(_.why.trim.length < 4).map(u => Issue(Incomplete, "unused", s"'${u.text}' is dropped without a reason"))
-    missing ++ opaqueMissing ++ invented ++ opaqueInvented ++ names ++ vague ++ dropped
+    missing ++ opaqueMissing ++ invented ++ opaqueInvented ++ names ++ vague ++ dropped ++ miscounted
 
   // ---- consistent -------------------------------------------------------------------------------------------------
 

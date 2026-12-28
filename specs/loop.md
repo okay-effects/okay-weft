@@ -254,6 +254,9 @@ A validated model is the only input of the hypotheses. Three checks, each exact 
    present. (The numbers of the prose are found by a lexer, not a model.) A NAME the writer gives (a fact's or an
    item's `name`, a link's ends, a part's nodes) is a label, not a fact of the prose, so it is not asked of it; its
    value is. A name that IS the prose's (a species' formula, a parent's genotype) is asked.
+   A count (`Counting`) may leave no stated figure in `unused`, and is refused where the task asks for a largest or
+   smallest: it once answered "the largest number who speak exactly two" by 595 sequences, four figures put aside. For
+   every class the figures left unused are told beside the answer ("stated, not used: ...").
 3. **Consistent** — units and dimensions agree (`okay-calc`); a quantity has one place; the graph has no loose end, no
    unreachable node; ranges are non-empty; counts are integers.
 
