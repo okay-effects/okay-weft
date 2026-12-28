@@ -27,12 +27,12 @@ final class Prose(run: String => Json) extends Ability:
         val because = r.field("because").map(_.list.toVector.map(words)).getOrElse(Vector.empty)
         // the engine is exact, the model of the words was only checked for what can be checked: a memory written as a
         // cache was once "exact" and wrong. So how the task was understood is shown, and the answer is exact for that
-        Reply.Answered(r.field("model").fold("")(Abilities.shown), because.filterNot(_.matches("h\\d+")), words(a),
+        Reply.Answered(r.field("model").fold("")(Abilities.shown(_, task.text)), because.filterNot(_.matches("h\\d+")), words(a),
           Sure.Read)
       case None => r.field("exit").orElse(r.field("state")).fold("no answer")(words) match
         // solved, and more than one answer fits: that IS the answer. Told as a finding, or left to a program, the model
         // still named one of them
-        case why if why.endsWith(Solve.undecided) => Reply.Answered(r.field("model").fold("")(Abilities.shown),
+        case why if why.endsWith(Solve.undecided) => Reply.Answered(r.field("model").fold("")(Abilities.shown(_, task.text)),
           Vector("solved exactly: there is no single answer"), why, Sure.Read)
         case why => Reply.Cannot(why)
 
@@ -268,6 +268,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
    * to the model, which answers the rest and may ask `solve` again */
   def look(text: String): Seen =
     val started = System.nanoTime()
+    turn = true
     val seen = looked(text)
     used(Use("", Use.How.Message, seen match
       case Seen.Nothing => Use.End.Nothing
@@ -318,6 +319,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   /** this turn's message was computed from: nothing is missing that `teach` could add */
   @volatile private var settled = false
+  /** a message is being answered (`look` saw it): not a person or an MCP client who asks for calculators one by one */
+  @volatile private var turn = false
+  /** what was refused in this turn already: each making is up to six replies of the model, and asked again in other
+   * words it ended the same way ("a throw on the Moon": three makings, 40 s, nothing) */
+  @volatile private var refused = false
   private def rest(p: Reply.Partly): Seen =
     settled = true
     Seen.Findings(p.text + "\nThe rest is yours. `solve` and `compute` do more.")
@@ -329,7 +335,12 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   private def learn(args: Json): String =
     val question = args.field("question").collect { case Str(s) => s }.getOrElse("")
     if question.nonEmpty && args.field("examples").forall(_.list.isEmpty) then
-      make(question, args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString })
+      if turn && refused then s"NOT LEARNED: one was tried for this message already. ${Abilities.instead}"
+      else
+        val answer = args.field("answer").collect { case Str(s) if s.nonEmpty => s; case Json.Num(n) => n.toString }
+        val said = make(question, answer)
+        refused = said.startsWith("NOT LEARNED")
+        if turn && refused then s"$said\n${Abilities.instead}" else said
     else relation(question, args)
 
   /** a calculator for the questions of this one's kind, made by the model and checked by code */
@@ -453,9 +464,16 @@ object Abilities:
 
   /** the tool that runs a program of the model's own */
   val compute = "compute"
+  /** what is left when no calculator could be made for a message */
+  private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
+    "say what the message does not state."
 
-  /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out */
-  private[abilities] def shown(model: Json): String =
+  /** a model of a task in words a person can check: its class and what it holds, the JSON's marks left out. An address
+   * the text does not state is not told: "how many hosts in a /28" was understood as 0.0.0.0/28, and nobody said that */
+  private[abilities] def shown(model: Json, text: String): String =
+    def invented(v: Json) = v match
+      case Json.Str(s) => s.matches("\\d{1,3}(\\.\\d{1,3}){3}") && !text.contains(s)
+      case _ => false
     def say(j: Json): String = j match
       case Json.Str(s) => s
       case Json.Arr(xs) if xs.forall { case _: Json.Obj | _: Json.Arr => false; case _ => true } =>
@@ -466,7 +484,7 @@ object Abilities:
       case other => other.render
     model match
       case Json.Obj(fs) =>
-        val held = fs.filterNot((k, _) => Set("class", "ask", "unused")(k)).map((k, v) => s"$k: ${say(v)}")
+        val held = fs.filterNot((k, v) => Set("class", "ask", "unused")(k) || invented(v)).map((k, v) => s"$k: ${say(v)}")
         s"${model.field("class").fold("")(say)}; ${held.mkString("; ")}; asked: " +
           model.field("ask").flatMap(_.field("what")).fold("")(say)
       case other => say(other)
@@ -496,10 +514,36 @@ object Abilities:
   private val counting = weft.graph.Around(("now|this (?:week|month|year)|сегодняшн[а-я]*|сейчас|зараз|teraz").r,
     !_.isLetterOrDigit, !_.isLetterOrDigit)
 
+  /** days of the year known by a name, the longer first. Рождество is no such day: 25 December or 7 January */
+  private val named: Vector[((Int, Int), weft.graph.Around)] = Vector(
+    (12, 31) -> "new year['’]?s eve|sylwest(?:er|ra|rze)", (12, 24) -> "christmas eve|wigili[aięą]",
+    (1, 1) -> ("new year(?:['’]?s)?(?: day)?|нов(?:ый|ого|ому|ым) год(?:а|у|ом)?|" +
+      "нов(?:ий|ого|ому|им) р(?:ік|оку|оком)|" +
+      "now(?:y|ego|ym) rok(?:u|iem)?"), (12, 25) -> "christmas(?: day)?")
+    .map((d, words) => d -> weft.graph.Around(words.r, !_.isLetterOrDigit, !_.isLetterOrDigit))
+  private val gone = "(?:since|after|from|с|со|после|від|після|od|po)(?: the)?\\s+$".r
+
+  /** "until New Year (2027-01-01)": the next one, or after "since" the last. A task that states a year has its own */
+  private def holidays(text: String, today: LocalDate): String =
+    val low = text.toLowerCase
+    val said = named.foldLeft(Vector.empty[(Int, Int, LocalDate)]) { case (found, ((month, day), words)) =>
+      found ++ words.all(low).collect { case (_, from, to) if !found.exists((a, b, _) => from < b && a < to) =>
+        val at = LocalDate.of(today.getYear, month, day)
+        val past = gone.findFirstIn(low.substring(0, from)).exists(w =>
+          from == w.length || !low.charAt(from - w.length - 1).isLetter)
+        (from, to, if past then (if at.isAfter(today) then at.minusYears(1) else at)
+          else if at.isBefore(today) then at.plusYears(1) else at) } }.sortBy(_._1)
+    if said.isEmpty || low.length != text.length || "\\d{4}".r.findFirstIn(text).nonEmpty then text
+    else
+      val out = StringBuilder()
+      val end = said.foldLeft(0) { case (at, (_, to, d)) => out ++= text.substring(at, to) ++= s" ($d)"; to }
+      (out ++= text.substring(end)).toString
+
   /** a question of dates with the days it counts from written as dates: "tomorrow (2026-12-24)", and what day it is when
    * it names none. A date that is stated must be held (`Validate`): told only what day it is, a model held "the day
    * after tomorrow" as no days from today, and the answer was exact and wrong */
-  private[abilities] def dated(text: String, today: LocalDate): String =
+  private[abilities] def dated(asked: String, today: LocalDate): String =
+    val text = holidays(asked, today)
     val low = text.toLowerCase
     val said = days.foldLeft(Vector.empty[(Int, Int, Int)]) { case (found, (n, words)) =>
       found ++ words.all(low).collect { case (_, from, to) if !found.exists((a, b, _) => from < b && a < to) =>
@@ -510,7 +554,7 @@ object Abilities:
       val end = said.foldLeft(0) { case (at, (_, to, n)) =>
         out ++= text.substring(at, to) ++= s" (${today.plusDays(n)})"; to }
       (out ++= text.substring(end)).toString
-    else if counting.in(low) || date.findFirstIn(weft.graph.loop.Plain.dates(text)).isEmpty then
+    else if text != asked || counting.in(low) || date.findFirstIn(weft.graph.loop.Plain.dates(text)).isEmpty then
       s"$text\n(${day(today)}.)"
     else text
 

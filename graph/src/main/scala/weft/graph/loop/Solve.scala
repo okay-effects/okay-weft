@@ -274,6 +274,13 @@ object Solve:
 
   // ---- circuit (modified nodal analysis) ----------------------------------------------------------------------------
 
+  /** the part a question names by its value ("through the 200 ohm resistor"), when only one part has it */
+  private def valued(parts: List[Part], what: String): Option[Part] =
+    raw"(?i)\d+(?:\.\d+)?\s*(?:k|M)?\s*(?:ohms?|Ω)".r.findAllIn(what).toList.distinct match
+      case List(said) => Q.parse(said).flatMap(v => parts.filter(p => p.value.dim == v.dim &&
+        p.value.quantity.value == v.quantity.value) match { case List(p) => Some(p); case _ => None })
+      case _ => None
+
   /** every node voltage, resistor current and power, the source current; the question's own words pick the quantity
    * ("total current", "power in R5", "voltage at B", "current through R2", "equivalent resistance") */
   private def circuit(c: Circuit): Either[String, Solution] =
@@ -314,13 +321,21 @@ object Solve:
     val what = c.ask.what
     val low = what.toLowerCase
     val part = res.find(r => raw"\b${java.util.regex.Pattern.quote(r.name)}\b".r.findFirstIn(what).nonEmpty)
+      // "drawn from the source, with the 40 ohm one removed" asks of the source
+      .orElse(Option.unless(List("total", "source", "drawn").exists(low.contains))(what).flatMap(valued(res, _)))
     val node = nodes.find(nm => raw"(?i)(node|at|of)\s+${java.util.regex.Pattern.quote(nm)}\b".r.findFirstIn(what).nonEmpty)
+    // "what current flows?" names no part, and needs none where every resistor carries the same: one of them, or all in
+    // a row. Where the currents differ it stays unanswered
+    def through(r: Part) = Math.abs(volt(r.between.a) - volt(r.between.b)) / v(r)
+    val alike = res.headOption.map(through).filter(i => res.forall(r => Math.abs(through(r) - i) <= 1e-9 * i) &&
+      Math.abs(Math.abs(drawn) - i) <= 1e-9 * i)
     val answer: Option[Double] =
       if low.contains("equivalent") || (low.contains("resistance") && part.isEmpty) then Some(srcs.map(v).sum / drawn)
       else if low.contains("power") then part.map(r => Math.pow(volt(r.between.a) - volt(r.between.b), 2) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source"))(srcs.map(v).sum * drawn))
       else if low.contains("current") then part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b)) / v(r))
         .orElse(Option.when(low.contains("total") || low.contains("source") || low.contains("drawn"))(drawn))
+        .orElse(alike.filter(_ => node.isEmpty))
       else if low.contains("voltage") || low.contains("potential") then node.map(volt)
         .orElse(part.map(r => Math.abs(volt(r.between.a) - volt(r.between.b))))
       else None

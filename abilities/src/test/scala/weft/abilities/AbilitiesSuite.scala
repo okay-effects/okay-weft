@@ -192,12 +192,33 @@ class AbilitiesSuite extends munit.FunSuite:
     assert(said.startsWith("NOT NEEDED"), said)
     assert(use(abilities(), "teach", lesson(examples)).startsWith("LEARNED"))
 
+  test("a calculator that could not be made for a message is not tried again in its turn"):
+    // the model's reply holds no calculator: every making is refused
+    parts = "{}"
+    val a = abilities()
+    val question = """{"question":"how far does it fly on the Moon?"}"""
+    assertEquals(a.look("Fix the build, please"), Seen.Nothing)
+    val first = use(a, "teach", question)
+    assert(first.startsWith("NOT LEARNED") && first.contains("`compute`"), first)
+    val again = use(a, "teach", """{"question":"the range of a throw on the Moon?"}""")
+    assert(again.contains("was tried for this message already"), again)
+    // a relation is still learned: it is another thing, and code tells what its examples lack
+    assert(use(a, "teach", lesson(examples)).startsWith("LEARNED"))
+    // a person, or an MCP client, asks for as many as they want
+    val b = abilities()
+    use(b, "teach", question)
+    assert(!use(b, "teach", question).contains("tried for this message"))
+
   test("how a task was understood is said in words that can be checked"):
     val model = Json.fromText("""{"class":"memory-hierarchy","levels":[{"name":"L1","hitRate":0.95,"time":"1 ns"},
       {"name":"L2","hitRate":0.6,"time":"12 ns"}],"memoryTime":"80 ns","ask":{"what":"average time","kind":{}},
       "unused":[]}""")
-    assertEquals(Abilities.shown(model), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
+    assertEquals(Abilities.shown(model, ""), "memory-hierarchy; levels: (name L1, hitRate 0.95, time 1 ns) " +
       "(name L2, hitRate 0.6, time 12 ns); memoryTime: 80 ns; asked: average time")
+    // an address the model had to write and nobody stated
+    val net = Json.fromText("""{"class":"subnet","address":"0.0.0.0","prefix":28,"ask":{"what":"how many hosts"}}""")
+    assertEquals(Abilities.shown(net, "How many hosts in a /28?"), "subnet; prefix: 28; asked: how many hosts")
+    assert(Abilities.shown(net, "How many hosts in 0.0.0.0/28?").contains("address: 0.0.0.0"))
 
   test("why no solver answered is told beside what a program computed"):
     val a = abilities("```python\nprint('n:', 2 * 3)\n```", """{"exit":"not the balance of a loan"}""")
@@ -252,7 +273,13 @@ class AbilitiesSuite extends munit.FunSuite:
     Vector("Какой день недели будет послезавтра?" -> "Какой день недели будет послезавтра (2026-12-25)?",
       "Tomorrow or the day after tomorrow?" -> "Tomorrow (2026-12-24) or the day after tomorrow (2026-12-25)?",
       "Сколько дней с 3 марта 2026 до вчера" -> "Сколько дней с 3 марта 2026 до вчера (2026-12-22)",
-      "What day is 5 May?" -> s"What day is 5 May?\n($now.)", "from 2026-01-02, nowhere" -> "from 2026-01-02, nowhere")
+      "What day is 5 May?" -> s"What day is 5 May?\n($now.)", "from 2026-01-02, nowhere" -> "from 2026-01-02, nowhere",
+      // a day known by its name: the next, or the last after "since"
+      "Сколько дней осталось до Нового года?" -> s"Сколько дней осталось до Нового года (2027-01-01)?\n($now.)",
+      "How many days since New Year?" -> s"How many days since New Year (2026-01-01)?\n($now.)",
+      "From today to Christmas Eve?" -> "From today (2026-12-23) to Christmas Eve (2026-12-24)?",
+      "Ile dni do Nowego Roku?" -> s"Ile dni do Nowego Roku (2027-01-01)?\n($now.)",
+      "Weekday of Christmas 2030?" -> s"Weekday of Christmas 2030?\n($now.)")
       .foreach((t, d) => assertEquals(Abilities.dated(t, day), d))
 
   test("used inside a running program, as a gateway uses it"):
