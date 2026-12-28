@@ -17,16 +17,23 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
       case Right((t, steps)) =>
         val understood = (t.givens.map(_.says) :+ Reading.ask(t.ask)).mkString("; ") + ", where " +
           t.unknowns.map(u => s"${u.name}: ${u.meaning}").mkString(", ")
+        // "s = 2000" to "how much money?" was cents, said only among the words understood
+        def meant(answer: String) =
+          t.unknowns.filter(u => u.meaning.trim.nonEmpty && s"\\b${u.name}\\b".r.findFirstIn(answer).isDefined) match
+            case Nil => ""
+            case List(u) => s" (${u.meaning.trim})"
+            case us => us.map(u => s"${u.name}: ${u.meaning.trim}").mkString(" (", ", ", ")")
         def told(answer: String, because: Vector[String]) =
           Reply.Answered(understood, because :+ "proved from these conditions", answer, Sure.Read)
         steps.solve(_ => (Move.Drop, ""), 1, plain = true).outcome match
           case Outcome.Determined(Answer.Values(says, examples, rests, _)) =>
             t.ask match
               case Asks.Max(_) | Asks.Min(_) =>
-                told(Proved.valued(says),
+                told(Proved.valued(says) + meant(Proved.valued(says)),
                   rests.toVector ++ examples.map(e => s"reached at $e") :+ "nothing better is possible")
               case Asks.Find(names) =>
-                told(Proved.found(names, examples).getOrElse(says), rests.toVector :+ "nothing else is possible")
+                val values = Proved.found(names, examples).getOrElse(says)
+                told(values + meant(values), rests.toVector :+ "nothing else is possible")
               case _ => told(says, rests.toVector :+ "nothing else is possible")
           case Outcome.Determined(Answer.Yes(_)) => told("yes", Vector.empty)
           case Outcome.Determined(Answer.No(example)) => told("no", Vector(s"it is not so for $example"))

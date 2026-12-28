@@ -81,8 +81,8 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ itself(t) ++ added(t) ++
-    empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ itself(t) ++
+    added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -142,7 +142,7 @@ object Reading:
 
   private val chance = raw"(?i)\b(?:chances?|probability)\b".r
   /** AN ANSWER THAT CANNOT BE ONE: "how much more" comes to -6, a chance to 2400 % */
-  private def beyond(t: Task): List[String] = t.ask match
+  def beyond(t: Task): List[String] = t.ask match
     case Ask.Find(List(n)) =>
       val question = sentences(t.text).last
       val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
@@ -158,6 +158,27 @@ object Reading:
         else Nil
       }
     case _ => Nil
+
+  private val counted = raw"(?i)\b(?:how many|number of)\b".r
+  /** A COUNT LESS THAN 0: of 41 guests 47 speak two languages where -9 speak one. Asked of the largest or smallest,
+   * where the best there is may be reached so; nothing in the conditions forbade it */
+  private def negative(t: Task): List[String] =
+    val e = t.ask match
+      case Ask.Max(s) => Some(s -> true)
+      case Ask.Min(s) => Some(s -> false)
+      case _ => None
+    e.toList.flatMap { (says, most) =>
+      val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+      val fs = t.givens.flatMap(g => st.read(g.says).toOption) ++ st.definitions.flatMap(_.says)
+      val best = st.readTerm(says).toOption.flatMap(x => engines(st, t, Judge()).find(Question.Best(x, most, fs, None)))
+      best.toList.flatMap(m => st.variables.zip(t.unknowns).collect {
+        case (v, u) if (u.integer || counted.findFirstIn(u.meaning).isDefined) && m(v).compare(Rat.zero) < 0 =>
+          s"${v.name} = ${m(v)}"
+      }) match
+        case Nil => Nil
+        case below => List(s"these conditions allow ${below.mkString(", ")}: if that is a count of things, it cannot " +
+              "be less than 0, and a condition must say so")
+    }
 
   def sentences(text: String): List[String] =
     val ends = "[.?!]\\s+".r.findAllMatchIn(text.trim).map(_.end).toList

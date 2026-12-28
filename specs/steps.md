@@ -378,6 +378,23 @@ solved, 3 before); an answer that is a fraction no decimal is, 180/7, is found b
 linear (it was left to the model's steps, and the gateway has none); an unused number is asked about whatever the
 question is; the calculator `conditions` tells "e = 82" and what reaches it, not "e <= 82".
 
+**A count below 0, and units** (6a58f0a against 66f3262, new tasks, the same for both; right, wrong by the key, none):
+
+| set | 66f3262 | 6a58f0a |
+|---|---|---|
+| GSM8K seed 11, 36 | 30, 3, 3 | 30, 2, 4 |
+| Harder 277, 48 | 46, 0, 2 | 45, 0, 3 |
+
+Of the wrong ones by the key: the horse race (a wrong key) in both; 6 years for 4 (the key divides by all the new income,
+the solver by what it is more; disputed) in the older; and "-110" to "how much money was he out?" in both ("sells them
+for 40" read as 40 each): asked about, and read so again. So such an answer, less than 0 to "how many" or "how much", or
+a chance over 100, is not given at all when the reading asked about it still says it: of all the logs' five negative
+answers none was right. That is after the measure, and made of tests and that one task.
+
+A count below 0 where the largest or smallest is reached is asked about: the 47 of 41 guests, read again, gets its
+conditions `>= 0`, and no wrong answer. The meaning of what is asked stands beside the value, "a = 17 (Ann's age)", in the
+language of the task, and the reader is asked for the unit.
+
 **A division by an unknown** (`n = 90/p + 90/s`) was refused and cost a reading each time; it is read now, multiplied
 out, and the comparison itself says that p is not 0 (taken as given it would be false: a step that divides by p would
 prove it). "The least n" and "n" are one question where one n is proved to be all there is.
@@ -393,7 +410,7 @@ Left: a reading that swaps two numbers holds back a right answer (load-4 of seed
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
 of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241, 251,
-257, 263, 269, 271 of `Harder`; 1 to 10 of GSM8K, 1 of MATH (the sets of GSM8K overlap a little).
+257, 263, 269, 271, 277 of `Harder`; 1 to 11 of GSM8K, 1 of MATH (the sets of GSM8K overlap a little).
 The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no

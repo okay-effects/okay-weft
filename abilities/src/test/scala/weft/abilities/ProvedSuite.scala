@@ -22,7 +22,7 @@ class ProvedSuite extends munit.FunSuite:
   test("proved: the answer, the conditions it was proved from, and how the words were understood"):
     proved(right).solve(Task(text)) match
       case Reply.Answered(understood, because, answer, Sure.Read) =>
-        assertEquals(answer, "a = 17")
+        assertEquals(answer, "a = 17 (Ann's age)")
         assert(understood.contains("a + b = 30") && understood.contains("a: Ann's age"), understood)
         assert(because.exists(_.contains("are 30 together")), because)
       case other => fail(other.toString)
@@ -35,17 +35,19 @@ class ProvedSuite extends munit.FunSuite:
         case other => fail(other.toString)
     val sum = "are 30 together" -> "a + b = 30"
     val (most, how) = answer("max", "a", "integer", sum, "Ann is 4 older" -> "b >= 4")
-    assertEquals(most, "a = 26")
+    assertEquals(most, "a = 26 (Ann's age)")
     assert(how.contains("reached at a = 26, b = 4"), how)
-    assertEquals(answer("min", "a", "integer", sum, "Ann is 4 older" -> "a >= b + 4")._1, "a = 17")
-    assertEquals(answer("max", "a - b", "integer", sum, "Ann is 4 older" -> "b >= 4")._1, "a - b = 22")
-    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + b")._1, "a = 25")
-    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + 2*b")._1, "a = 180/7")
-    assertEquals(answer("find", "a", "integer", sum, "Ann is 4 older" -> "a*b = 224")._1, "a = 16 or a = 14")
+    assertEquals(answer("min", "a", "integer", sum, "Ann is 4 older" -> "a >= b + 4")._1, "a = 17 (Ann's age)")
+    assertEquals(answer("max", "a - b", "integer", sum, "Ann is 4 older" -> "b >= 4")._1,
+      "a - b = 22 (a: Ann's age, b: Ben's age)")
+    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + b")._1, "a = 25 (Ann's age)")
+    assertEquals(answer("find", "a", "real", sum, "Ann is 4 older" -> "a = 4*b + 2*b")._1, "a = 180/7 (Ann's age)")
+    assertEquals(answer("find", "a", "integer", sum, "Ann is 4 older" -> "a*b = 224")._1,
+      "a = 16 or a = 14 (Ann's age)")
 
   test("inside a running program, as a gateway uses it"):
     val said = run(pure[Unit, Pure](()).map(_ => proved(right).solve(Task(text)).text))
-    assert(said.endsWith("ANSWER: a = 17"), said)
+    assert(said.endsWith("ANSWER: a = 17 (Ann's age)"), said)
 
   test("never a guess: conditions that contradict, several answers without end, a reply that is no reading"):
     def cannot(replies: String*) = proved(replies*).solve(Task(text)) match
@@ -62,13 +64,13 @@ class ProvedSuite extends munit.FunSuite:
     intercept[Gone](Proved((_, _, _, _) => right, () => { calls += 1; if calls > 5 then throw Gone() })
       .solve(Task(text)))
     assertEquals(calls, 6)
-    assert(proved(right).solve(Task(text)).text.endsWith("a = 17"))
+    assert(proved(right).solve(Task(text)).text.endsWith("a = 17 (Ann's age)"))
 
   test("two tasks at once, each on its own thread"):
     val said = java.util.concurrent.ConcurrentHashMap[Int, String]()
     val ts = (0 to 3).map(k => Thread(null, () => said.put(k, proved(right).solve(Task(text)).text), "", 16 << 20))
     ts.foreach(_.start()); ts.foreach(_.join())
-    assert((0 to 3).forall(k => said.get(k).endsWith("ANSWER: a = 17")), said)
+    assert((0 to 3).forall(k => said.get(k).endsWith("ANSWER: a = 17 (Ann's age)")), said)
 
   test("offered only where there is a model to read with, and used as any calculator"):
     object NoModel extends Models:
@@ -84,7 +86,7 @@ class ProvedSuite extends munit.FunSuite:
     val a = abilities(Some(proved(right)))
     assert(a.calculators.contains(Calculator.conditions))
     val said = a.tools.find(_.name == "solve").get.call(Json.obj("task" -> Json.Str(text)))
-    assert(said.endsWith("ANSWER: a = 17"), said)
+    assert(said.endsWith("ANSWER: a = 17 (Ann's age)"), said)
     assertEquals(uses.map(u => (u.calculator, u.end)), Vector(("conditions", Use.End.Answered)))
     a.taught.switch("conditions", on = false)
     assert(!a.calculators.contains(Calculator.conditions))

@@ -808,6 +808,25 @@ class StepsSuite extends munit.FunSuite:
       case o => fail(o.toString)
     intercept[munit.FailException](alone("a + b = 30", "a >= 6*b"))
 
+  test("a count less than 0 where the largest is reached is asked about"):
+    def asked(ask: Ask, says: String*) =
+      Reading.doubts(Task("", ints("o", "e", "a"), says.toList.map(s => Given(s, s)), ask)).filter(_.contains("a count"))
+    val guests = List("o + e + a = 41", "a >= 3", "33 + 34 + 27 = o + 2*e + 3*a")
+    val said = asked(Ask.Max("e"), guests*)
+    assert(said.exists(_.contains("o = -9")), said)
+    assertEquals(asked(Ask.Max("e"), ("o >= 0 and e >= 0" :: guests)*), Nil)
+    assertEquals(asked(Ask.Find(List("e")), guests*), Nil)
+
+  test("an answer that cannot be one, read so again, is not given"):
+    val prose = "Ten cost 90. Five are sold for 40. How much money was lost?"
+    def reply(says: String) =
+      s"""{"unknowns": [{"name": "t", "meaning": "lost", "kind": "real"}],
+         |"givens": [{"quote": "Ten cost 90", "says": "$says"}, {"quote": "Five are sold for 40", "says": ""}],
+         |"ask": {"kind": "find", "says": "t"}}""".stripMargin
+    val no = Model((_, _, _, _) => reply("t = 90 - 5*40")).read(prose)
+    assert(no.left.exists(_.contains("t = -110")), no)
+    assert(Model((_, _, _, _) => reply("t = 90 - 40 + 0*5")).read(prose).isRight)
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))
