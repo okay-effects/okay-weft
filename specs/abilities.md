@@ -106,6 +106,14 @@ nor the message are read again; the parts need nothing of each other and are com
 order. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
 calculators, no number invented (it tells nothing of the names).
 
+**Several values, all computed.** "How many had each at the start: Ann, Ben, Cleo?" asks for three values, so it went to
+the model as a part, with the tools; it computed the proved values again, 52 s of 103. Words do not stop that: told
+"proved, make no check", it computed as often (12 tasks, 23 s a task before; 25 s and 21 s with two new texts). So it
+is decided before the model: when one calculator answered, its task leaves out no word of the message (code), and the
+model says that the values are all that is asked, `all` or `more` (0.9 s), they are the answer, as with a single value.
+Of 54 messages, 25 of them written after the question was, none of the 33 that ask more was taken for `all`; 4 of the
+21 others were taken for `more`, which costs time alone.
+
 **By default.** An agent's request, one that brings tools, has the abilities without a prefix (since 2026-12-23);
 `able/<model>` asks for them by name, `plain/<model>` is the model as it is, `OKAY_MLX_ABLE=0` leaves only the prefix. A
 request with no tools is left alone: a script that measures the model, and the abilities' own questions to it.

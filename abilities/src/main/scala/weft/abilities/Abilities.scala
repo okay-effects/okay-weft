@@ -67,6 +67,10 @@ final class Relations(door: Door, domain: Domain, unconfirmed: String => Boolean
 /** what computes something a message asks for, and whether that is all it asks (`whole`) */
 final case class Need(by: Calculator, whole: Boolean)
 
+/** the parts of a message, computed: as they are told to the model; `all`: the answer of its only part, when that part
+ * has all the message says */
+private final case class Parts(told: Reply.Partly, all: Option[Reply.Answered])
+
 /** what the abilities made of a message before the model answers it */
 enum Seen:
   case Nothing
@@ -280,14 +284,19 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
 
   private def looked(text: String): Seen = Option(text).filterNot(_.isBlank).flatMap(need).fold(Seen.Nothing) { n =>
     val Need(by, whole) = n
-    val said = Programs.inside(text) match
+    val program = Programs.inside(text)
+    val parts = if whole || program.nonEmpty then None else several(text)
+    val said = program match
       case Some(t) =>
         printed(if whole then Use.How.Whole else Use.How.Part)
         if whole then ran(text, t) else partly(t)
       case None if whole => worded(Task(text), by, Use.How.Whole)
-      case None => several(text).getOrElse(worded(Task(text), by, Use.How.Part))
-    said match
-      case a: Reply.Answered if whole => Seen.Answer(Told.in(text).text(a, text))
+      case None => parts.fold(worded(Task(text), by, Use.How.Part))(_.told)
+    def answered(a: Reply.Answered) = Seen.Answer(Told.in(text).text(a, text))
+    val all = parts.flatMap(_.all).filter(nothingMore(text, _))
+    if all.nonEmpty then note("every value it asks for is computed: the whole answer")
+    all.map(answered).getOrElse(said match
+      case a: Reply.Answered if whole => answered(a)
       case Reply.Answered(understood, because, answer, sure) =>
         val found = Option.when(understood.nonEmpty)(s"UNDERSTOOD: $understood") ++: because :+ s"RESULT: $answer"
         rest(Reply.Partly(s"a part of the message, by `${by.name}`", found, sure))
@@ -298,14 +307,21 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       case p: Reply.Partly if p.sure == Sure.Read && p.found.exists(_.startsWith("PRINTED: ")) =>
         settled = true
         Seen.Computed(s"${p.text}\n${Abilities.done}")
-      case other => Seen.Findings(other.text)
+      case other => Seen.Findings(other.text))
   }
+
+  /** whether what was computed is ALL a message asks for, so that it is the answer and no model goes on from it. A
+   * model given exact values computed them once more whatever it was told of them: 52 s of a turn of 103. The
+   * values are not in question here: how a message was understood is told with them, as with a whole answer */
+  private def nothingMore(text: String, a: Reply.Answered): Boolean =
+    option(Calculator.enough, s"The message:\n\n$text\n\nThe values given:\n${a.answer}\n\n" +
+      "Answer `all` or `more` and nothing else.", Vector("all", "more")) == "all"
 
   /** the parts of a message, each put as a task and computed by its calculator. A task that has a number the message
    * does not is not the message's; each task is told as it was put, for that is how the message was understood.
    * Asked under the words of `need`, so what was just read, the message too, is not read again; the parts, which need
    * nothing of each other, are computed at once */
-  private def several(text: String): Option[Reply.Partly] =
+  private def several(text: String): Option[Parts] =
     val all = calculators
     val said = reply(Vector(message("system", Calculator.needs(all)),
       message("user", s"The message:\n\n$text\n\n${Calculator.parts}")), Calculator.listed(all.map(_.name).toList))
@@ -317,12 +333,18 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       by <- all.find(c => p.field("calculator").contains(Str(c.name)))
       task <- p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
     yield (by, task)
-    val computed = Abilities.atOnce(put)((by, task) => worded(Task(task), by, Use.How.Part)).zip(put).collect {
+    val replies = Abilities.atOnce(put)((by, task) => worded(Task(task), by, Use.How.Part))
+    val computed = replies.zip(put).collect {
       case (Reply.Answered(_, because, answer, _), (_, task)) => s"PART: $task" +: because :+ s"RESULT: $answer"
       case (Reply.Partly(how, found, _), (_, task)) => s"PART: $task" +: how +: found
     }
-    Option.when(computed.nonEmpty)(
-      Reply.Partly(s"${computed.size} of the message's parts, each by a calculator", computed.flatten, Sure.Read))
+    // "how many had each at the start?": several values, by one calculator that was given all the message says
+    val one = (parts, put, replies) match
+      case (Vector(_), Vector((_, task)), Vector(a: Reply.Answered)) if Abilities.covered(text, task) => Some(a)
+      case _ => None
+    Option.when(computed.nonEmpty)(Parts(
+      Reply.Partly(s"${computed.size} of the message's parts, each by a calculator", computed.flatten, Sure.Read),
+      one))
 
   /** this turn's message was computed from: nothing is missing that `teach` could add */
   @volatile private var settled = false
@@ -468,6 +490,11 @@ object Abilities:
   private[abilities] def ends(text: String, end: Int = 3000): String =
     if text.length <= 2 * end then text
     else s"${text.take(end)}\n[... ${text.length - 2 * end} characters left out ...]\n${text.takeRight(end)}"
+
+  /** no word or number of a message is left out of the task put for it */
+  private[abilities] def covered(message: String, task: String): Boolean =
+    def words(s: String) = s.toLowerCase.split("[^\\p{L}\\p{N}]+").filter(_.nonEmpty).toSet
+    words(message).subsetOf(words(task))
 
   /** the tool that runs a program of the model's own */
   val compute = "compute"

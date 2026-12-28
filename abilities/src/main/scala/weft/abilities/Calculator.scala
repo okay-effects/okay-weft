@@ -81,6 +81,11 @@ object Calculator:
   def listed(names: List[String]): Ty =
     val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
     Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))
+  /** asked beside the values computed for a message of several: told the values are right, or it judges them instead */
+  val enough: String = "A calculator was given a message and gave values. The values are right: that is not the " +
+    "question. You say whether they are all the message asks for. `all`: it asks only to be told values, and every " +
+    "value it asks for is given. `more`: a value it asks for is not given, or it also asks to explain, show steps, " +
+    "check, compare, advise, write or make something."
   /** more parts than this are left to the model */
   val most = 4
 

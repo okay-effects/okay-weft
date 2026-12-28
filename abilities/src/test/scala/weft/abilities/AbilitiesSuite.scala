@@ -24,6 +24,8 @@ class AbilitiesSuite extends munit.FunSuite:
       if options.contains("work") then return options.map(o =>
         if (o == "work") == asked.contains("write tests") then 1.0 else 0.0)
       if options.contains("none") then return options.map(o => if asked.contains("what is " + o) then 1.0 else 0.0)
+      if options == Vector("all", "more") then
+        return if asked.contains("explain") then Vector(0.0, 1.0) else Vector(1.0, 0.0)
       if options == Vector("yes", "no") then
         return if asked.contains("solve") then Vector(1.0, 0.0) else Vector(0.0, 1.0)
       val question = asked.linesIterator.find(_.startsWith("question: ")).getOrElse(asked)
@@ -171,6 +173,21 @@ class AbilitiesSuite extends munit.FunSuite:
         assert(t.indexOf("PART: pay on 12000") < t.indexOf("PART: hosts"), t)
         assert(t.startsWith("COMPUTED: 2 of") && t.contains("PART: hosts of a /22?\n") && t.contains("RESULT: 42"), t)
       case other => fail(other.toString)
+
+  test("several values, all computed from all the message says, are the answer; one left out, or more asked, is not"):
+    def one(t: String) = s"""{"first":{"calculator":"counting","task":"$t"},"others":[]}"""
+    def look(message: String, task: String) = { parts = one(task); abilities().look(message) }
+    val text = "Part: 35 heads, 94 legs. How many hens and rabbits?"
+    assertEquals(look(text, text), Seen.Answer(s"6 * 7\nSURE: ${Sure.Read.say}\nANSWER: 42"))
+    // what the task leaves out, the calculator never saw
+    assert(look(s"$text At most 9 rabbits.", text).isInstanceOf[Seen.Findings])
+    val explained = s"$text Explain it."
+    assert(look(explained, explained).isInstanceOf[Seen.Findings])
+    // two parts, their values named by nothing: told to the model
+    parts = s"""{"first":{"calculator":"counting","task":"$text"},"others":[{"calculator":"loan","task":"$text"}]}"""
+    val two = abilities().look(text) // not inside `assert`: it holds the suite, which the second part's thread asks for
+    assert(two.isInstanceOf[Seen.Findings], two.toString)
+    assert(Abilities.covered("Сколько кур, 12?", "12: сколько  КУР") && !Abilities.covered("12 or 13", "12 or 1"))
 
   test("the parts are computed at once, kept in order, and one that fails fails them when all have ended"):
     val both = java.util.concurrent.CountDownLatch(2)
