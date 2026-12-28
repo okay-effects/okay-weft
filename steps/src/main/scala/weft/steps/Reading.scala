@@ -25,10 +25,11 @@ object Reading:
 
   /** quotes the text does not have. A form only: what a condition says is judged by a second reading */
   def unquoted(t: Task): List[String] =
-    val prose = plain(t.text)
-    t.givens.filterNot(g => plain(g.quote).nonEmpty && prose.contains(plain(g.quote)))
+    t.givens.filterNot(g => quotes(t.text, g.quote))
       .map(g => s"the quote \"${g.quote}\" is not in the task's text: quote its exact words " +
         "(for a condition only implied, the words that imply it)")
+  def quotes(text: String, quote: String): Boolean =
+    plain(quote).nonEmpty && plain(text).contains(plain(quote))
 
   /** statements that are none, numbers of the text left out */
   def unread(t: Task): List[String] =

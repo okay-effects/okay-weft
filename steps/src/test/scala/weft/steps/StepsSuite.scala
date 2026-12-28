@@ -829,6 +829,33 @@ class StepsSuite extends munit.FunSuite:
     assert(no.left.exists(_.contains("t = -110")), no)
     assert(Model((_, _, _, _) => reply("t = 90 - 40 + 0*5")).read(prose).isRight)
 
+  test("an outvoted reading that only left something out is no doubt; one that understood the words otherwise is"):
+    def end(ask: Ask, says: String*)(other: String*) =
+      def gs(of: Seq[String]) = of.toList.map(s => Given(s, s))
+      Steps.of(Task(says.mkString(". "), ints("a", "b", "c"), gs(says), ask, others = List(gs(other)))).fold(sys.error, identity)
+        .solve(_ => (Move.Drop, ""), 1, plain = true).outcome
+    val whole = List("a + b + c = 20", "a + 2*b + 3*c = 35", "c >= 2", "a >= 0 and b >= 0")
+    assert(end(Ask.Max("b"), whole*)(whole.take(1) ++ whole.drop(2)*).solved, "an equation left out")
+    assert(end(Ask.Max("b"), whole*)(whole.take(3)*).solved, "and what a count is")
+    assert(!end(Ask.Max("b"), whole*)("a + b + c = 20", "a + 2*b + 3*c = 35", "c >= 1", "a >= 0")
+      .solved, "a bound understood otherwise")
+    assert(!end(Ask.Max("b"), whole*)("a + b + c = 21", "c >= 2", "a >= 0 and b >= 0").solved, "another number")
+    // what no words of the text say may be made up by those who have it
+    val made = Task("a + b = 5. a*b = 6", ints("a", "b"), List(Given("a + b = 5", "a + b = 5"),
+      Given("a*b = 6", "a*b = 6"), Given("", "a < b")), Ask.Find(List("a", "b")))
+    def told(quote: String) =
+      val gs = made.givens.init :+ made.givens.last.copy(quote = quote)
+      val t = made.copy(text = "a + b = 5. a*b = 6. a is less", givens = gs, others = List(gs.init))
+      play(t, Move.Answer("a = 2 and b = 3")).outcome
+    assert(!told("").solved && !told("b is more").solved, "made up")
+    assert(told("a is less").solved, "words of the text")
+    val liar = "(a = 1 -> b = 0) and (a = 0 -> b != 0)"
+    val one = "0 <= a and a <= 1"
+    assert(end(Ask.Find(List("a")), liar, "b = 0", one)("a = 1 -> b = 0", "b = 0", one).solved, "one side of it")
+    assert(!end(Ask.Find(List("a")), "a = 0")("a <= 5").solved, "p <= 0.5 for p = 0")
+    assert(end(Ask.Find(List("a")), "a = 0 and b = 1", "a + b = 2")("a = 0 and b = 1").isInstanceOf[Outcome.Open],
+      "all follows from a contradiction")
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))

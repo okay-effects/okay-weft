@@ -66,6 +66,17 @@ A condition that quotes a number no statement has ("at most 47 kg and 40 litres"
 once. In an outvoted reading such a condition is replaced by the settled one; all else that reading says still stands
 as a doubt.
 
+**An outvoted reading that only left something out is no doubt.** Where all it says follows from the settled reading,
+it does not say otherwise, it says less ("everyone speaks one of them" forgotten, one side of what an islander says).
+It stays a doubt where
+- what it lacks quotes no words of the text: then the settled reading may have made it up;
+- it has a bound the settled one has not (`p <= 0.5` for `p = 0`): the words were understood otherwise;
+- the settled conditions contradict each other: all follows from those, so nothing is shown.
+
+On 81 old undecided tasks, no model asked: held back 65 before, 44 now; the 21 let go are all right. Those tasks were
+looked at while the rule was made, so new ones decide. Set before the measure: on the same new tasks (GSM8K seed 12,
+Harder seed 281) no more really wrong than 6dbe42e, none wrong on Harder, at most 2 fewer right.
+
 Settled by a third reading, the readings not the same as it stay with the task (`others`). An answer is given only if
 it holds under each of them, judged by the kernel and not by the wording: every condition the proof uses follows from
 the other reading, and every example fits it. Otherwise `Unsettled` names the condition it hangs on. (Measured need:
