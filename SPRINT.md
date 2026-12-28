@@ -1,5 +1,18 @@
 # SPRINT — okay-weft
 
+## Now: abilities — a message's plan (opened 2026-12-28, the owner: "can the planning be iterative?")
+
+- [x] The plan made step by step (specs/abilities.md): long questions 44 → 29 s, new ones 35 → 28 s, as often right.
+  (DONE 2026-12-28)
+- [x] Numbers of an answer that nobody stated, told by code (the model invented a room's windows): tried on 258 saved
+  answers and dropped. Small numbers are reached from the message by one operation, so the windows passed; right values
+  of a system of equations were told as strange. (DONE 2026-12-28)
+- [ ] A computed value that is NOT in the answer: that is what the room's answer lacked (it was given 380 zł where
+  418 follow). First see on the model how often a `Seen.Computed` turn drops or changes a value it was given; then
+  either the values stand in the answer by code, before the model's words, or the model is asked again. The same would
+  end the working out of proved values once more ("tickets", "raise"). Needs the model: after the night run of
+  2026-12-28. Questions and scripts: okay-desk-private/trust.
+
 ## Now: steps — every step judged, no known answer (opened 2026-12-24, the owner's idea)
 
 - [x] **The solver** (module `steps`, specs/steps.md): the model proposes a step, okay-proof's kernel judges it; an
