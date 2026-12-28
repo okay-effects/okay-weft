@@ -291,6 +291,11 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         rest(Reply.Partly(s"a part of the message, by `${by.name}`", found, sure))
       case p: Reply.Partly if !whole => rest(p)
       case _: Reply.Cannot if !whole => Seen.Nothing
+      // computed by a program written for the message: nothing for `teach` to add in this turn. With the height on the
+      // Moon printed, the model computed it once more, had a calculator tried, and worked it out by hand: 25 s
+      case p: Reply.Partly if p.sure == Sure.Read && p.found.exists(_.startsWith("PRINTED: ")) =>
+        settled = true
+        Seen.Findings(s"${p.text}\n${Abilities.done}")
       case other => Seen.Findings(other.text)
   }
 
@@ -464,6 +469,9 @@ object Abilities:
 
   /** the tool that runs a program of the model's own */
   val compute = "compute"
+  /** what is said beside values a program printed for a message that asks one value */
+  private val done = "If a printed value is what the message asks, answer with it, and with the formula in a line if it " +
+    "helps: do not compute it again, by a tool or by hand."
   /** what is left when no calculator could be made for a message */
   private val instead = s"Do not call `teach` for this message again: compute what it needs with `$compute`, or " +
     "say what the message does not state."
