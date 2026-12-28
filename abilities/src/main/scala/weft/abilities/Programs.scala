@@ -55,10 +55,12 @@ object Programs:
       fenced(said + "\n```", Set("", "python", "py", "python3")).headOption.flatMap { source =>
         run(source).filterOrElse(_.printed.nonEmpty, "it prints nothing") match
           case Right(t) =>
-            val made = numbers(source).diff(stated(text)).toVector.sorted
+            val (known, made) = (numbers(source) -- stated(text) -- factors).toVector.sorted
+              .partition(constants.contains)
             Some(Reply.Partly("a program written for this message was run exactly:\n" + source.trim,
-              s"PRINTED: ${cut(t.printed, 2000)}" +: Option.when(made.nonEmpty)(
-                s"The program has numbers the message does not state: ${made.mkString(", ")}").toVector,
+              s"PRINTED: ${cut(t.printed, 2000)}" +: (known.map(c => s"Taken as known: ${constants(c)}") ++
+                Option.when(made.nonEmpty)(
+                  s"The program has numbers the message does not state: ${made.mkString(", ")}")),
               Sure.Read))
           case Left(why) if n < 2 =>
             attempt(n + 1, Vector(message("assistant", said), message("user", s"It failed: $why. Write it again.")))
@@ -66,9 +68,25 @@ object Programs:
       }
     attempt(1, Vector.empty)
 
+  /** what a formula takes that no message states, by value. Told of as numbers the message does not state, they had the
+   * model compute all of it once more by hand (a satellite's period: 8 s, the same minutes) */
+  private val constants: Map[String, String] = List(
+    "the gravitational constant" -> "6.67e-11 6.674e-11 6.6743e-11",
+    "the speed of light" -> "3e8 2.998e8 299792458",
+    "Planck's constant" -> "6.626e-34 6.62607e-34 6.62607015e-34",
+    "Avogadro's number" -> "6.022e23 6.02214076e23",
+    "the gas constant" -> "8.31 8.314 8.3145 8.314462618",
+    "Boltzmann's constant" -> "1.38e-23 1.381e-23 1.380649e-23",
+    "the charge of an electron" -> "1.6e-19 1.602e-19 1.602176634e-19",
+    "the gravity of the Earth" -> "9.8 9.81 9.80665",
+    "0 °C in kelvins" -> "273.15").flatMap((name, values) => values.split(' ').map(v => plain(v) -> s"$name, $v")).toMap
+  /** seconds, minutes and hours, per cent, thousands: units turned one into another */
+  private val factors = Set("60", "3600", "86400", "24", "100", "1000", "3.6").map(plain)
+
   private[abilities] def numbers(s: String): Set[String] =
     // a name's digits (`x1`) are taken with the name: Scala Native's regular expressions have no look-behind
-    "[A-Za-z_][A-Za-z_0-9]*|\\d+(?:\\.\\d+)?".r.findAllIn(s).filter(_.head.isDigit).map(plain).toSet
+    "[A-Za-z_][A-Za-z_0-9]*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d{1,3})?".r.findAllIn(s)
+      .filter(_.head.isDigit).map(plain).toSet
 
   private def plain(n: String) = BigDecimal(n).bigDecimal.stripTrailingZeros.toPlainString
 
@@ -76,5 +94,7 @@ object Programs:
   private[abilities] def stated(message: String): Set[String] =
     numbers(message) ++ numbers(weft.graph.loop.Plain.figures(message)) ++
       numbers("\\d{1,3}(?:,\\d{3})+".r.replaceAllIn(message, _.matched.replace(",", ""))) ++
+      "(\\d+(?:\\.\\d+)?)\\s*[×x*·]\\s*10\\s*\\^\\s*([+-]?\\d{1,3})".r.findAllMatchIn(message)
+        .map(m => plain(s"${m.group(1)}e${m.group(2)}")) ++
       "(\\d+(?:\\.\\d+)?)\\s*%".r.findAllMatchIn(message).map(m => plain((BigDecimal(m.group(1)) / 100).toString)) ++
       Set("0", "1", "2")

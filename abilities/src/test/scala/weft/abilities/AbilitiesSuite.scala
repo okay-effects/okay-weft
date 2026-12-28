@@ -238,6 +238,16 @@ class AbilitiesSuite extends munit.FunSuite:
     val stated = Programs.stated("$12,000 at 6% for 2.50 years")
     assert(Programs.numbers("a loan of 12000 at 0.06 or 6.0% for 2.5 years").subsetOf(stated), stated)
     assert(!Programs.numbers("13000").subsetOf(stated))
+    assert(Programs.numbers("m = 6.417e23").subsetOf(Programs.stated("a mass of 6.417 × 10^23 kg")))
+    assert(Programs.numbers("m = 6.417e23").subsetOf(Programs.stated("a mass of 6.417e23 kg")))
+
+  test("a program's constants of physics are named, unit factors pass, and any other number of its own is told"):
+    def told(source: String) = Programs.written("A mass of 5e20 kg. How long, in minutes?",
+      (_, _) => s"```python\n$source\n```").get.found.drop(1)
+    assertEquals(told("print(6.674e-11 * 5e20 / 60)"), Vector("Taken as known: the gravitational constant, 6.674e-11"))
+    assertEquals(told("print(5e20 / 3600)"), Vector.empty)
+    assertEquals(told("print(5e20 * 9.81 / 37)"), Vector("Taken as known: the gravity of the Earth, 9.81",
+      "The program has numbers the message does not state: 37"))
 
   test("a task with two answers: that is the answer, and the model is not left to pick one"):
     val a = abilities("```python\nprint('nurse')\n```",
