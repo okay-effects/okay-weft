@@ -138,6 +138,11 @@ The number of steps is no measure of anything, so 16 is only a stop for a plan t
 NAMED first: asked to choose among `all`, `compute` and `words`, the model said `words` for 27 of 54 messages; naming
 it, of 33 messages that ask more it missed none and named one that was given to compute though one could read it off.
 
+Measured against the version without it, Qwen4-35B, whole turns: 6 questions of five or six values each, 29 s in the mean
+of two rounds against 44 s in three; 6 others, written after the plan was, 28 s against 35 s; the 12 above, 22 s against
+25 to 42 s. Other work ran beside some rounds, on both sides. Wrong: one question of a room's walls, in both versions (the
+model took off windows nobody had stated), so the plan is faster and not more often right.
+
 **By default.** An agent's request, one that brings tools, has the abilities without a prefix (since 2026-12-23);
 `able/<model>` asks for them by name, `plain/<model>` is the model as it is, `OKAY_MLX_ABLE=0` leaves only the prefix. A
 request with no tools is left alone: a script that measures the model, and the abilities' own questions to it.
