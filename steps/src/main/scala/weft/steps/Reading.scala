@@ -82,7 +82,7 @@ object Reading:
     case a => numbers(ask(a))
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
-  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ pieces(t) ++
+  def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ shared(t) ++
     itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
@@ -181,22 +181,32 @@ object Reading:
               "be less than 0, and a condition must say so")
     }
 
-  /** WHOLE NUMBERS WHERE A PART IS POSSIBLE: "how many hours" read as a count, and 36 = 7*t has no answer. Asked, and
-   * not changed here: of guests it has none indeed */
-  private def pieces(t: Task): List[String] =
-    val parts = t.copy(unknowns = t.unknowns.map(_.copy(integer = false)))
+  /** WHOLE NUMBERS WHERE A PART IS POSSIBLE: "how many hours" read as a count, and 36 = 7*t has no answer. Those that
+   * would be no whole numbers were they let be; whether they may be is not told by the conditions: of guests there is
+   * no answer indeed */
+  def pieces(t: Task): List[Unknown] =
     val st = Statement(t.unknowns.map(_.name), Sort.Dec)
     val read = t.givens.filter(_.says.trim.nonEmpty).map(g => st.read(g.says))
     if !t.unknowns.exists(_.integer) || read.exists(_.isLeft) || !contradicts(t, t.givens) then Nil
     else
       val fs = read.flatMap(_.toOption) ++ st.definitions.flatMap(_.says)
-      engines(st, parts, Judge()).fits(fs).headOption.toList.flatMap(m =>
-        st.variables.zip(t.unknowns).collect { case (v, u) if u.integer && !m(v).whole => s"${v.name} = ${m(v)}" }
-      ) match
-        case Nil => Nil
-        case are => List(s"in whole numbers these conditions contradict each other, and ${are.mkString(", ")} would " +
-              "fit them: is that a count of things, which must be whole (then leave it an integer), or a time, a " +
-              "length, a weight, an amount, of which there can be a part (then its kind is real)?")
+      engines(st, parted(t, t.unknowns), Judge()).fits(fs).headOption.toList
+        .flatMap(m => st.variables.zip(t.unknowns).collect { case (v, u) if u.integer && !m(v).whole => u })
+  def parted(t: Task, us: List[Unknown]): Task =
+    t.copy(unknowns = t.unknowns.map(u => if us.contains(u) then u.copy(integer = false) else u))
+
+  /** ONE NAME FOR SEVERAL QUANTITIES: "t = 9" of the first pipe, "t = 12" of the second. Said where names can still be
+   * added: a second reading keeps to those of the first */
+  private def shared(t: Task): List[String] =
+    val st = Statement(t.unknowns.map(_.name), if t.unknowns.forall(_.integer) then Sort.Int else Sort.Dec)
+    val look = Examples(st.variables, Set.empty, Nil)
+    t.givens.flatMap(g => st.read(g.says).toOption).flatMap(Statement.parts).collect {
+      case Eq(v: V, x) if x.free.isEmpty => v.name -> look.value(x, Map.empty)
+      case Eq(x, v: V) if x.free.isEmpty => v.name -> look.value(x, Map.empty)
+    }.collect { case (n, Some(x)) => n -> x }.distinct.groupMap(_._1)(_._2).toList.sortBy(_._1)
+      .filter(_._2.length > 1).map((n, xs) =>
+        s"$n is said to be ${xs.mkString(" and ")}, and one quantity has one value: are these several quantities? " +
+          "Then each needs a name of its own among the unknowns")
 
   def sentences(text: String): List[String] =
     val ends = "[.?!]\\s+".r.findAllMatchIn(text.trim).map(_.end).toList

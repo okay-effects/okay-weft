@@ -16,9 +16,19 @@ final class Model(ask: (String, String, Ty, Double) => String, log: String => Un
     first(text).flatMap { a =>
       log("reading 1:\n" + show(a))
       settle(a, again(a), 2, Nil, Nil)
-    }.flatMap(consistent).flatMap(t =>
+    }.map(parts).flatMap(consistent).flatMap(t =>
       // asked about once already, and read so again: a right proof of it would be a wrong answer
       Reading.beyond(t).headOption.fold(Right(t))(why => Left(s"the answer could not be one: $why")))
+
+  /** what contradicts itself in whole numbers alone: the kind of the quantities that would not be whole, asked apart.
+   * The readings have it from each other, and keep to it when asked to look again */
+  private def parts(t: Task): Task =
+    val are = Reading.pieces(t).filter { u =>
+      val reply = ask(kindWords, s"TASK:\n${t.text}\n\nTHE QUANTITY: ${u.name}, ${u.meaning}", kindShape, 0)
+      scala.util.Try(Json.fromText(reply).field("kind").exists(_.string.contains("measure"))).getOrElse(false)
+    }
+    if are.nonEmpty then log(s"not a count, and may be no whole number: ${are.map(_.name).mkString(", ")}")
+    Reading.parted(t, are)
 
   /** CONDITIONS THAT CONTRADICT EACH OTHER are a task with no answer, or a slip two readings share: looked for once,
    * and what is found counts only if a reading not told of it says the same. An outvoted reading that contradicts
@@ -231,6 +241,13 @@ $language
 Reply with JSON alone, in this form:
 $example
 Write it on one line, with no spaces outside the strings."""
+
+  private val kindWords =
+    """You are given a task and one quantity of it. Say what kind of quantity it is. Do NOT solve the task.
+- "count": a number of things or people, of which there cannot be a half (guests, tables, tickets, whole days off).
+- "measure": a time, a length, a weight, a volume, a speed, a price, a share, an average: there can be a part of it.
+Reply with JSON alone: {"kind":"count"} or {"kind":"measure"}"""
+  private val kindShape: Ty = Ty.Record(List("kind" -> Ty.Enum(List("count", "measure"))))
 
   private val caseWords =
     """You are given a task, some words of it, and cases of numbers. Of each case say whether THE WORDS are true in it:

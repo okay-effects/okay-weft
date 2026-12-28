@@ -67,9 +67,13 @@ once. In an outvoted reading such a condition is replaced by the settled one; al
 as a doubt.
 
 **Whole numbers where a part is possible.** "How many hours do both need together?" was read as a count, and
-`36 = 7*t` has no answer in whole numbers: refused each time. Where the conditions contradict each other in whole
-numbers alone, the one who read is asked once, with the value that would fit (`t = 36/7`), whether that is a count of
-things or a quantity that has parts. The kind is not changed by code: of guests there is indeed no answer.
+`36 = 7*t` has no answer in whole numbers. Where the conditions contradict each other in whole numbers alone, the kind
+of each quantity that would not be whole is asked apart: a count or a measure. Asked within the reading ("look again: is
+t a count?") it was no use: each reading is shown the kinds of the one before, and kept to them. A count stays one: of
+guests there is indeed no answer.
+
+**One name for several quantities.** `t = 9`, `t = 12` and `1/t = 1/9 + 1/12`: the two pipes and both. Said to the first
+reading, where a name can still be added; all later ones keep to its names, so there it could not be mended.
 
 **An outvoted reading that only left something out is no doubt.** Where all it says follows from the settled reading,
 it does not say otherwise, it says less ("everyone speaks one of them" forgotten, one side of what an islander says).

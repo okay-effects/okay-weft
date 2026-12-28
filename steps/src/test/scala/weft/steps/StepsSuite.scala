@@ -829,14 +829,28 @@ class StepsSuite extends munit.FunSuite:
     assert(no.left.exists(_.contains("t = -110")), no)
     assert(Model((_, _, _, _) => reply("t = 90 - 40 + 0*5")).read(prose).isRight)
 
-  test("whole numbers that contradict each other where parts would fit: asked about, not changed"):
+  test("whole numbers that contradict each other where parts would fit: the quantity's kind is asked, not changed"):
     def t(kind: Boolean, says: String*) = Task("Together?", List(Unknown("t", "hours for both together", kind)),
       says.toList.map(Given("Together?", _)), Ask.Find(List("t")))
     val pipes = "t/9 + t/12 = 1"
-    assert(Reading.doubts(t(true, pipes)).exists(_.contains("t = 36/7")))
-    assertEquals(Reading.doubts(t(false, pipes)), Nil)
-    assertEquals(Reading.doubts(t(true, "t/3 + t/6 = 1")), Nil)
-    assert(!Reading.doubts(t(true, "t = 3", "t = 4")).exists(_.contains("whole numbers")), "parts help nothing")
+    assertEquals(Reading.pieces(t(true, pipes)).map(_.name), List("t"))
+    assertEquals(Reading.pieces(t(false, pipes)), Nil)
+    assertEquals(Reading.pieces(t(true, "t/3 + t/6 = 1")), Nil)
+    assertEquals(Reading.pieces(t(true, "t = 3", "t = 4")), Nil)
+    def read(kind: String) =
+      val reply = """{"unknowns":[{"name":"t","meaning":"hours","kind":"integer"}],"givens":[{"quote":"in 9 hours or 12",""" +
+        """"says":"t/9 + t/12 = 1"}],"ask":{"kind":"find","says":"t"}}"""
+      Model((_, _, shape, _) => if shape.toString.contains("measure") then s"""{"kind":"$kind"}""" else reply)
+        .read("A tank is filled in 9 hours or 12. How long together?").fold(sys.error, identity)
+    assertEquals(read("measure").unknowns.map(_.integer), List(false))
+    assert(Steps.of(read("measure")).exists(_.solve(_ => (Move.Drop, ""), 1, plain = true).outcome.solved))
+    assertEquals(read("count").unknowns.map(_.integer), List(true))
+
+  test("one name with two values: several quantities, said while names can be added"):
+    def said(says: String*) = Reading.doubts(Task("9 12", ints("t", "u"), says.toList.map(Given("9 12", _)),
+      Ask.Find(List("t", "u")))).filter(_.contains("a name of its own"))
+    assert(said("t = 9", "t = 12", "u = t").head.startsWith("t is said to be 9 and 12"))
+    assertEquals(said("t = 9", "u = 12", "9 = t"), Nil)
 
   test("an outvoted reading that only left something out is no doubt; one that understood the words otherwise is"):
     def end(ask: Ask, says: String*)(other: String*) =
