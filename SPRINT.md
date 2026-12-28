@@ -53,7 +53,10 @@
   nothing in 420 s. 10 tasks with an answer once called contradictory: 9 right. After: the same tasks; none with an answer
   may be called impossible. (Times of those 10 do not count: another job ran beside.)
 - [ ] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
-  the line of `conditions` says "the largest or smallest a number can be" now; the choice test is to be run on it. In
+  the line of `conditions` says "the largest number of people who can speak two languages" now, that of `counting` "how
+  many different sequences, codes or rolls of a given length". Choice test (2026-12-28): 6 of 6 such questions go to
+  `conditions`, before 2 of 6; countings 4 of 4; 77 other messages, 0 changed; one of 4 easy tasks on rates goes to
+  `arithmetic` now (two printers, 600 pages). To do: the 18 tasks on the gateway once it is installed. In
   graph/loop the peer session refuses a counting asked for a largest, and tells what numbers were left unused.
 - [x] "Three times more points than" is read as 3 times (GSM8K 13, gsm-8: 10, the key 18): left so. Of 26 tasks of GSM8K
   with such words the keys mean "3 times as many" but in that one; "1/5 times more" adds a fifth, and is read so.
