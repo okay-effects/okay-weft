@@ -221,6 +221,9 @@ class AbilitiesSuite extends munit.FunSuite:
     // a number the model worked out itself: the message and the values are given in place of its task
     assert(plan(step(": worth", "at 8 each?")).isInstanceOf[Seen.Computed])
     assert(asked.last.startsWith(text) && asked.last.endsWith("Find only this: worth"), asked.last)
+    // a value is told with what it is
+    plan(step("eggs", "at 7 each?"), step("worth", "at 8 each?"))
+    assert("exactly:\n\\d+\neggs = \\d+\n".r.findFirstIn(asked.last).nonEmpty, asked.last)
     assert(plan(step(": nothing", "", "none")).isInstanceOf[Seen.Computed])
     assert(plan(step(":", "", "none")).isInstanceOf[Seen.Computed])
     // a task that comes again, a value no calculator gives: the model goes on from what there is

@@ -67,8 +67,9 @@ final class Relations(door: Door, domain: Domain, unconfirmed: String => Boolean
 /** what computes something a message asks for, and whether that is all it asks (`whole`) */
 final case class Need(by: Calculator, whole: Boolean)
 
-/** one computation of a message's plan: who was given what, and what came of it */
-private final case class Step(by: Calculator, task: String, reply: Reply)
+/** one computation of a message's plan: who was given what, and what came of it; what its value is, in words */
+private final case class Step(by: Calculator, task: String, reply: Reply, name: String):
+  def value: Option[String] = Abilities.value(reply)
 
 /** what the abilities made of a message before the model answers it */
 enum Seen:
@@ -317,7 +318,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
    * end when a task comes again, when two in turn give no new value, or when the time is over. What is then missing is
    * left to the model, with all that was found */
   private def planned(text: String, first: Vector[Step], started: Long): Seen =
-    def values(steps: Vector[Step]) = steps.flatMap(s => Abilities.value(s.reply))
+    def values(steps: Vector[Step]) = steps.flatMap(_.value)
     def told(steps: Vector[Step]): Option[Reply.Partly] =
       val found = steps.map(s => s.reply -> s.task).collect {
         case (Reply.Answered(_, because, answer, _), task) => s"PART: $task" +: because :+ s"RESULT: $answer"
@@ -333,27 +334,30 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
       if steps.size >= Calculator.most then left(steps, s"${steps.size} steps")
       else if idle >= 2 then left(steps, "two steps gave nothing new")
       else if (System.nanoTime() - started) / 1_000_000_000 >= Calculator.seconds then left(steps, "the time is over")
-      else missing(text, steps, known) match
+      else missing(text, steps) match
         case Left(true) if known.nonEmpty =>
           note(s"every value it asks for is computed, ${steps.size} steps")
           told(steps).fold[Seen](Seen.Nothing)(complete(_, Abilities.all))
         case Left(_) => left(steps, "what is missing no calculator gives")
-        case Right((by, task)) if steps.exists(s => s.by.name == by.name && s.task == task) =>
+        case Right((by, task, _)) if steps.exists(s => s.by.name == by.name && s.task == task) =>
           left(steps, s"${by.name} was given this task already")
-        case Right((by, task)) =>
-          val step = Step(by, task, worded(Task(task), by, Use.How.Part))
-          val fresh = Abilities.value(step.reply).exists(!known.contains(_))
+        case Right((by, task, name)) =>
+          val step = Step(by, task, worded(Task(task), by, Use.How.Part), name)
+          val fresh = step.value.exists(!known.contains(_))
           go(steps :+ step, if fresh then 0 else idle + 1)
     first match
-      case Vector(Step(_, `text`, a: Reply.Answered)) if nothingMore(text, a.answer) => answered(text, a)
+      case Vector(Step(_, `text`, a: Reply.Answered, _)) if nothingMore(text, a.answer) => answered(text, a)
       case _ => go(first, if values(first).isEmpty then 1 else 0)
 
-  /** what is still to be computed of a message: a calculator and its task; or `Left`: whether that is because nothing
-   * is missing. A task with a number that neither the message nor a value has was worked out by the model in its head
-   * (70 mugs left of 250 and 180): the message itself is given then, with the values and the name of what is missing */
-  private def missing(text: String, steps: Vector[Step], known: Vector[String]): Either[Boolean, (Calculator, String)] =
+  /** what is still to be computed of a message: a calculator, its task and what it finds; or `Left`: whether that is
+   * because nothing is missing. Each value is told with what it is: of 1000, 1260 and 210 alone, a profit was taken
+   * from the first two, 26 % for 47. A task with a number that neither the message nor a value has was worked out by
+   * the model in its head (70 mugs left of 250 and 180): the message itself is given then, with the values and the
+   * name of what is missing */
+  private def missing(text: String, steps: Vector[Step]): Either[Boolean, (Calculator, String, String)] =
+    val known = steps.flatMap(s => s.value.map(v => if s.name.isEmpty then v else s"${s.name} = $v"))
     val all = calculators
-    val refused = steps.filter(s => Abilities.value(s.reply).isEmpty).map(s => s"${s.by.name}: ${s.task}")
+    val refused = steps.filter(_.value.isEmpty).map(s => s"${s.by.name}: ${s.task}")
     val said = Json.fromText(reply(Vector(message("system", Calculator.needs(all)),
       message("user", s"The message:\n\n$text\n\n${Calculator.next(known, refused)}")),
       Calculator.lacks(all.map(_.name).toList :+ Calculator.none)))
@@ -365,7 +369,7 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     else
       val stated = Programs.stated((text +: known).mkString("\n"))
       val task = Some(field("task")).filter(t => t.nonEmpty && Programs.numbers(t).subsetOf(stated))
-      by.map(_ -> task.getOrElse(Calculator.only(text, known, name))).toRight(false)
+      by.map((_, task.getOrElse(Calculator.only(text, known, name)), name)).toRight(false)
 
   /** whether what was computed is ALL a message asks for, so that it is the answer and no model goes on from it. A
    * model given exact values computed them once more whatever it was told of them: 52 s of a turn of 103. The
@@ -399,7 +403,8 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
         else p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
     yield (by, task)
     put.distinct.grouped(Calculator.together).toVector.flatMap(
-      Abilities.atOnce(_)((by, task) => Step(by, task, worded(Task(task), by, Use.How.Part))))
+      Abilities.atOnce(_)((by, task) =>
+        Step(by, task, worded(Task(task), by, Use.How.Part), if alone then "" else task)))
 
   /** this turn's message was computed from: nothing is missing that `teach` could add */
   @volatile private var settled = false

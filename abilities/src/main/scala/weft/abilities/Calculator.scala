@@ -96,7 +96,8 @@ object Calculator:
       s"again:\n${refused.mkString("\n")}\n\n"
     done + not + "What is still to be computed? `missing`: the name of a value the message asks for (a number, a " +
       "date, a name, a sum, a share, a price) that is not among those computed, in the words of the message, or " +
-      s"`$nothing`. Explanations, steps, equations, checks, advice, texts and code are not computed. `calculator`: " +
+      s"`$nothing`. When it is worked out from another that is missing too, name that other. Explanations, " +
+      "steps, equations, checks, advice, texts and code are not computed. `calculator`: " +
       "the one that gives it. `task`: one question for it, complete in itself, with every value and condition it " +
       "needs copied from the message or from what is computed. Never write a result. When nothing is missing, " +
       s"`calculator` is `$none` and `task` is empty. Reply with JSON only: " +
