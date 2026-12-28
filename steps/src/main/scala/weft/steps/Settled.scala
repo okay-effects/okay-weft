@@ -27,7 +27,8 @@ private[steps] final class Settled(posed: Posed):
   /** AN OUTVOTED READING THAT ONLY LEFT SOMETHING OUT ("a = 1 -> ..." and not what holds where a = 0; "everyone speaks
    * one of them" not said) is no doubt of what the others say: all it says, they say too. What it lacks must be words
    * of the text: a condition that quotes none may be made up by those who have it. `p <= 0.5` where they have `p = 0`
-   * left nothing out, it understood the words otherwise: a bound counts only where they have it, as strict. Not
+   * left nothing out, it understood the words otherwise: a bound counts only where they have it, as strict. One that
+   * says nothing of what is asked left out the very thing the answer hangs on: that is a doubt. Not
    * asked where they contradict themselves: all follows from that */
   private def omits(other: List[Given]): Boolean =
     val read = other.map(g => st.read(g.says))
@@ -38,7 +39,13 @@ private[steps] final class Settled(posed: Posed):
     def by(f: Formula, g: Formula) = follows(f, (g :: equal ++ definitions).map(judge.assume)).isDefined
     def as(f: Formula) = !order(f) || sign(f) || own.exists(g => by(f, g) && by(g, f))
     def lost(f: Formula) = !sign(f) && follows(f, theirs).isEmpty
-    says.nonEmpty && read.forall(_.isRight) && says.forall(f => follows(f, known).isDefined && as(f)) &&
+    val wanted = asked.toOption.toList.flatMap {
+      case Goal.Values(vs) => vs
+      case Goal.Statement(f, _) => f.free
+      case Goal.Bound(t, _) => t.free
+    }
+    def told(v: V) = says.exists(f => f.free.contains(v) && !sign(f))
+    read.forall(_.isRight) && wanted.forall(told) && says.forall(f => follows(f, known).isDefined && as(f)) &&
       conditions.forall((quote, f) => Reading.quotes(task.text, quote) || !Statement.parts(f).exists(lost))
   private def order(f: Formula): Boolean = f match
     case Le(_, _) | Lt(_, _) => true

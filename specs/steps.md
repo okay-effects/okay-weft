@@ -84,6 +84,9 @@ it does not say otherwise, it says less ("everyone speaks one of them" forgotten
 It stays a doubt where
 - what it lacks quotes no words of the text: then the settled reading may have made it up;
 - it has a bound the settled one has not (`p <= 0.5` for `p = 0`): the words were understood otherwise;
+- it says nothing of what is asked. Found by the first measure of all the changes together (GSM8K seed 13, the oven):
+  the outvoted reading had no condition on the setting asked for, the two that agreed had a wrong one, and 520 was
+  given for 500, which the rule alone let go. So that measure was failed, and new seeds decide again;
 - the settled conditions contradict each other: all follows from those, so nothing is shown.
 
 On 81 old undecided tasks, no model asked: held back 65 before, 44 now; the 21 let go are all right. Those tasks were

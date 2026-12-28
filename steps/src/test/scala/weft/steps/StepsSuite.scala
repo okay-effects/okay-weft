@@ -896,6 +896,16 @@ class StepsSuite extends munit.FunSuite:
       play(t, Move.Answer("a = 2 and b = 3")).outcome
     assert(!told("").solved && !told("b is more").solved, "made up")
     assert(told("a is less").solved, "words of the text")
+    // the oven of 450 that heats to 468: one reading says nothing of the setting asked for, the others the wrong thing
+    val oven = List("a = 468", "p = (a - 450)/450 and p = (t - r)/r", "r = 520")
+    def set(more: String) = (oven :+ "t = s*(1 + p)").map(s => Given(s, s)) -> (oven ++ List(more).filter(_.nonEmpty))
+      .map(s => Given(s, s))
+    for more <- List("", "s >= 0") do
+      val (gs, less) = set(more)
+      val t = Task(gs.map(_.says).mkString(". "), List("s", "a", "r", "t", "p").map(Unknown(_, "", false)), gs,
+        Ask.Find(List("s")), others = List(less))
+      val o = Steps.of(t).fold(sys.error, identity).solve(_ => (Move.Drop, ""), 1, plain = true).outcome
+      assert(o.isInstanceOf[Outcome.Open], more)
     val liar = "(a = 1 -> b = 0) and (a = 0 -> b != 0)"
     val one = "0 <= a and a <= 1"
     assert(end(Ask.Find(List("a")), liar, "b = 0", one)("a = 1 -> b = 0", "b = 0", one).solved, "one side of it")
