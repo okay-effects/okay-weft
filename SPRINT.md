@@ -37,10 +37,12 @@
   DONE 2026-12-28: okay-weft main a21b7f3 (steps, gravity, parts at once) and Pages; okay-proof 975c725; okay-mlx 8f42edd
   installed on :8090. Checked: a new project with empty caches solves by the published jar, its classes are the ones
   measured (1030d79); `conditions` is called on the installed gateway.
-- [~] `steps-after` (671 old readings end the same; to be measured on new tasks before it is merged): an unused number
+- [x] `steps-after` (measured 2026-12-28, no worse; merged): an unused number
   asked about whatever the question is; "the smallest that ..." written as a condition is asked for as min (of five such
   tasks 5 solved, 3 before); an answer that is a fraction is found by the search, without the model (the gateway has no
   model's steps, and refused them all); `conditions` tells a value, "e = 82", and what reaches it, not "e <= 82".
+- [ ] A count that comes to less than 0 in the answer's example (47 of 41 guests): asked about.
+- [ ] The unit beside the value in `conditions` (2000, meant in cents).
 - [ ] Conditions proved to contradict each other: say so to the model, not only "refused".
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)

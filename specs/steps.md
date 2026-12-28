@@ -360,6 +360,24 @@ With the mends (1030d79), the same way of counting; seeds 7 and 8 are those it w
 The wrong one left is one task, the die, in the sets of 8 and 9 both. Of the harder, most left without an answer are
 groups that overlap and hands (6 of 7).
 
+**The next round** (66f3262 against 1030d79, new tasks, the same for both; right, wrong by the key, none):
+
+| set | 1030d79 | 66f3262 |
+|---|---|---|
+| GSM8K seed 10, 36 | 30, 2, 4 | 30, 2, 4 |
+| Harder 271, 48 | 42, **1**, 5 | 44, 0, 4 |
+
+The two of GSM8K are the same in both: 2000 cents for 20 dollars (right, but the unit is only in the meaning of the
+unknown), and a text that has ten stalls and then twenty (176 by its words, the key takes ten both times). The one of
+`Harder` is the first proved wrong there since the search is one tree: of 41 guests 47 speak exactly two languages,
+those of one language being -9, as no condition said that a count is not negative. 66f3262 did not answer it; nothing
+in it is made for that, so it is luck.
+
+What the round has: "find the smallest n that" written as a condition on n is asked for as the min (of five such tasks 5
+solved, 3 before); an answer that is a fraction no decimal is, 180/7, is found by the search where the equations are
+linear (it was left to the model's steps, and the gateway has none); an unused number is asked about whatever the
+question is; the calculator `conditions` tells "e = 82" and what reaches it, not "e <= 82".
+
 **A division by an unknown** (`n = 90/p + 90/s`) was refused and cost a reading each time; it is read now, multiplied
 out, and the comparison itself says that p is not 0 (taken as given it would be false: a step that divides by p would
 prove it). "The least n" and "n" are one question where one n is proved to be all there is.
@@ -375,7 +393,7 @@ Left: a reading that swaps two numbers holds back a right answer (load-4 of seed
 everything are not joined (coins-4); reasoning tasks hard enough for the model alone to fail. A `never` that goes
 into nested cases is slow (676 s once). Spent seeds: 7, 11, 23, 31, 41, 53, 61, 67, 71, 73
 of `Unseen`; 101, 103, 107, 109, 113 of `Reasoned`; 201, 211, 213, 221, 223, 227, 229, 233, 239, 241, 251,
-257, 263, 269 of `Harder`; 1 to 9 of GSM8K, 1 of MATH (the sets of GSM8K overlap a little).
+257, 263, 269, 271 of `Harder`; 1 to 10 of GSM8K, 1 of MATH (the sets of GSM8K overlap a little).
 The next change is measured on another.
 
 **One tree for the six searches there were** (2026-12-26). 671 readings kept from the logs, the first step only, no
