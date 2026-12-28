@@ -324,6 +324,23 @@ class AbilitiesSuite extends munit.FunSuite:
     assertEquals(told("print(5e20 * 9.81 / 37)"), Vector("Taken as known: the gravity of the Earth, 9.81",
       "The program has numbers the message does not state: 37"))
 
+  test("a value nobody stated is asked away once, and the program that assumes less is taken"):
+    val room = "Walls of 54.6 m2 with windows, 10 m2 a litre: how much paint?"
+    def ran(first: String, second: String) =
+      var said = Vector.empty[String]
+      val p = Programs.written(room, (ms, n) =>
+        { said :+= ms.last("content").string; s"```python\n${if n == 1 then first else second}\n```" })
+      (p.get.found.head, said.drop(1))
+    val assumes = "windows = 3.5  # usual\nprint((54.6 - windows) / 10)"
+    val (value, told) = ran(assumes, "print(54.6 / 10)")
+    assertEquals(value, "PRINTED: 5.46")
+    assert(told.head.contains("does not state windows = 3.5."), told.head)
+    // no better, or it does not run: the first stays. A stated, a known or an inner number is no reason to ask
+    assertEquals(ran(assumes, assumes)._1, "PRINTED: 5.11")
+    assertEquals(ran(assumes, "print(x)")._1, "PRINTED: 5.11")
+    val plain = "rate = 10\nhour = 60\nn = 5 * 3\nprint(54.6 / rate)"
+    assertEquals(ran(plain, "print(1)"), ("PRINTED: 5.46", Vector.empty[String]))
+
   test("a task with two answers: that is the answer, and the model is not left to pick one"):
     val a = abilities("```python\nprint('nurse')\n```",
       s"""{"exit":"the facts allow nurse, pilot: ${weft.graph.loop.Solve.undecided}",""" +

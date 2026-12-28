@@ -162,6 +162,10 @@ repeated as a fact (33.44 for 29.65).
   takes no time;
 - else the model WRITES one short program over the message's data. It is told together with what it printed: the program
   is how the message was understood. Numbers in it that the message does not state are named;
+- what nobody stated is not assumed: asked for the paint of a room's walls, the program took off `windows = 3.5`, another
+  number each time, and half of 14 answers were wrong. The instruction says so (2 programs of 8, before 4 of 4), and
+  a name given a number that is neither stated nor known has the program written once more; the second is taken only if
+  it runs and assumes less;
 - "run exactly" is said only where the machine is Python: `Prog.trace` refuses a program where two names hold one list
   that is changed, or the order of a set shows. Beside CPython on 32 programs: 19 the same, 13 refused, none wrong;
 - `datetime` is in the language (`date`, `datetime`, `timedelta`): a model asked for a date writes it whatever it was

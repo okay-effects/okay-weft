@@ -42,31 +42,51 @@ object Programs:
   private val asking: String =
     "You write one short Python program that computes, from the data in a message, the values that help to answer it. " +
       "It is run, not you: never write a result yourself. Take every number from the message as it is written there, " +
-      "with every condition on it (a limit, an exception, a unit). Print each value with its name and unit: " +
+      "with every condition on it (a limit, an exception, a unit). Every number of the program that is not in the " +
+      "message, but a known fact or a unit, is a mistake: where the message gives no number (how large the windows " +
+      "are, how much is lost), nothing is added or taken off for it. Print each value with its name and unit: " +
       "print(\"total wait, s:\", total). At most eight prints. No input, no files, no imports but math, itertools " +
       "and datetime. Answer with the program in one ```python block and nothing else. If the message gives nothing to " +
       "compute from, answer only: NONE"
 
-  /** a program written for a message and run; one that fails is written once more, told why */
+  /** a program written for a message and run; one that fails is written once more, told why. So is one that gives a
+   * name a value nobody stated (`windows = 3.5`: a room's walls less windows of no stated size), and the second is taken
+   * if it assumes less. Told to write again for ANY number of its own, it made right programs wrong */
   def written(text: String, write: (Vector[Json], Int) => String): Option[Reply.Partly] =
     def message(role: String, content: String) = Json.obj("role" -> Json.Str(role), "content" -> Json.Str(content))
-    def attempt(n: Int, before: Vector[Json]): Option[Reply.Partly] =
+    val told = stated(text)
+    final case class Ran(source: String, trace: Trace, said: String):
+      val assumed: Vector[String] = Programs.assumed(source, told)
+    def attempt(n: Int, before: Vector[Json]): Either[(String, String), Ran] =
       val said = write(message("system", asking) +: message("user", text) +: before, n)
-      fenced(said + "\n```", Set("", "python", "py", "python3")).headOption.flatMap { source =>
-        run(source).filterOrElse(_.printed.nonEmpty, "it prints nothing") match
-          case Right(t) =>
-            val (known, made) = (numbers(source) -- stated(text) -- factors).toVector.sorted
-              .partition(constants.contains)
-            Some(Reply.Partly("a program written for this message was run exactly:\n" + source.trim,
-              s"PRINTED: ${cut(t.printed, 2000)}" +: (known.map(c => s"Taken as known: ${constants(c)}") ++
-                Option.when(made.nonEmpty)(
-                  s"The program has numbers the message does not state: ${made.mkString(", ")}")),
-              Sure.Read))
-          case Left(why) if n < 2 =>
-            attempt(n + 1, Vector(message("assistant", said), message("user", s"It failed: $why. Write it again.")))
-          case _ => None
-      }
-    attempt(1, Vector.empty)
+      fenced(said + "\n```", Set("", "python", "py", "python3")).headOption.toRight(said -> "").flatMap { source =>
+        run(source).filterOrElse(_.printed.nonEmpty, "it prints nothing").map(Ran(source, _, said))
+          .left.map(said -> _) }
+    def again(said: String, why: String) =
+      attempt(2, Vector(message("assistant", said), message("user", s"$why Write it again.")))
+    val ran = attempt(1, Vector.empty) match
+      case Left((_, "")) => None
+      case Left((said, why)) => again(said, s"It failed: $why.").toOption
+      case Right(first) if first.assumed.nonEmpty =>
+        again(first.said, s"The message does not state ${first.assumed.mkString(", ")}. A known fact stays. What " +
+          "follows from the message is computed from its numbers; for what it gives no number, nothing is added " +
+          "or taken off.")
+          .toOption.filter(_.assumed.size < first.assumed.size).orElse(Some(first))
+      case Right(first) => Some(first)
+    ran.map { p =>
+      val (known, made) = (numbers(p.source) -- told -- factors).toVector.sorted.partition(constants.contains)
+      Reply.Partly("a program written for this message was run exactly:\n" + p.source.trim,
+        s"PRINTED: ${cut(p.trace.printed, 2000)}" +: (known.map(c => s"Taken as known: ${constants(c)}") ++
+          Option.when(made.nonEmpty)(s"The program has numbers the message does not state: ${made.mkString(", ")}")),
+        Sure.Read)
+    }
+
+  /** the names a program gives a number that is neither stated nor known: `name = 3.5`, as it is written there */
+  private[abilities] def assumed(source: String, stated: Set[String]): Vector[String] =
+    "(?m)^[ \\t]*([A-Za-z_][A-Za-z_0-9]*) *= *(\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d{1,3})?)[ \\t]*(?:#.*)?$".r
+      .findAllMatchIn(source)
+      .filter { m => val n = plain(m.group(2)); !stated(n) && !factors(n) && !constants.contains(n) }
+      .map(m => s"${m.group(1)} = ${m.group(2)}").toVector.distinct
 
   /** what a formula takes that no message states, by value. Told of as numbers the message does not state, they had the
    * model compute all of it once more by hand (a satellite's period: 8 s, the same minutes) */

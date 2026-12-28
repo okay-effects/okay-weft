@@ -7,11 +7,10 @@
 - [x] Numbers of an answer that nobody stated, told by code (the model invented a room's windows): tried on 258 saved
   answers and dropped. Small numbers are reached from the message by one operation, so the windows passed; right values
   of a system of equations were told as strange. (DONE 2026-12-28)
-- [ ] A computed value that is NOT in the answer: that is what the room's answer lacked (it was given 380 zł where
-  418 follow). First see on the model how often a `Seen.Computed` turn drops or changes a value it was given; then
-  either the values stand in the answer by code, before the model's words, or the model is asked again. The same would
-  end the working out of proved values once more ("tickets", "raise"). Needs the model: after the night run of
-  2026-12-28. Questions and scripts: okay-desk-private/trust.
+- [x] Where the room's windows came from: not the answer but the PROGRAM had `windows = 3.5`. The instruction and a check
+  of the program (specs/abilities.md, Programs). (DONE 2026-12-28)
+- [ ] Proved values worked out once more in an answer of several parts ("tickets", "raise"): the values stand in the
+  answer by code and the model adds the words; or measured and left. Scripts: okay-desk-private/trust.
 
 ## Now: steps — every step judged, no known answer (opened 2026-12-24, the owner's idea)
 
