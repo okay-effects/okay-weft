@@ -30,7 +30,7 @@ object Calculator:
     of("counting", "how many sequences over a range meet given conditions"),
     of("grid-paths", "how many paths cross a given grid with blocked cells"),
     of("scheduling", "the shortest time for given jobs with durations and order on given workers"),
-    of("loan", "what is still owed on a loan with given sum, rate and monthly payment"),
+    of("loan", "the monthly payment of a loan with given sum, rate and months, or what is still owed on it"),
     // each by its own name: seven behind one word, "business", were passed over for "arithmetic" (15 tasks of 21)
     of("npv", "net present value of an outlay and yearly returns at a given discount rate"),
     of("real-value", "what a deposit is worth after inflation, or its real rate"),
@@ -73,8 +73,8 @@ object Calculator:
     "calculator and its task: one question, complete in itself, with every value and condition it needs copied from " +
     "the message as written there. The same calculator may come twice. A part that needs the result of another, an " +
     "explanation, advice or a change of code is not listed: it is done later. Never write a result. Reply with JSON " +
-    "only: {\"first\": {\"calculator\": \"subnet\", \"task\": \"...\"}, \"others\": [{\"calculator\": ..., " +
-    "\"task\": ...}]}; one part leaves others empty."
+    "only: {\"first\":{\"calculator\":\"subnet\",\"task\":\"...\"},\"others\":[{\"calculator\":\"...\"," +
+    "\"task\":\"...\"}]}; one part leaves others empty."
   def listed(names: List[String]): Ty =
     val part = Ty.Record(List("calculator" -> Ty.Enum(names), "task" -> Ty.Text))
     Ty.Record(List("first" -> part, "others" -> Ty.Many(part)))

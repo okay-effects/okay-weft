@@ -171,7 +171,8 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
     solved match
       // no solver takes it: what a program computes of it. Why the solver did not is told too
       case no: Reply.Cannot if facts.isEmpty =>
-        note(if program then s"${by.name}: a program" else s"${by.name} refused")
+        note(if program then s"${by.name}: a program"
+          else s"${by.name} refused: ${no.why.linesIterator.nextOption().getOrElse("").take(160)}")
         Programs.written(task.text, models.write)
           .map(p => if program then p else p.copy(found = p.found :+ s"THE SOLVER SAID: ${no.why}"))
           .getOrElse(no)
@@ -293,23 +294,25 @@ final class Abilities(root: Path, models: Models, loop: (String, List[String]) =
   }
 
   /** the parts of a message, each put as a task and computed by its calculator. A task that has a number the message
-   * does not is not the message's; each task is told as it was put, for that is how the message was understood */
+   * does not is not the message's; each task is told as it was put, for that is how the message was understood.
+   * Asked under the words of `need`, so what was just read, the message too, is not read again; the parts, which need
+   * nothing of each other, are computed at once */
   private def several(text: String): Option[Reply.Partly] =
     val all = calculators
-    val said = reply(Vector(message("system", Calculator.offered(all)),
+    val said = reply(Vector(message("system", Calculator.needs(all)),
       message("user", s"The message:\n\n$text\n\n${Calculator.parts}")), Calculator.listed(all.map(_.name).toList))
     val parts = scala.util.Try(Json.fromText(said)).toOption.toVector.flatMap(j =>
       j.field("first").toVector ++ j.field("others").toVector.flatMap(_.list))
     val stated = Programs.stated(text)
-    val computed = for
+    val put = for
       p <- parts.take(Calculator.most)
       by <- all.find(c => p.field("calculator").contains(Str(c.name)))
       task <- p.field("task").collect { case Str(t) if Programs.numbers(t).subsetOf(stated) => t }
-      found <- worded(Task(task), by, Use.How.Part) match
-        case Reply.Answered(_, because, answer, _) => Some(because :+ s"RESULT: $answer")
-        case Reply.Partly(how, found, _) => Some(how +: found)
-        case _ => None
-    yield s"PART: $task" +: found
+    yield (by, task)
+    val computed = Abilities.atOnce(put)((by, task) => worded(Task(task), by, Use.How.Part)).zip(put).collect {
+      case (Reply.Answered(_, because, answer, _), (_, task)) => s"PART: $task" +: because :+ s"RESULT: $answer"
+      case (Reply.Partly(how, found, _), (_, task)) => s"PART: $task" +: how +: found
+    }
     Option.when(computed.nonEmpty)(
       Reply.Partly(s"${computed.size} of the message's parts, each by a calculator", computed.flatten, Sure.Read))
 
@@ -469,6 +472,20 @@ object Abilities:
       case other => say(other)
 
   private[abilities] val python = "Only Python with math, itertools and datetime runs here"
+
+  /** `f` of each at the same time, the first on this thread; in their order. One that fails fails them all, but only
+   * when every one has ended: none is left running behind the caller */
+  private[abilities] def atOnce[A, B, C](xs: Vector[(A, B)])(f: (A, B) => C): Vector[C] =
+    val done = Array.fill[Option[scala.util.Try[C]]](xs.size)(None)
+    // whatever is thrown is kept: a request given up (`CancellationException`) must end the caller too
+    def run(i: Int): Unit =
+      done(i) = Some(try scala.util.Success(f(xs(i)._1, xs(i)._2)) catch case e: Throwable => scala.util.Failure(e))
+    val others = xs.indices.drop(1).map { i =>
+      val t = Thread(null, () => run(i), s"part-$i", 16L << 20)
+      t.setDaemon(true); t.start(); t }
+    if xs.nonEmpty then run(0)
+    others.foreach(_.join())
+    done.toVector.flatten.map(_.get)
 
   private def day(d: LocalDate) = s"Today is $d, a ${d.getDayOfWeek.toString.toLowerCase.capitalize}"
   /** days said in a word, by how far they are from today; the longer ones first */

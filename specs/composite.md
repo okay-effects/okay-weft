@@ -1,5 +1,11 @@
 # The composite model: one local model that any agent can use
 
+**Superseded by [abilities.md](abilities.md)** (2026-12-27): the gateway itself (`Abled`, okay-llm; okay-mlx) chooses before
+the model answers and gives it hidden tools, with no model id of its own and no second server. What of this one went
+there: the OpenAI Responses API for codex (okay-llm `Responses`), codex's `<environment_context>` not read as the
+question, and the four-agent measure (okay-orchestra RESULTS "composite", "abilities": 12/13 in each agent there, the
+13th an ambiguous task refused, at 2–7 s a task against 11–48 s here). `weft composite` stays for comparison only.
+
 Opened 2026-12-23 (the owner: "a local composite model that works right in any agent — opencode, claude, codex,
 okay-agent"). Measured before it (okay-orchestra RESULTS "agent", "agent-light", "agent-door2", "agent-solve"): the
 loop answers 12/13 of the L2 tasks, but an agent calls it only when its own prompt sends it there — opencode's

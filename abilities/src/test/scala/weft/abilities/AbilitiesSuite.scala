@@ -42,7 +42,7 @@ class AbilitiesSuite extends munit.FunSuite:
   private def abilities(rules: String = cousins,
       loop: String = """{"answer": "42", "because": ["h1", "6 * 7"], "by": "solver"}""") =
     Abilities(Files.createTempDirectory("abilities"), Fake(rules),
-      (t, classes) => { asked :+= t; offered = classes; Json.fromText(loop) },
+      (t, classes) => synchronized { asked :+= t; offered = classes; Json.fromText(loop) },
       (messages, ty) => ty match
         case Ty.Enum(options) =>
           val scores = Fake(rules).score(messages, options.toVector)
@@ -52,7 +52,7 @@ class AbilitiesSuite extends munit.FunSuite:
           Json.Obj(fields.toVector.collect { case (name, Ty.Enum(options)) =>
             val scores = Fake(rules).score(messages, options.toVector)
             name -> Json.Str(options(scores.indexOf(scores.max))) }).render
-        case _ => parts, used = u => uses :+= u, today = () => java.time.LocalDate.of(2026, 12, 23))
+        case _ => parts, used = u => synchronized(uses :+= u), today = () => java.time.LocalDate.of(2026, 12, 23))
   private def use(a: Abilities, tool: String, args: String) =
     (a.tools ++ a.managing).find(_.name == tool).get.call(Json.fromText(args))
 
@@ -166,9 +166,23 @@ class AbilitiesSuite extends munit.FunSuite:
     val text = "12000 at 6%: what do I pay, how many hosts has a /22, and is it wise?"
     abilities().look(text) match
       case Seen.Findings(t) =>
-        assertEquals(asked, Vector("pay on 12000 at 6%?", "hosts of a /22?"))
+        // computed at once, so in any order; told in the order of the message
+        assertEquals(asked.toSet, Set("pay on 12000 at 6%?", "hosts of a /22?"))
+        assert(t.indexOf("PART: pay on 12000") < t.indexOf("PART: hosts"), t)
         assert(t.startsWith("COMPUTED: 2 of") && t.contains("PART: hosts of a /22?\n") && t.contains("RESULT: 42"), t)
       case other => fail(other.toString)
+
+  test("the parts are computed at once, kept in order, and one that fails fails them when all have ended"):
+    val both = java.util.concurrent.CountDownLatch(2)
+    val met = Abilities.atOnce(Vector(1 -> "a", 2 -> "b")) { (n, s) =>
+      both.countDown(); (s * n, both.await(10, java.util.concurrent.TimeUnit.SECONDS)) }
+    assertEquals(met, Vector("a" -> true, "bb" -> true))
+    assertEquals(Abilities.atOnce(Vector.empty[(Int, Int)])(_ + _), Vector.empty)
+    val ended = java.util.concurrent.atomic.AtomicBoolean(false)
+    intercept[java.util.concurrent.CancellationException](Abilities.atOnce(Vector(1 -> 1, 2 -> 2)) { (n, _) =>
+      if n == 1 then throw java.util.concurrent.CancellationException("the client is gone")
+      Thread.sleep(50); ended.set(true) })
+    assert(ended.get)
 
   test("what was computed before the model answers needs no teaching"):
     val a = abilities()
