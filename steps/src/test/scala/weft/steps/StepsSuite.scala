@@ -764,6 +764,18 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(st.read("a <-> (c -> not d)"), st.read("a = 1 <-> (c = 1 -> not d = 1)"))
     List("a and d >= 3", "a or d = 1", "c -> d and a = 1", "a").foreach(s => assert(st.read(s).isLeft, s))
 
+  test("a number said otherwise is no lost one; an answer that cannot be one is asked about"):
+    def asked(text: String, says: (String, String)*) =
+      Reading.doubts(Task(text, List(Unknown("p", "", false), Unknown("s", "", false)),
+        says.toList.map(Given(_, _)), Ask.Find(List("p"))))
+    assertEquals(asked("What is p?", "it costs $5.00" -> "s = 5", "30% off" -> "p = 0.7*s"), Nil)
+    assertEquals(asked("What is p?", "it costs $5" -> "s = 5", "30% of it" -> "p = 0.4*s").length, 1)
+    val more = asked("How much more does it cost?", "28" -> "s = 28", "" -> "p = 22 - s")
+    assert(more.exists(_.contains("p = -6")), more)
+    assertEquals(asked("How cold is it? What is p?", "28" -> "s = 28", "" -> "p = 22 - s"), Nil)
+    val much = asked("What is the percentage chance?", "50%" -> "s = 50", "" -> "p = s*48")
+    assert(much.exists(_.contains("p = 2400")), much)
+
   test("a quantity that is itself and more: a change under one name is asked about"):
     def asked(says: String) =
       Reading.doubts(Task("", ints("a", "b"), List(Given("", says)), Ask.Prove("a = a"))).filter(_.contains("falls out"))
