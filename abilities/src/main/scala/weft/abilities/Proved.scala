@@ -40,18 +40,13 @@ final class Proved(ask: Proved.Ask, stop: () => Unit = () => ()) extends Ability
               case _ => told(says, rests.toVector :+ "nothing else is possible")
           case Outcome.Determined(Answer.Yes(_)) => told("yes", Vector.empty)
           case Outcome.Determined(Answer.No(example)) => told("no", Vector(s"it is not so for $example"))
-          // proved, and a slip of the reading ends so too: so it is no answer, and no refusal either. After one a
-          // program was written for the task, and the model wrote five more: over 4 minutes where nothing fits
+          // a slip of the reading ends so too, so it is not told as the answer
           case Outcome.Contradictory(rests, _) =>
-            Reply.Partly(Proved.nothing, rests.toVector :+ Proved.compared, Sure.Read)
+            Reply.Cannot(s"as it was read, the conditions contradict each other: ${rests.mkString("; ")}")
           case Outcome.Open(_, _) => Reply.Cannot("two readings of the words give different answers")
           case Outcome.Unknown(_) => Reply.Cannot("neither proved nor refuted")
 
 object Proved:
-  private[abilities] val nothing = "it is proved that no numbers meet these conditions, read from the message, together"
-  private val compared = "Compare each with the message's words. If they say the same, the message has no answer: say " +
-    "so, and which conditions clash, and look for no numbers by a program. If one says something else, the message " +
-    "was misread: say what it means and solve it so."
   private def cyrillic(s: String): Boolean = s.exists(c => c >= 'а' && c <= 'ґ')
 
   /** a bound that is reached, as a value: `e <= 82` is `e = 82`, `52 <= n` is `n = 52` */

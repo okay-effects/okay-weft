@@ -47,16 +47,19 @@
   the gateway (27 legs of 10 animals; 40 euros of 3 and 6; ages 5 + 3 and 7). No change needed. (2026-12-28)
 - [x] Joint work in English; an outvoted reading that only left something out is no doubt: main 56a2ada, installed on the
   gateway, the published classes are those measured. (2026-12-28)
-- [ ] A contradiction PROVED is told as what was proved, with the conditions (`Reply.Partly`), not as "CANNOT": after a
-  refusal a program was written for the task, and the model wrote more. Written (4c7ec4f), not measured with the model.
-  Before, 8 tasks with no answer on the gateway (2026-12-28, 16b364b): 7 said so, in 9 to 37 s, one in 287 s; one gave
-  nothing in 420 s. 10 tasks with an answer once called contradictory: 9 right. After: the same tasks; none with an answer
-  may be called impossible. (Times of those 10 do not count: another job ran beside.)
-- [ ] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
+- [x] A contradiction PROVED told as what was proved (`Reply.Partly`), not as "CANNOT": tried, TAKEN BACK (2026-12-28).
+  18 tasks on the gateway, 46e70eb: a task with an answer (86, 44, 84 marbles) was called impossible, before it was
+  right; the rule said beforehand was: not one. Of 8 with no answer all 8 were told so (before 7): stamps 28 s (before
+  none in 420), coins 41 (287), but tickets 235 (37), sum 57 (25), guests 34 (9).
+- [ ] A reading that clashes with ITSELF is no contradiction of the task: "c2 = c2 - c2/2 - 6", one name for before and
+  after, was a first reading of those marbles when asked again alone (the second reading was right, and it was solved).
+  A statement no numbers meet by itself, with the signs, is to be a doubt told to the reader, before the search. Only
+  then may a contradiction be told to the model; the same 18 tasks, and new ones with an answer.
+- [x] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
   the line of `conditions` says "the largest number of people who can speak two languages" now, that of `counting` "how
   many different sequences, codes or rolls of a given length". Choice test (2026-12-28): 6 of 6 such questions go to
   `conditions`, before 2 of 6; countings 4 of 4; 77 other messages, 0 changed; one of 4 easy tasks on rates goes to
-  `arithmetic` now (two printers, 600 pages). To do: the 18 tasks on the gateway once it is installed. In
+  `arithmetic` now (two printers, 600 pages). On the gateway the guests are 14, proved, in 21 s. In
   graph/loop the peer session refuses a counting asked for a largest, and tells what numbers were left unused.
 - [x] "Three times more points than" is read as 3 times (GSM8K 13, gsm-8: 10, the key 18): left so. Of 26 tasks of GSM8K
   with such words the keys mean "3 times as many" but in that one; "1/5 times more" adds a fifth, and is read so.
