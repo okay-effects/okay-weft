@@ -857,6 +857,11 @@ class StepsSuite extends munit.FunSuite:
       assertEquals(values(solve(false, "a = 4", "b = 7", says)), "11*t = 28", says)
       assertEquals(values(solve(true, "a = 3", "b = 6", says)), "t = 2", says)
     assertEquals(values(solve(true, "a = 3", "b = t", "1/(a/b) = 2")), "t = 6")
+    // numbers alone, where the task has fractions
+    for (says, is) <- List("t = 1/(1/4 + 1/7)" -> "11*t = 28", "t = 5*6/(5 + 6)" -> "11*t = 30",
+        "t = 3/0.5" -> "t = 6", "t = 1/(0.25 - 1/2)" -> "t = -4", "t = 88/(11 - 8)" -> "3*t = 88") do
+      assertEquals(values(solve(false, says)), is, says)
+    assert(Statement(List("t"), Sort.Dec).read("t = 1/(2 - 2)").isLeft)
     // nothing is divided by 0, by what is within neither
     assert(solve(true, "a = 0", "b = 7", "t = 1/(1/a + 1/b)").isInstanceOf[Outcome.Contradictory])
     assert(solve(true, "a = 7", "b = -7", "t = 1/(1/a + 1/b)").isInstanceOf[Outcome.Contradictory])

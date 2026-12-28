@@ -64,6 +64,11 @@ final class Statement(val names: List[String], val sort: Sort):
   private def lit(n: BigInt): Term = if sort == Sort.Int then I(n) else D(BigDecimal(n))
   private def op(int: Fn, dec: Fn)(a: Term, b: Term): Term = (a, b) match
     case (I(x), I(y)) => I(if int == Fns.add then x + y else if int == Fns.sub then x - y else x * y)
+    // exactly: Scala's own + and * of decimals round to 34 digits
+    case (D(x), D(y)) =>
+      val (p, q) = (x.bigDecimal, y.bigDecimal)
+      val n = if dec == Fns.dadd then p.add(q) else if dec == Fns.dsub then p.subtract(q) else p.multiply(q)
+      D(BigDecimal(n))
     case _ => Ap(if sort == Sort.Int then int else dec, List(a, b))
   private val add = op(Fns.add, Fns.dadd)
   private val sub = op(Fns.sub, Fns.dsub)
@@ -94,6 +99,14 @@ final class Statement(val names: List[String], val sort: Sort):
   private def number(e: E): Option[BigInt] = e.num match
     case I(n) if e.plain => Some(n)
     case D(n) if e.plain && n.isWhole => Some(n.toBigInt)
+    case _ => None
+
+  /** 0.5 is 5/10 */
+  private def ratio(t: Term): Option[(BigInt, BigInt)] = t match
+    case I(n) => Some(n -> 1)
+    case D(x) =>
+      val s = x.bigDecimal.scale.max(0)
+      Some(BigInt(x.bigDecimal.movePointRight(s).toBigIntegerExact) -> BigInt(10).pow(s))
     case _ => None
 
   private def mod(of: E, by: E): Mod =
@@ -328,9 +341,9 @@ final class Statement(val names: List[String], val sort: Sort):
             case Some(n) if n == 0 => fail("a division by 0")
             case Some(n) => E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs, a.by, a.within)
             // by 7/36: times 36/7
-            case None if b.num.free.isEmpty => number(E(b.num)) match
-                case Some(n) if n != 0 && b.by.isEmpty =>
-                  times(a, E(lit(if n < 0 then -b.den else b.den), n.abs))
+            case None if b.num.free.isEmpty => ratio(b.num) match
+                case Some((n, d)) if n != 0 && b.by.isEmpty =>
+                  times(a, E(lit(if n < 0 then -b.den * d else b.den * d), n.abs))
                 case _ => fail("a division by a fraction: multiply it out")
             case None => times(a, E(b.by.foldLeft(lit(b.den))(mul), 1, List(b.num), b.within ++ b.by))
         else if skip("mod") || skip("%") then { a = E(mod(a, power()).rest); modded = true }
