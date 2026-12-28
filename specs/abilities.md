@@ -148,7 +148,8 @@ made is tried once a turn: asked again in other words ("a throw on the Moon") it
 answer came from `compute` in the end; the refusal now says to go there. When a program printed all that was asked
 (`Seen.Computed`) and it is the first question of a chat without tools of a client, the model is offered no calculators:
 told not to compute it again, it still did on 10 questions of 60 (9.1 s a question, 6.5 s without; every answer right both
-ways). An agent and a long chat keep them: the tools stand at the head of the prompt, all of it would be read anew. How each hidden call ended is in the gateway's log.
+ways). An agent and a long chat keep them: the tools stand at the head of the prompt, all of it would be read anew.
+How each hidden call ended is in the gateway's log.
 
 Measured on Qwen4-35B, the option held by the grammar, on 105 messages (39 generated tasks, 28 written questions, 38
 about code or with nothing to compute):
