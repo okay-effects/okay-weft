@@ -63,7 +63,13 @@ class ProvedSuite extends munit.FunSuite:
       case Reply.Cannot(why) => why
       case other => fail(other.toString)
     val no = reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a = b + 3")("a")
-    assert(cannot(no).nonEmpty)
+    // two different things said of Ann: no answer, and told as what was proved, with the conditions
+    proved(no).solve(Task(text)) match
+      case p @ Reply.Partly(how, found, sure) =>
+        assertEquals((how, sure), (Proved.nothing, Sure.Read))
+        assert(found.exists(_.contains("a = b + 3")), found.toString)
+        assert(!p.text.contains("ANSWER") && !p.text.contains("CANNOT"), p.text)
+      case other => fail(other.toString)
     assert(cannot(reading("are 30 together" -> "a + b = 30", "Ann is 4 older" -> "a >= b + 4")("a")).nonEmpty)
     assert(cannot("I think it is 17").contains("could not be read"))
 
