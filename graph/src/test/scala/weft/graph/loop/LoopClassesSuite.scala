@@ -143,6 +143,21 @@ class LoopClassesSuite extends munit.FunSuite:
     assert(throwIt("На Луне: " + thrown, "9.81 m/s^2").isLeft)
     assert(throwIt(thrown + " Gravity there is weaker.", "9.81 m/s^2").isLeft)
 
+  test("projectile: the gravity of the one place named need not be stated; of two places, or another's, it must be"):
+    def throwIt(prose: String, g: String) = run(prose, """{"class":"projectile","speed":"20 m/s","angleDegrees":60,""" +
+      s""""height":"10 m","gravity":"$g",""" + askQ("maximum height above the ground", "m") + "}")
+    val thrown = "A ball is thrown at 20 m/s at 60 degrees from a height of 10 m. How high does it get?"
+    val moon = 10 + 300 / (2 * 1.62)
+    for where <- List("On the Moon: ", "На Луне: ", "На Місяці: ", "Na Księżycu: ") do
+      close(throwIt(where + thrown, "1.62 m/s^2"), moon)
+    close(throwIt("На Марсе: " + thrown, "3.71 m/s^2"), 10 + 300 / (2 * 3.71))
+    assert(throwIt("С валуна: " + thrown, "1.62 m/s^2").isLeft)   // a boulder is not the Moon
+    assert(throwIt("On Mars: " + thrown, "1.62 m/s^2").isLeft)
+    assert(throwIt("On Jupiter: " + thrown, "24.79 m/s^2").isLeft)
+    assert(throwIt("On the Moon: " + thrown + " And on Mars?", "1.62 m/s^2").isLeft)
+    assert(throwIt("On the Moon: " + thrown + " How much more than on Earth?", "1.62 m/s^2").isLeft)
+    assert(throwIt("On the Moon, gravity weaker still: " + thrown, "1.62 m/s^2").isLeft)
+
   test("memory hierarchy: the average access time of the three benchmark hierarchies, in ns"):
     val prose3 = "A memory hierarchy: L1 (hit 0.9500, 1 ns), L2 (hit 0.6000, 12 ns), L3 (hit 0.9000, 30 ns), memory " +
       "(80 " +

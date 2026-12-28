@@ -62,16 +62,31 @@ object Validate:
   private def shown(b: BigDecimal): String = b.bigDecimal.toPlainString   // 10000, not 1E+4
   private def norm(b: BigDecimal): BigDecimal = BigDecimal(b.bigDecimal.stripTrailingZeros)
   /** A BODY THROWN, NOTHING SAID OF GRAVITY: the Earth's is meant, no asker writes it (each such task was refused after
-   * three tries). Any word of gravity or of another place, and it must be stated as ever; the solution says what g
-   * was taken */
-  private val elsewhere = raw"gravit|\bg\s*=|acceler|planet|orbit|asteroid|space|moon|lunar|mars|martian|venus|jupiter|" +
-    "saturn|uranus|neptune|pluto|mercury|гравит|тяготен|тяжест|ускорен|планет|орбит|космос|лун|місяц|марс|венер|юпитер|юпітер|" +
-    "сатурн|grawit|przyspiesz|ciążen|księżyc|wenus|jowisz"
-  private val away = elsewhere.r
-  private def earths(p: Problem, m: Mention, prose: String): Boolean = p match
-    case t: Projectile if m.path == "gravity" => Set("9.8 m/s^2", "9.81 m/s^2", "9.80665 m/s^2").flatMap(Q.parse)
-      .exists(g => g.dim == t.gravity.dim && g.quantity.value == t.gravity.quantity.value) &&
-      away.findFirstIn(prose).isEmpty
+   * three tries). ONE PLACE NAMED, the Moon, Mars or Venus: its own is meant, known by the name as the Earth's is. Any
+   * word of gravity, two places ("farther than on Earth" needs two values) or a place not of the list, and it must be
+   * stated as ever; the solution says what g was taken */
+  private val elsewhere = (raw"gravit|\bg\s*=|acceler|planet|orbit|asteroid|space|moon|lunar|mars|martian|venus|" +
+    "jupiter|saturn|uranus|neptune|pluto|mercury|гравит|тяготен|тяжест|ускорен|планет|орбит|космос|лун|місяц|марс|" +
+    "венер|юпитер|юпітер|сатурн|grawit|przyspiesz|ciążen|księżyc|wenus|jowisz").r
+  private val word = raw"\p{L}+".r                       // `\b` knows no Cyrillic, so whole words are compared
+  private val earth = raw"(?:earth|terrestrial|земл|земн|ziemi|ziemsk)\p{L}*".r
+  private val places = List(
+    raw"moon|lunar|лун(?:а|е|у|ы|ой|н\p{L}*)|місяц[іяю]|księżyc\p{L}*".r ->
+      Set("1.6", "1.62", "1.622", "1.625", "1.63"),
+    raw"mars|martian|марс\p{L}*|mars[ij]\p{L}*".r -> Set("3.7", "3.71", "3.72", "3.721", "3.73"),
+    raw"venus|венер\p{L}*|wenus\p{L}*".r -> Set("8.87", "8.9"))
+  /** the gravities a throw may be held with when the task gives none: of the one place it is about */
+  private def known(prose: String): Set[String] =
+    val said = word.findAllIn(prose).toSet
+    def without(place: scala.util.matching.Regex) = word.replaceAllIn(prose, m => if place.matches(m.matched) then " " else m.matched)
+    places.filter((place, _) => said.exists(place.matches)) match
+      case Nil if elsewhere.findFirstIn(prose).isEmpty => Set("9.8", "9.81", "9.80665")
+      case List((place, g)) if !said.exists(earth.matches) &&
+        elsewhere.findFirstIn(without(place)).isEmpty => g
+      case _ => Set.empty
+  private def unsaid(p: Problem, m: Mention, prose: String): Boolean = p match
+    case t: Projectile if m.path == "gravity" => known(prose).flatMap(g => Q.parse(s"$g m/s^2"))
+      .exists(g => g.dim == t.gravity.dim && g.quantity.value == t.gravity.quantity.value)
     case _ => false
 
   private def small(b: BigDecimal) = b == 0 || b == 1   // implied: a coefficient 1, an unstated zero
@@ -218,7 +233,7 @@ object Validate:
           val years = norm(n / 12); small(years) || inProse(years) || inWords(years) } ||
         balances && m.path.endsWith(".coefficient") || digits && m.path == "modulus" ||
         m.path.endsWith(".molarMass") && plenty(m.path.stripSuffix(".molarMass")) ||
-        m.path == "parents" || m.path == "neighbours" || earths(p, m, lower) ||
+        m.path == "parents" || m.path == "neighbours" || unsaid(p, m, lower) ||
         // a list's length is counted, not stated; "both" says two
         m.path.endsWith(".size") || (n == 2 && raw"\bboth\b".r.findFirstIn(lower).nonEmpty) ||
         (m.path.toLowerCase.contains("month") && (inProse(norm(n - 1)) || inProse(norm(n + 1))))
