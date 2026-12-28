@@ -100,19 +100,26 @@ class of the loop must have a calculator (a test says so); a domain that is taug
 **Several calculators.** A message may ask a loan's balance, a break-even and an opinion. The model writes the list under
 a grammar: at least one part (an empty list was the easy way out), four at most, the same calculator as often as needed.
 Each task is complete in itself; one with a number the message does not state is dropped. The tasks are told with their
-results (`PART: ...`), for that is how the message was understood. A part that needs another's result is not listed: the
-model asks `solve` or `compute` for it. The list is asked for under the same words as the first question, so neither they
-nor the message are read again; the parts need nothing of each other and are computed at once, told in the message's
-order. Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
+results (`PART: ...`), for that is how the message was understood. The list is asked for under the same words as the first
+question, so neither they nor the message are read again. The list is a small PLAN: a part says whether it `needs` an
+`earlier` one's result ("and what would the takings be at 15 euros?"). Those that do not are computed at once; one that
+does comes after them, and the values computed before it are put under its task by code, so the model copies none. An only
+part is given the message itself, up to 6000 characters: put in the model's words it lost what it was about (the names of
+three people, that the boxes are full). Measured on Qwen4-35B: 9 of 9 messages of one to two parts listed with the right
 calculators, no number invented (it tells nothing of the names).
 
 **Several values, all computed.** "How many had each at the start: Ann, Ben, Cleo?" asks for three values, so it went to
 the model as a part, with the tools; it computed the proved values again, 52 s of 103. Words do not stop that: told
 "proved, make no check", it computed as often (12 tasks, 23 s a task before; 25 s and 21 s with two new texts). So it
-is decided before the model: when one calculator answered, its task leaves out no word of the message (code), and the
-model says that the values are all that is asked, `all` or `more` (0.9 s), they are the answer, as with a single value.
+is decided before the model: when every part has its value, and the model says that the values are all that is asked,
+`all` or `more` (0.9 s), nothing is computed further. The values of an only part, which had the message itself, are the
+answer, as with a single value; those of several parts are told to the model without tools, and it says them.
 Of 54 messages, 25 of them written after the question was, none of the 33 that ask more was taken for `all`; 4 of the
 21 others were taken for `more`, which costs time alone.
+
+Whole turns of 12 such messages, one run each: 46 s in the mean with the parts told to the model, 31 s with the answer
+at once for a part that left out no word, 22.5 s with the plan and the message itself for an only part. All 12 right in
+the last two (11 in the first), 7 of 12 answered with no model after the calculator (3 before).
 
 **By default.** An agent's request, one that brings tools, has the abilities without a prefix (since 2026-12-23);
 `able/<model>` asks for them by name, `plain/<model>` is the model as it is, `OKAY_MLX_ABLE=0` leaves only the prefix. A
