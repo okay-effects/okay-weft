@@ -86,7 +86,7 @@ object Reading:
 
   /** said once to the one who made the reading; a number can be meant otherwise ("3 dozen" is 36), so it is no fault */
   def doubts(t: Task): List[String] = extreme(t).toList ++ several(t) ++ beyond(t) ++ negative(t) ++ shared(t) ++
-    itself(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
+    itself(t) ++ clash(t) ++ added(t) ++ empty(t) ++ careless(t.givens, asked(t.ask)).map((g, ns) =>
     s"\"${g.quote}\" has ${ns.mkString(", ")}, which no statement has: is \"${g.says}\" what the words say?") ++
     idle(t).map(v => s"$v is given a value in one statement and used in no other: does one of them mean $v and say " +
       "something else, or is one missing?")
@@ -126,6 +126,20 @@ object Reading:
       st.read(g.says).toOption.toList.flatMap(Statement.parts).flatMap(slip).headOption.map(g -> _))
     wrong.map((g, why) => s"\"${g.says}\" has one quantity on both sides, and $why: is it called by one name before " +
       "and after it changes? A change is written c := c + 5, and moved(5, c -> a) where one gives to another")
+
+  /** CONDITIONS THAT CONTRADICT EACH OTHER, the fewest that do: "a1 = a" at the start and "a = 48" at the end. Said
+   * here, where a name can still be added: a second reading keeps to the names of the first, and could not mend it.
+   * Those that clash in whole numbers alone are asked about apart (`pieces`) */
+  private def clash(t: Task): List[String] =
+    if t.givens.length < 2 || !contradicts(t, t.givens) || pieces(t).nonEmpty then Nil
+    else
+      val fewest = t.givens.foldLeft(t.givens) { (kept, g) =>
+        val less = kept.filterNot(_ eq g)
+        if contradicts(t, less) then less else kept
+      }
+      List(s"no numbers meet these conditions together: ${fewest.map(g => s"\"${g.says}\"").mkString(", ")}. Is a " +
+        "quantity called by one name before and after it changes, at the start and at the end? Then it needs a name " +
+        "for each among the unknowns. If each says what its words say, leave them: the task has no answer then")
 
   private val forOne = (raw"(?i)\bhow (?:many|much)\b|\bwhich (?:whole )?number\b|" +
     raw"\bwhat (?:is|was) (?:the|this|that|my|his|her) (?:whole )?number\b").r

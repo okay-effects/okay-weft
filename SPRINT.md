@@ -55,8 +55,13 @@
   after, was a first reading of those marbles when asked again alone (the second reading was right, and it was solved).
   Written: an equation with one quantity on both sides that no amounts from 0 up meet is a doubt told to the reader
   (`Reading.itself`). Of 149 such equations kept from the measures it finds 7 more, all slips, none of a right answer.
-  To measure with the model, after18 against tested46e, on tasks not seen: `Harder` seed 293 and GSM8K 16, 48 and 36
-  tasks; it goes in if no more are wrong, none wrong on `Harder`, at most 2 fewer right.
+  Measured (after18, tested46e; `Harder` 293: 48/0/0, 46/0/2; GSM8K 16: 30/2/4, 28/5/3, two keys wrong): the doubt was
+  raised in none of 98 tasks, so it does no harm, and its use is not shown.
+- [ ] What clashes is most often no single condition: "a1 = a" at the start, "a = 48" at the end, and the later look at
+  a contradiction could not mend it, being held to the same names. So conditions that contradict each other are a
+  doubt told at the first reading, the fewest of them shown (`Reading.clash`). It goes in with the one above if, against
+  tested46e: of 16 tasks with no answer none is given one more than before; on new tasks (`Harder` 307, GSM8K 17) none
+  wrong on `Harder`, no more wrong by hand, at most 2 fewer right; on the marbles no fewer answered. (Said beforehand.)
 - [ ] A contradiction told to the model again only after that is in, and only where no one of the 18 tasks nor of new
   ones with an answer is called impossible.
 - [x] "The largest number of guests who can speak exactly two" went to `counting`, and 595 was told as exact, the key 14:
