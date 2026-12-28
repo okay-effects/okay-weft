@@ -45,6 +45,15 @@ class ProvedSuite extends munit.FunSuite:
     assertEquals(answer("find", "a", "integer", sum, "Ann is 4 older" -> "a*b = 224")._1,
       "a = 16 or a = 14 (Ann's age)")
 
+  test("a meaning in another language than the task: the task's own question stands beside the value"):
+    val asked = "Ане и Бену вместе 30. Аня старше на 4. Сколько лет Ане?"
+    val read = reading("вместе 30" -> "a + b = 30", "старше на 4" -> "a = b + 4")("a")
+    def answer(reply: String) = proved(reply).solve(Task(asked)) match
+      case Reply.Answered(_, _, a, _) => a
+      case other => fail(other.toString)
+    assertEquals(answer(read), "a = 17 (Сколько лет Ане?)")
+    assertEquals(answer(read.replace("Ann's age", "возраст Ани")), "a = 17 (возраст Ани)")
+
   test("inside a running program, as a gateway uses it"):
     val said = run(pure[Unit, Pure](()).map(_ => proved(right).solve(Task(text)).text))
     assert(said.endsWith("ANSWER: a = 17 (Ann's age)"), said)
