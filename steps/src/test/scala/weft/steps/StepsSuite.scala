@@ -39,6 +39,8 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x is a positive integer and y > 1"), Right("(0 < x and 0 = 0) and 1 < y"))
     assert(s("z = 1").left.exists(_.contains("not one of the unknowns")))
     assertEquals(s("1/x = 2"), Right("x != 0 and 1 = 2*x"))
+    assertEquals(s("x = 1/(1/9 + 1/12)"), Right("7*x = 36"))
+    assertEquals(s("x = 1/(1/9 - 1/4)"), Right("5*x = -36"))
     assertEquals(s("x = 90/y + 6/y"), Right("y != 0 and x*y = 96"))
     assertEquals(s("6/x < 2"), Right("(0 < x and 6 < 2*x) or (x < 0 and 2*x < 6)"))
     List("1/(x/y) = 2", "3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))

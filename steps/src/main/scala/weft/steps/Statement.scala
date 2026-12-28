@@ -324,7 +324,11 @@ final class Statement(val names: List[String], val sort: Sort):
           a = number(b) match
             case Some(n) if n == 0 => fail("a division by 0")
             case Some(n) => E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs, a.by)
-            case None if b.num.free.isEmpty => fail("a division by a fraction: multiply it out")
+            // by 7/36: times 36/7
+            case None if b.num.free.isEmpty => number(E(b.num)) match
+                case Some(n) if n != 0 && b.by.isEmpty =>
+                  times(a, E(lit(if n < 0 then -b.den else b.den), n.abs))
+                case _ => fail("a division by a fraction: multiply it out")
             case None if b.by.nonEmpty => fail(byUnknown)
             case None => times(a, E(lit(b.den), 1, List(b.num)))
         else if skip("mod") || skip("%") then { a = E(mod(a, power()).rest); modded = true }
