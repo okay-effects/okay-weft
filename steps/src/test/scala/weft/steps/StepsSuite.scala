@@ -43,7 +43,7 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(s("x = 1/(1/9 - 1/4)"), Right("5*x = -36"))
     assertEquals(s("x = 90/y + 6/y"), Right("y != 0 and x*y = 96"))
     assertEquals(s("6/x < 2"), Right("(0 < x and 6 < 2*x) or (x < 0 and 2*x < 6)"))
-    List("1/(x/y) = 2", "3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))
+    List("3 | 6/x", "max(1/x, 2) = 3", "x/0 = 1").foreach(t => assert(s(t).isLeft, t))
     assert(s("x + 1").isLeft); assert(s("x = 1 2").isLeft); assert(s("").isLeft)
 
   test(
@@ -845,6 +845,24 @@ class StepsSuite extends munit.FunSuite:
     assertEquals(read("measure").unknowns.map(_.integer), List(false))
     assert(Steps.of(read("measure")).exists(_.solve(_ => (Move.Drop, ""), 1, plain = true).outcome.solved))
     assertEquals(read("count").unknowns.map(_.integer), List(true))
+
+  test("a division by a sum of parts: 1/(1/a + 1/b), none of them 0"):
+    def solve(sort: Boolean, says: String*) = Steps.of(Task("", List("a", "b", "t").map(Unknown(_, "", sort)),
+      says.toList.map(Given("", _)), Ask.Find(List("t")))).fold(sys.error, identity)
+      .solve(_ => (Move.Drop, ""), 1, plain = true).outcome
+    def values(o: Outcome) = o match
+      case Outcome.Determined(Answer.Values(x, _, _, _)) => x
+      case o => fail(o.toString)
+    for says <- List("t = 1/(1/a + 1/b)", "1/t = 1/a + 1/b", "t = 2/(2/a + 2/b)", "t/(a*b) = 1/(a + b)") do
+      assertEquals(values(solve(false, "a = 4", "b = 7", says)), "11*t = 28", says)
+      assertEquals(values(solve(true, "a = 3", "b = 6", says)), "t = 2", says)
+    assertEquals(values(solve(true, "a = 3", "b = t", "1/(a/b) = 2")), "t = 6")
+    // nothing is divided by 0, by what is within neither
+    assert(solve(true, "a = 0", "b = 7", "t = 1/(1/a + 1/b)").isInstanceOf[Outcome.Contradictory])
+    assert(solve(true, "a = 7", "b = -7", "t = 1/(1/a + 1/b)").isInstanceOf[Outcome.Contradictory])
+    assertEquals(values(solve(true, "a = 3", "b = 6", "1/(1/a + 1/b) >= t", "t > 1")), "t = 2")
+    // and where one side would not say so itself
+    assert(solve(true, "a = 0", "b = 5", "t = 1", "1/(1/a + 1/b) <= t").isInstanceOf[Outcome.Contradictory])
 
   test("one name with two values: several quantities, said while names can be added"):
     def said(says: String*) = Reading.doubts(Task("9 12", ints("t", "u"), says.toList.map(Given("9 12", _)),

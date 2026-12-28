@@ -69,25 +69,28 @@ final class Statement(val names: List[String], val sort: Sort):
   private val sub = op(Fns.sub, Fns.dsub)
   private val mul = op(Fns.mul, Fns.dmul)
 
-  /** `num / (den * by)`, `den > 0`, `by` unknowns multiplied */
-  private final case class E(num: Term, den: BigInt = 1, by: List[Term] = Nil):
+  /** `num / (den * by)`, `den > 0`, `by` unknowns multiplied. `within`: what was divided by inside of what it is
+   * divided by (the a and b of `1/(1/a + 1/b)`), not 0 either; there is none where `by` is empty */
+  private final case class E(num: Term, den: BigInt = 1, by: List[Term] = Nil, within: List[Term] = Nil):
     def over(d: BigInt, all: List[Term] = Nil): Term =
       all.diff(by).foldLeft(if d == den then num else mul(lit(d / den), num))(mul)
     def plain: Boolean = den == 1 && by.isEmpty
-  private def times(a: E, b: E): E = E(mul(a.num, b.num), a.den * b.den, a.by ++ b.by)
+  private def times(a: E, b: E): E = 
+    E(mul(a.num, b.num), a.den * b.den, a.by ++ b.by, a.within ++ b.within)
   private def join(a: E, b: E)(f: (Term, Term) => Term): E =
     val d = a.den / a.den.gcd(b.den) * b.den
     val all = a.by ++ b.by.diff(a.by)
-    E(f(a.over(d, all), b.over(d, all)), d, all)
+    E(f(a.over(d, all), b.over(d, all)), d, all, a.within ++ b.within)
   /** both sides multiplied by what they are divided by; an order turns round where that is negative */
   private def cleared(a: E, b: E, turns: Boolean)(f: (Term, Term) => Formula): Formula =
     val e = join(a, b)((x, _) => x)
     val (x, y) = (a.over(e.den, e.by), b.over(e.den, e.by))
+    def but(ps: List[Term], g: Formula) = ps.distinct.map(p => Not(Eq(p, lit(0))): Formula).foldRight(g)(And(_, _))
     if e.by.isEmpty then f(x, y)
     else if turns then
       val p = e.by.reduceLeft(mul)
-      Or(And(Lt(lit(0), p), f(x, y)), And(Lt(p, lit(0)), f(y, x)))
-    else e.by.distinct.map(p => Not(Eq(p, lit(0))): Formula).foldRight(f(x, y))(And(_, _))
+      but(e.within, Or(And(Lt(lit(0), p), f(x, y)), And(Lt(p, lit(0)), f(y, x))))
+    else but(e.within ++ e.by, f(x, y))
   private def number(e: E): Option[BigInt] = e.num match
     case I(n) if e.plain => Some(n)
     case D(n) if e.plain && n.isWhole => Some(n.toBigInt)
@@ -297,7 +300,7 @@ final class Statement(val names: List[String], val sort: Sort):
         case _ => false
       if all.isEmpty && (peek == "<->" || peek == "->" || alone) then
         first match
-          case e @ E(v: V, _, _) if e.plain && variables.contains(v) => return Eq(v, lit(1))
+          case e @ E(v: V, _, _, _) if e.plain && variables.contains(v) => return Eq(v, lit(1))
           case _ => ()
       if all.isEmpty then fail("no comparison (=, <, <=, !=, |)" + (if peek == "" then "" else s" before '$peek'"))
       all.reverse.reduceRight(And(_, _))
@@ -323,14 +326,13 @@ final class Statement(val names: List[String], val sort: Sort):
           val b = power()
           a = number(b) match
             case Some(n) if n == 0 => fail("a division by 0")
-            case Some(n) => E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs, a.by)
+            case Some(n) => E(if n < 0 then sub(lit(0), a.num) else a.num, a.den * n.abs, a.by, a.within)
             // by 7/36: times 36/7
             case None if b.num.free.isEmpty => number(E(b.num)) match
                 case Some(n) if n != 0 && b.by.isEmpty =>
                   times(a, E(lit(if n < 0 then -b.den else b.den), n.abs))
                 case _ => fail("a division by a fraction: multiply it out")
-            case None if b.by.nonEmpty => fail(byUnknown)
-            case None => times(a, E(lit(b.den), 1, List(b.num)))
+            case None => times(a, E(b.by.foldLeft(lit(b.den))(mul), 1, List(b.num), b.within ++ b.by))
         else if skip("mod") || skip("%") then { a = E(mod(a, power()).rest); modded = true }
         else if startsFactor(peek) then a = times(a, power()) // 2x, 3(a + b)
         else return a
@@ -428,7 +430,8 @@ object Statement:
     while at < s.length do
       token.findPrefixMatchOf(s.substring(at)) match
         case Some(m) => { out += same.getOrElse(m.group(1), m.group(1)); at += m.end }
-        case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood")
+        case None => fail(s"'${s.substring(at).trim.take(1)}' is not understood: a name is one word, of letters " +
+            "alone, and is among the unknowns")
     // "n is even", "n is an integer"
     out.result().filterNot(Set("is", "an"))
 
