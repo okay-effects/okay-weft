@@ -43,7 +43,11 @@
   model's steps, and refused them all); `conditions` tells a value, "e = 82", and what reaches it, not "e <= 82".
 - [x] A count that comes to less than 0 in the answer's example (47 of 41 guests): asked about. (2026-12-28)
 - [x] The meaning, with its unit, beside the value in `conditions`. (2026-12-28)
-- [ ] Conditions proved to contradict each other: say so to the model, not only "refused".
+- [x] Conditions proved to contradict each other: the model is told them (`Reply.Cannot`), and says so: 3 of 3 asked on
+  the gateway (27 legs of 10 animals; 40 euros of 3 and 6; ages 5 + 3 and 7). No change needed. (2026-12-28)
+- [x] Joint work in English; an outvoted reading that only left something out is no doubt: main 56a2ada, installed on the
+  gateway, the published classes are those measured. (2026-12-28)
+- [ ] "Three times more points than" is read as 3 times by both readings (GSM8K 13, gsm-8: 10, the key 18).
 - [x] A word for what changes step by step (`Changes`): seeds 239, 241 of `Harder`, 3 and 4 of GSM8K, no wrong answer.
   (DONE 2026-12-27)
 - [x] Empty readings: the reply told to be on one line; 25 of 36 read right at once, was 9. (DONE 2026-12-27)
