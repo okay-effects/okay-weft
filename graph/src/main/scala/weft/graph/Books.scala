@@ -1,18 +1,28 @@
 package weft.graph
 
+import okay.effects.json.Json
+
 /** A BOOK AS A SUBSYSTEM (SPEC §17.14): its laws, compiled into a program (okay-prolog), joined and computed by a
  * machine. Nothing of it is known here but its name: a gateway serves a book as an addition to a model,
  * `<model>+<book>`, the model there only reads the question and is asked of the conditions. So the goal is a question
  * in words, and what comes back is a number the book's laws give, with the steps and what was taken to be so, or a
  * REFUSAL: the book does not tell, or tells several values. A model's own words are never taken for the book's.
  *
+ * THE BOOKS ARE A SHELF apart from any model, and which of them a question is of the gateway chooses (`+books`): here
+ * one instrument stands for all of them, and `about` tells who writes the question what they are of.
+ *
  * `ask`: the question to the reply's text, for whoever answers it (a gateway, a test) */
-final class BookSystem(val book: String, ask: String => String) extends Subsystem:
+final class BookSystem(val book: String, ask: String => String, about: Vector[(String, String)] = Vector.empty)
+    extends Subsystem:
   import BookSystem.*
 
   val language: Language = Language(name,
-    s"the laws of the book \"$book\", joined and computed exactly by a machine: use it for one quantity of a " +
-      s"situation that $book speaks of, rather than recalling a formula; the goal is the WHOLE question in words: " +
+    (if about.isEmpty then s"the laws of the book \"$book\", joined and computed exactly by a machine: use it for one " +
+        s"quantity of a situation that $book speaks of"
+      else s"the laws of a shelf of books (${about.map((n, a) => s"$n: ${a.take(160)}").mkString("; ")}), joined and " +
+        "computed exactly by a machine; the right book is found by the question: use it for one quantity of a " +
+        "situation that one of them speaks of") +
+      ", rather than recalling a formula; the goal is the WHOLE question in words: " +
       "what happens, every given number with its unit, and the one quantity asked for; an earlier result is $id with " +
       "its unit after it; the result is a number in SI units (m, kg, s, N, J, W, V), convert it in a later calc; it " +
       "fails when the book does not tell",
@@ -60,12 +70,28 @@ object BookSystem:
       Right(value -> (Option(unit).fold("")(u => s"in $u. ") + told))
     case _ => Left(Refusal.Runtime(s"the reply is not one a book gives: ${reply.trim.take(120)}"))
 
-  /** a book of a gateway: `<model>+<book>` at `endpoint`. What the book does not tell the model there would go on to
+  /** books of a gateway, asked by the name it serves them under. What they do not tell the model there would go on to
    * answer by itself, which is not wanted: one token of it is enough to see that */
-  def at(endpoint: String, model: String): BookSystem =
+  def at(endpoint: String, model: String, about: Vector[(String, String)] = Vector.empty): BookSystem =
     val chat = new Chat(endpoint, model)
-    BookSystem(model.drop(model.lastIndexOf('+') + 1), q => chat.ask("Answer by the book.", q, 1)._1)
+    BookSystem(model.drop(model.indexOf('+') + 1), q => chat.ask("Answer by the book.", q, 1)._1, about)
 
-  /** `ORCH_BOOK="<endpoint> <model>+<book>"`: the book this process has. None: there is no such instrument */
-  def configured: Option[BookSystem] =
-    sys.env.get("ORCH_BOOK").map(_.trim.split("\\s+")).collect { case Array(e, m) if m.contains('+') => at(e, m) }
+  /** what stands on a gateway's shelf (`GET /v1/books`), each book with what it is about */
+  def shelf(reply: String): Vector[(String, String)] =
+    Json.fromText(reply)("data").list.toVector.map(b => b("id").string -> b("about").string)
+
+  /** `ORCH_BOOKS="<endpoint>"`: every book of that gateway's shelf, read by the model it has loaded;
+   * `ORCH_BOOKS="<endpoint> <model>+<book>+…"`: these books, or this model to read them (`+books`: the shelf). None, an
+   * empty shelf, a gateway that does not answer: there is no such instrument */
+  def configured: Option[BookSystem] = sys.env.get("ORCH_BOOKS").flatMap(of(_, e => Post.get(e + "/v1/books")))
+  def of(setting: String, get: String => String): Option[BookSystem] =
+    setting.trim.split("\\s+") match
+      case Array(e) if e.nonEmpty => of(s"$e +$Shelf", get)
+      case Array(e, m) if m.contains('+') =>
+        scala.util.Try(shelf(get(e))).toEither.left.map(why =>
+          System.err.println(s"no books: the shelf of $e could not be read: ${why.getMessage}")).toOption.flatMap { all =>
+            val names = m.split('+').drop(1).toSet
+            val here = if names(Shelf) then all else all.filter((n, _) => names(n))
+            Option.when(here.nonEmpty)(at(e, m, here)) }
+      case _ => None
+  private val Shelf = "books"

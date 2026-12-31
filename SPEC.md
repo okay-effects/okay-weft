@@ -1115,11 +1115,16 @@ Measures: tasks1 is almost saturated (38/39), so it cannot show a gain: first a 
 (multi-constraint puzzles, tasks needing a changed model, tasks whose first hypothesis is wrong), then tasks1 as the
 regression bar (must stay at 37+/39, tokens a right task not above today's 1704).
 
-### 17.14 A book as an instrument (built: `graph`, `BookSystem`)
+### 17.14 Books as an instrument (built: `graph`, `BookSystem`)
 
 A book compiled into a program (okay-prolog) knows laws and joins them; a model reads the question and is asked of the
-conditions. A gateway serves it as an addition to a model, `<model>+<book>` (okay-mlx), so Weft knows a name and no
-more. `ORCH_BOOK="<endpoint> <model>+<book>"` gives a run one book; without it there is no such instrument.
+conditions. The books stand on a gateway's shelf (okay-mlx, `GET /v1/books`), apart from any model: any model reads any of
+them, one put there is there at once, and Weft knows their names and what each is about, no more.
+`ORCH_BOOKS="<endpoint>"` gives a run the whole shelf, `ORCH_BOOKS="<endpoint> <model>+<book>+<book>"` these books and the
+model to read them; without it there is no such instrument.
+
+- **One instrument, however many books.** The question is asked of `+books`, and the gateway chooses the books by it, at most
+  three, their laws joined. Who writes the question sees what each book is about, only to know what may be asked.
 
 - **In a plan** it is the subsystem `book` (§17.8), one line in the registry. Its language is `Writing.Words`: the goal
   is the whole question, `$id` in it stands for an earlier value. The endpoint that decodes the plan under the grammar

@@ -44,8 +44,27 @@ class BooksSuite extends munit.FunSuite:
     val got = f.system.run(Request("book", "the kinetic energy of a body of $m kg at 3 m/s", Map("m" -> Datum.Int(2))))
     assertEquals(got.map(_.value), Right(Datum.Int(9)))
     assertEquals(f.asked, Vector("the kinetic energy of a body of 2 kg at 3 m/s"))
-    val down = BookSystem("physics", _ => throw java.io.IOException("refused")).run(Request("book", "how fast does it fall"))
+    val down = BookSystem("physics", _ => throw java.io.IOException("refused"))
+      .run(Request("book", "how fast does it fall"))
     assert(down.left.exists(_.message.contains("could not be asked")), down.toString)
+  }
+
+  test("a shelf: who writes the question is told what each book is about; the gateway finds the book") {
+    val reply = "{\"object\":\"list\",\"data\":[{\"id\":\"gases\",\"about\":\"pressure and heat\"}," +
+      "{\"id\":\"motion\",\"about\":\"speed and force\"}]}"
+    def use(setting: String) = BookSystem.of(setting, _ => reply).map(_.language.use)
+    val all = use("http://g").get
+    assert(all.contains("gases: pressure and heat; motion: speed and force"), all)
+    assertEquals(BookSystem.of("http://g", _ => reply).map(_.book), Some("books"))
+    assertEquals(use("http://g +books"), Some(all))
+    val one = use("http://g org/m+motion").get
+    assert(one.contains("motion: speed") && !one.contains("gases"), one)
+    assertEquals(use("http://g org/m+gone"), None)
+    assertEquals(use("http://g org/m"), None)
+    assertEquals(BookSystem.of("http://g", _ => "{\"data\":[]}"), None)
+    assertEquals(BookSystem.of("http://g", _ => throw java.io.IOException("down")), None)
+    assertEquals(BookSystem.read("> *Not from the book “books” (no book of the shelf speaks of it): the model's own " +
+      "words.*\n\n5"), Left(Refusal.Unsupported("the book does not tell it: no book of the shelf speaks of it")))
   }
 
   test("a step of a plan is asked of the book, the next computes with what it told") {
