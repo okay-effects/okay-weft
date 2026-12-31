@@ -17,8 +17,8 @@ final class BookSystem(val book: String, ask: String => String, about: Vector[(S
   import BookSystem.*
 
   val language: Language = Language(name,
-    (if about.isEmpty then s"the laws of the book \"$book\", joined and computed exactly by a machine: use it for one " +
-        s"quantity of a situation that $book speaks of"
+    (if about.isEmpty then s"the laws of the book \"$book\", joined and computed exactly by a machine: use it for " +
+        s"one quantity of a situation that $book speaks of"
       else s"the laws of a shelf of books (${about.map((n, a) => s"$n: ${a.take(160)}").mkString("; ")}), joined and " +
         "computed exactly by a machine; the right book is found by the question: use it for one quantity of a " +
         "situation that one of them speaks of") +
@@ -88,10 +88,10 @@ object BookSystem:
     setting.trim.split("\\s+") match
       case Array(e) if e.nonEmpty => of(s"$e +$Shelf", get)
       case Array(e, m) if m.contains('+') =>
-        scala.util.Try(shelf(get(e))).toEither.left.map(why =>
-          System.err.println(s"no books: the shelf of $e could not be read: ${why.getMessage}")).toOption.flatMap { all =>
-            val names = m.split('+').drop(1).toSet
-            val here = if names(Shelf) then all else all.filter((n, _) => names(n))
-            Option.when(here.nonEmpty)(at(e, m, here)) }
+        val all = scala.util.Try(shelf(get(e))).fold(why =>
+          { System.err.println(s"no books: the shelf of $e could not be read: ${why.getMessage}"); Vector.empty }, identity)
+        val names = m.split('+').drop(1).toSet
+        val here = if names(Shelf) then all else all.filter((n, _) => names(n))
+        Option.when(here.nonEmpty)(at(e, m, here))
       case _ => None
   private val Shelf = "books"
