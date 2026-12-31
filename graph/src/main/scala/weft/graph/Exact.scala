@@ -61,9 +61,11 @@ enum Refusal:
     case Budgeted(w) => s"the budget is spent: $w — enumerate less: count with dynamic programming over a small state, not every case"
     case Unsupported(w) => s"not supported: $w"
 
-/** how a source comes to be: the goal IS it (an expression), or a model writes it from the goal */
+/** how a source comes to be: the goal IS it, an expression (`Direct`) or a question in words (`Words`), or a model writes
+ * it from the goal */
 enum Writing:
   case Direct
+  case Words
   case Written(system: String)
 
 /** a language a subsystem reads: its name (what a plan's `how` says), when to use it (the planner's prompt), how its source
@@ -109,8 +111,9 @@ object Exact:
       case Check(s, src, in) => h.check(s, src, in)
       case Run(r) => h.run(r)))
 
-  /** the subsystems that come with the graph */
-  lazy val standard: Registry = Registry(Vector(CalcSystem, NetSystem, RulesSystem, ProgSystem))
+  /** the subsystems that come with the graph, and the book this process was given, if any */
+  lazy val standard: Registry =
+    Registry(Vector(CalcSystem, NetSystem, RulesSystem, ProgSystem) ++ BookSystem.configured)
 
 /** EXACT ARITHMETIC ON okay-calc: the goal is an expression over `$id`s (exact fractions, with a flag
  * when a step had to be a decimal), with SI quantities (`5[V]`, an input "100 km/h"; dimensions are checked), a unit to

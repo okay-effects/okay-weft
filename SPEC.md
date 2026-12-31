@@ -1115,6 +1115,22 @@ Measures: tasks1 is almost saturated (38/39), so it cannot show a gain: first a 
 (multi-constraint puzzles, tasks needing a changed model, tasks whose first hypothesis is wrong), then tasks1 as the
 regression bar (must stay at 37+/39, tokens a right task not above today's 1704).
 
+### 17.14 A book as an instrument (built: `graph`, `BookSystem`)
+
+A book compiled into a program (okay-prolog) knows laws and joins them; a model reads the question and is asked of the
+conditions. A gateway serves it as an addition to a model, `<model>+<book>` (okay-mlx), so Weft knows a name and no
+more. `ORCH_BOOK="<endpoint> <model>+<book>"` gives a run one book; without it there is no such instrument.
+
+- **In a plan** it is the subsystem `book` (§17.8), one line in the registry. Its language is `Writing.Words`: the goal
+  is the whole question, `$id` in it stands for an earlier value. The endpoint that decodes the plan under the grammar
+  is told of it by the answer's kind, `num+book`; one that does not know it leaves the kind of the answer open.
+- **For the controller** (`Solver`) it is one more thing to `do`. What the book told counts as computed by a machine.
+- **What is not the book's is refused.** The gateway marks the model's own words; those, several values, and any reply
+  not in the book's form are a `Refusal` with why, never a number.
+- **What it rests on goes with it**: the unit, the steps and what was taken to be so stand in the controller's note and in
+  the node's trace. The laws are exact; that they apply was a model's judgement.
+- The number is in SI units and to six digits, as the book's answer is written.
+
 ### 17.11 The doors: command line and MCP
 
 The operations live once, in `Ops` (functions from values to JSON); the two doors are thin.

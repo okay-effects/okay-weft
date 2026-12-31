@@ -134,7 +134,7 @@ object Engine:
    * cache, a journal); the others go to `Exec` in one batch, as before. The results are in the jobs' order. */
   def level[R[_]](jobs: Vector[Job])(using In[Exec, R], In[Write, R], In[Exact, R]): Vector[Result] ! R =
     Exact.systems[R].flatMap { langs =>
-      val direct = langs.filter(_.writing == Writing.Direct).map(_.name).toSet
+      val direct = langs.filter(l => l.writing == Writing.Direct || l.writing == Writing.Words).map(_.name).toSet
       val written = langs.filter(_.writing.isInstanceOf[Writing.Written]).map(_.name).toSet
       def isDirect(j: Job) = j.node.how match { case How.Tool(n) => direct(n); case _ => false }
       def isWritten(j: Job) = j.node.how match { case How.Tool(n) => written(n); case _ => false }
@@ -151,7 +151,8 @@ object Engine:
     val name = n.how match { case How.Tool(t) => t; case _ => "" }
     Exact.run[R](Request(name, n.goal, Bridge.inputs(j))).map {
       case Right(a) =>
-        Result(n.id, Status.Proved, Bridge.value(a.value, n.schema), Nil, 0, s"${n.goal} = ${Datum.show(a.value)}")
+        Result(n.id, Status.Proved, Bridge.value(a.value, n.schema), Nil, 0,
+          s"${n.goal} = ${Datum.show(a.value)}" + (if a.output.isEmpty then "" else s"\n${a.output}"))
       case Left(r) => Result(n.id, Status.Failed, Value.Absent, Nil, 0, r.message) }
 
   /** a level's jobs run; those whose result does not fit its schema run again (up to `retries`), then Failed */

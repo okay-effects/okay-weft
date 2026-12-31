@@ -158,7 +158,8 @@ object Planning:
   /** the plan a model writes for a problem; one more try with what was wrong, then the reason it failed */
   def plan(chat: Chat, problem: String, kind: String = ""): (Either[String, Plan], Int) =
     def once(user: String): (Either[String, Plan], Int) =
-      val (text, tokens) = chat.ask(system, user, 6000, kind)
+      val (text, tokens) = chat.ask(system, user, 6000,
+        if Exact.standard(BookSystem.name).isEmpty then kind else s"$kind+${BookSystem.name}")
       val r = PlanJson.parse(text).map(p => promote(demote(repair(p, problem, kind)))).flatMap { p =>
         // the size cap is in `proof` (a Limits), so `check` holds it too; the answer must rest on a proof
         val v = p.check(proof) ++ answerKind(p, kind)

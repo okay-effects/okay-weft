@@ -130,12 +130,17 @@ object PlanGrammar:
     val kindOptions = kinds.map(k => (s"""$k"""" , () => afterKind(written, id, k, want)))
     Lit(""","kind":"""", () => Pick("", kindOptions))
 
+  /** the tools of a plan: those that come with the graph, and what the planner says it has besides, after a `+` in what it
+   * wants (`num+book`): the endpoint that decodes the plan need not have them itself */
+  private def names(want: String): Vector[String] =
+    (Exact.standard.names ++ want.split('+').drop(1).filter(_ == BookSystem.name)).distinct
+
   private def afterKind(written: Vector[Written], id: String, kind: String, want: String): Mode =
     val base =
       // an answer is a proof itself by voting; a calc or pick one needs a proof already in what it can rest on
       if kind == "answer" then (if written.exists(_.proof) then Vector("calc", "vote", "pick") else Vector("vote"))
-      else if written.isEmpty then "model" +: Exact.standard.names
-      else "model" +: (Exact.standard.names ++ Vector("vote", "pick"))
+      else if written.isEmpty then "model" +: names(want)
+      else "model" +: (names(want) ++ Vector("vote", "pick"))
     // a vote needs two routes that do not rest on each other; a route needs a reader whose symbols are all written
     val hows0 = if votePossible(written) then base else base.filterNot(_ == "vote")
     val hows = if kind != "answer" && written.exists(routeable(written, _)) then hows0 :+ "route" else hows0
@@ -194,7 +199,7 @@ object PlanGrammar:
     * checker reads it; a word cannot be a number node, a number cannot be a fixed choice) */
   private def schemas(kind: String, want: String): Vector[String] =
     if kind != "answer" then Vector("number\"", "text\"", "choice:")
-    else want match
+    else want.takeWhile(_ != '+') match
       case "num" | "ints" => Vector("number\"", "text\"")
       case "str" => Vector("text\"", "choice:")
       case _ => Vector("number\"", "text\"", "choice:")
@@ -221,7 +226,8 @@ object PlanGrammar:
       case t if Exact.standard(t).exists(_.language.writing == Writing.Direct) =>
         Expr(deps.filter(d => d.options.isEmpty || numeric(d)).map(_.id), end)
       case "model" => Text(0, 3, end, needLetter = true)
-      case t if Exact.standard(t).isDefined => Text(0, 3, end, needLetter = t == "prog")
+      case t if Exact.standard(t).isDefined => Text(0, 3, end, needLetter = t == "prog" || t == BookSystem.name)
+      case BookSystem.name => Text(0, 3, end, needLetter = true)
       case _ => Lit("\"", end))
 
   private def closeNode(written: Vector[Written], kind: String, want: String): Mode =

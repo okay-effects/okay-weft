@@ -169,7 +169,7 @@ final case class Plan(nodes: Vector[Node]):
         .map(n => Violation.UnprovedAnswer(n.id, n.deps))
     // a calc node is an expression over its dependencies: parsed now, so a plan that cannot run is refused before it does
     val exprs = nodes.flatMap { n => n.how match
-      case How.Tool(name) if Exact.standard(name).exists(_.language.writing == Writing.Direct) =>
+      case How.Tool(name) if Exact.standard(name).exists(!_.language.writing.isInstanceOf[Writing.Written]) =>
         Exact.standard.check(name, n.goal, n.deps.map(_.value).toSet).left.toOption.map(r => Violation.BadExpression(n.id, r.message))
       case _ => None }
     // COARSER PLANS: the cap when the limits set one, a goal that says what it does, and a model's (or prog's)

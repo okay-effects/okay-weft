@@ -14,6 +14,7 @@ import java.nio.file.{Files, Path}
  *   think   a full chain of thought on a focused question (no "be brief": the model reasons as far as it needs); only a
  *           conclusion and one line of why come back, the whole reasoning goes to the trace;
  *   compute a program the model writes and a machine runs, exact: counting, iteration, search, number theory;
+ *   book    a question the laws of a book answer, joined and computed by a machine, if this run has one (§17.14);
  *   verify  a claim re-derived from scratch by a DIFFERENT method, compared exactly with the claim;
  *   plan    the orchestrator's decomposition, for a problem of many independent parts;
  *   answer  done.
@@ -52,6 +53,16 @@ object Solver:
       |  the decimal point included (a note that says 0.49 is answered 0.49, not 49), unless the problem asks another unit.
       |Answer with the value alone (a number, or the word asked for).""".stripMargin
 
+  /** the same with a book to ask: its line among the instruments, and when to choose it */
+  def systemWith(book: Option[Subsystem]): String = book.fold(system) { b =>
+    val verify = "  {\"do\":\"verify\""
+    val answer = "- answer as soon as"
+    system
+      .replace(verify, s"  {\"do\":\"book\",\"goal\":\"<one quantity asked of a book, in words>\"}   (${b.language.use})\n$verify")
+      .replace(answer, "- a quantity a law of that book gives: book first. Ask it the whole situation in words, not a formula. What it " +
+        "tells is computed by a\n  machine and is as solid as a compute, if what it took to be so fits the problem; look at that, and " +
+        "at the unit. If it does not\n  tell, do not ask it the same again: think or compute.\n" + answer) }
+
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
     "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'. Do not round the answer: even when the problem says a rounding is enough, give at least 4 significant digits."
 
@@ -63,8 +74,8 @@ object Solver:
     if i < 0 || j < i then Left("no JSON object") else
       try
         val o = Json.fromText(text.substring(i, j + 1))
-        o.field("do").collect { case Json.Str(s) if Set("think", "compute", "verify", "plan", "answer")(s) => o }
-          .toRight("do is think, compute, verify, plan or answer")
+        o.field("do").collect { case Json.Str(s) if Set("think", "compute", "book", "verify", "plan", "answer")(s) => o }
+          .toRight("do is think, compute, book, verify, plan or answer")
       catch case e: Exception => Left(s"not JSON: ${e.getMessage.take(80)}")
 
   private def str(o: Json, k: String): String = o.field(k).collect { case Json.Str(s) => s; case Json.Num(n) => n.toString }.getOrElse("")
@@ -72,13 +83,16 @@ object Solver:
   def notes(ns: Vector[Note]): String =
     if ns.isEmpty then "(none yet)"
     else ns.map(n => s"[${n.step}] ${n.instrument}: ${n.ask.take(160)} -> ${Hybrid.text(n.value).take(120)}" +
-      (if n.why.nonEmpty then s" (${n.why.take(160)})" else "")).mkString("\n")
+      (if n.why.nonEmpty then s" (${n.why.take(if n.instrument == "book" then 700 else 160)})" else "")).mkString("\n")
+
+  /** the instruments whose value a machine computed */
+  private val exactly = Set("compute", "book")
 
   final case class Run(answer: String, steps: Vector[Note], tokens: Int, ending: String)
 
   /** no answer chosen: the value the machine's programs agreed on most (the most witnesses, a tie to the earliest), else what the notes agree on */
   def fallback(ns: Vector[Note]): String =
-    val exact = ns.filter(n => n.instrument == "compute" && n.value != Value.Absent)
+    val exact = ns.filter(n => exactly(n.instrument) && n.value != Value.Absent)
     // a value counts every program that wrote it, in every compute (the same value from two computes is two witnesses); a tie goes
     // to the EARLIEST (a later compute was asked with the first's answer in its question: it is not independent)
     if exact.nonEmpty then
@@ -96,15 +110,17 @@ object Solver:
     else
       val x = t.toDouble
       val half = 0.5 * math.pow(10, -t.indexOf('.').pipe(i => if i < 0 then 0 else t.length - i - 1))
-      ns.reverse.iterator.filter(_.instrument == "compute").map(_.value).filter(_ != Value.Absent)
+      ns.reverse.iterator.filter(n => exactly(n.instrument)).map(_.value).filter(_ != Value.Absent)
         .find(c => Hybrid.text(c).trim.toDoubleOption.exists(y => y != x && math.abs(y - x) <= half + 1e-12))
         .getOrElse(v)
 
   /** one problem: the controller picks instruments until it answers or the caps are met */
-  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, asked: String, maxSteps: Int = 8, tokenCap: Int = 30000): Run =
+  def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, asked: String, maxSteps: Int = 8, tokenCap: Int = 30000,
+      book: Option[Subsystem] = Exact.standard(BookSystem.name)): Run =
     // every role reads the problem without the rounding it allows ("2 significant digits are enough"): a 4B controller
     // that sees it answers 16 for the exact 15.517 the machine computed
     val problem = RemoteExec.unallowed(asked)
+    val rules = systemWith(book)
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
     var pushed = false
@@ -118,7 +134,7 @@ object Solver:
         // no answer chosen: what the notes agree on, else the last value
         finish(fallback(ns), if step > maxSteps then "out of steps" else "out of tokens")
       else
-        val (reply, t) = controller.ask(system, s"Problem:\n$problem\n\nNotes so far:\n${notes(ns)}\n$told\nYour next step:", 400)
+        val (reply, t) = controller.ask(rules, s"Problem:\n$problem\n\nNotes so far:\n${notes(ns)}\n$told\nYour next step:", 400)
         tokens += t; told = ""
         action(reply) match
           case Left(why) => told = s"\n(Your last reply was not an action: $why. Reply with one JSON object.)\n"
@@ -127,7 +143,8 @@ object Solver:
               val v = str(o, "value")
               // a number no machine has computed is one model's reasoning (two of them can agree and both slip): once, the
               // controller is told to run a compute before it answers
-              if !pushed && v.trim.toDoubleOption.isDefined && !ns.exists(_.instrument == "compute") then
+              if !pushed && v.trim.toDoubleOption.isDefined && !ns.exists(n => exactly(n.instrument) && n.value != Value.Absent)
+                  && !ns.exists(_.instrument == "compute") then
                 pushed = true
                 told = "\n(No compute has run: a number from reasoning alone can be wrong even when two reasonings agree. Run a compute for it, then answer.)\n"
               else finish(v, if ns.nonEmpty then "answered" else "answered unaided")
@@ -143,6 +160,12 @@ object Solver:
                 if Hybrid.canon(v) == Hybrid.canon(Value.Str(str(o, "claim"))) then "agrees with the claim" else "DIFFERS from the claim"
               else ""
               ns = ns :+ Note(step, kind, goal, v, (agreed + " " + why).trim)
+            case "book" =>
+              val goal = str(o, "goal")
+              val told = book.fold[Either[Refusal, Answer]](Left(Refusal.Unsupported("there is no book here")))(b =>
+                b.run(Request(b.language.name, goal)))
+              ns = ns :+ told.fold(why => Note(step, "book", goal, Value.Absent, why.message),
+                a => Note(step, "book", goal, Value.of(a.value), a.output.replace('\n', ' '), 1))
             case "compute" =>
               // THREE PROGRAMS, written independently (the first greedy, two drawn), RUN by a machine, their values voted: the
               // machine is exact, the program is the model's, and one program is one chance for a slip
