@@ -67,6 +67,13 @@ class BooksSuite extends munit.FunSuite:
       "words.*\n\n5"), Left(Refusal.Unsupported("the book does not tell it: no book of the shelf speaks of it")))
   }
 
+  test("powers of ten and units of several parts are read, in one value and in several") {
+    assertEquals(BookSystem.read("**The electric field is 500 m*kg*s^-3*A^-1.**").map(_._1), Right(Datum.Int(500)))
+    val two = "4.81994*10^-19 J, 8.18676*10^-14 J"
+    assertEquals(BookSystem.read(s"**The program gives more than one value for the energy: $two.**\n\nSteps"),
+      Left(Refusal.Runtime(s"the book gives more than one value for the energy: $two; say more of what happens")))
+  }
+
   test("a step of a plan is asked of the book, the next computes with what it told") {
     val f = Fake()
     val noExec: Exec.Host = js => fail(s"no model is asked: $js")

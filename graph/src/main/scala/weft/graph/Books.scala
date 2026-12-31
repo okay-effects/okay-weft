@@ -54,8 +54,9 @@ object BookSystem:
    * else, and is refused whatever follows; the book's answer is its first sentence, with the reasons below */
   private val own = """(?s)^\s*> \*Not from the book [“"][^”"]*[”"](?: \((.*?)\))?: [^\n]*""".r.unanchored
   private val one = ("""^\s*\*\*The ([^*\n]+?) is (-?[0-9.]+)(/[0-9]+)?(?:\*10\^(-?[0-9]+))?""" +
-    """(?: ([^,*\n]+?))?(?:, that is [^*\n]*)?\.\*\*""").r.unanchored
-  private val several = """^\s*\*\*The program gives more than one value for the ([^*\n]+)\.\*\*""".r.unanchored
+    """(?: ((?:[^,*\n]|\*[^*\n])+?))?(?:, that is (?:[^*\n]|\*[^*\n])*)?\.\*\*""").r.unanchored
+  private val several =
+    """^\s*\*\*The program gives more than one value for the ((?:[^*\n]|\*[^*\n])+)\.\*\*""".r.unanchored
 
   def read(reply: String): Either[Refusal, (Datum, String)] = reply match
     case own(why) => Left(Refusal.Unsupported("the book does not tell it" + Option(why).fold("")(w => s": $w")))
@@ -88,8 +89,9 @@ object BookSystem:
     setting.trim.split("\\s+") match
       case Array(e) if e.nonEmpty => of(s"$e +$Shelf", get)
       case Array(e, m) if m.contains('+') =>
-        val all = scala.util.Try(shelf(get(e))).fold(why =>
-          { System.err.println(s"no books: the shelf of $e could not be read: ${why.getMessage}"); Vector.empty }, identity)
+        val all = scala.util.Try(shelf(get(e))).fold({ why =>
+          System.err.println(s"no books: the shelf of $e could not be read: ${why.getMessage}")
+          Vector.empty[(String, String)] }, identity)
         val names = m.split('+').drop(1).toSet
         val here = if names(Shelf) then all else all.filter((n, _) => names(n))
         Option.when(here.nonEmpty)(at(e, m, here))
