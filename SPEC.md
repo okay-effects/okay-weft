@@ -1130,6 +1130,12 @@ model to read them; without it there is no such instrument.
   is the whole question, `$id` in it stands for an earlier value. The endpoint that decodes the plan under the grammar
   is told of it by the answer's kind, `num+book`; one that does not know it leaves the kind of the answer open.
 - **For the controller** (`Solver`) it is one more thing to `do`. What the book told counts as computed by a machine.
+- **The book is asked first**, in the problem's own words and with all its numbers. When the question leaves out a number
+  the problem tells, the controller is reminded of it once (`Solver.leftOut`): "a well 5 eV deep" asked as "a well" is
+  another problem, and has another answer.
+- **Measured** (2027-01-01, ten new physics tasks, one run each way, the 35B model in every role): 8 of 10 right with
+  the books and 8 of 10 without them; 64 thousand tokens with them and 121 thousand without. So far they make the work
+  shorter, not more often right. Ten tasks run once cannot show a small difference.
 - **What is not the book's is refused.** The gateway marks the model's own words; those, several values, and any reply
   not in the book's form are a `Refusal` with why, never a number.
 - **What it rests on goes with it**: the unit, the steps and what was taken to be so stand in the controller's note and in
