@@ -56,12 +56,14 @@ object Solver:
   /** the same with a book to ask: its line among the instruments, and when to choose it */
   def systemWith(book: Option[Subsystem]): String = book.fold(system) { b =>
     val verify = "  {\"do\":\"verify\""
-    val answer = "- answer as soon as"
+    val choose = "Choose by the kind of work:\n"
     system
       .replace(verify, s"  {\"do\":\"book\",\"goal\":\"<one quantity asked of a book, in words>\"}   (${b.language.use})\n$verify")
-      .replace(answer, "- a quantity a law of that book gives: book first. Ask it the whole situation in words, not a formula. What it " +
+      .replace(choose, choose + "- a quantity of a situation the books speak of (see what each is about): book, as the FIRST step, " +
+        "before you think of a formula\n  or write a program. Ask it the whole situation in the problem's own words, with " +
+        "every number, adding nothing\n  the problem does not say; no formula. What it " +
         "tells is computed by a\n  machine and is as solid as a compute, if what it took to be so fits the problem; look at that, and " +
-        "at the unit. If it does not\n  tell, do not ask it the same again: think or compute.\n" + answer) }
+        "at the unit. If it does not\n  tell, do not ask it the same again: think or compute.\n") }
 
   private val thinkerSystem = "You are a careful solver. Reason step by step as far as the question needs, check your arithmetic, " +
     "then end with two lines: 'Why: <one sentence: the method>' and 'Answer: <the value only>'. Do not round the answer: even when the problem says a rounding is enough, give at least 4 significant digits."
@@ -114,6 +116,11 @@ object Solver:
         .find(c => Hybrid.text(c).trim.toDoubleOption.exists(y => y != x && math.abs(y - x) <= half + 1e-12))
         .getOrElse(v)
 
+  /** the numbers of a problem that a question made of it does not have */
+  private[graph] def leftOut(problem: String, question: String): Vector[String] =
+    def numbers(s: String) = "\\d+(?:[.,]\\d+)?".r.findAllIn(s).toVector.map(_.replace(',', '.')).distinct
+    numbers(problem).filterNot(numbers(question).toSet)
+
   /** one problem: the controller picks instruments until it answers or the caps are met */
   def solve(controller: Chat, thinker: Chat, coder: Chat, planner: Chat, asked: String, maxSteps: Int = 8, tokenCap: Int = 30000,
       book: Option[Subsystem] = Exact.standard(BookSystem.name)): Run =
@@ -124,6 +131,7 @@ object Solver:
     var ns = Vector.empty[Note]; var tokens = 0; var step = 0
     var told = ""
     var pushed = false
+    var reminded = false
     var result: Option[Run] = None
     val writers = Vector(coder, coder.at(0.5), coder.at(0.8)).map(new RemoteExec(_, problem))
     val planned = new RemoteExec(thinker, problem)
@@ -160,6 +168,12 @@ object Solver:
                 if Hybrid.canon(v) == Hybrid.canon(Value.Str(str(o, "claim"))) then "agrees with the claim" else "DIFFERS from the claim"
               else ""
               ns = ns :+ Note(step, kind, goal, v, (agreed + " " + why).trim)
+            case "book" if !reminded && leftOut(problem, str(o, "goal")).nonEmpty =>
+              reminded = true
+              // said over in its own words, a well 4 J deep became an endless one, and the book answered that question
+              told = s"\n(The book was not asked yet: your question leaves out what the problem tells with the " +
+                s"number ${leftOut(problem, str(o, "goal")).mkString(", ")}. Ask again in the problem's own words: with it, if it " +
+                "belongs to this quantity; without it, if it does not. Add nothing the problem does not say.)\n"
             case "book" =>
               val goal = str(o, "goal")
               val told = book.fold[Either[Refusal, Answer]](Left(Refusal.Unsupported("there is no book here")))(b =>

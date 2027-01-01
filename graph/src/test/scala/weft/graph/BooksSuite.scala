@@ -106,6 +106,21 @@ class BooksSuite extends munit.FunSuite:
       told :+= (system -> user)
       (lines(math.min(told.size, lines.size) - 1), 1)
 
+  test("a question that leaves out a number of the problem is sent back, once, before the book is asked") {
+    val f = Fake()
+    val nobody = Scripted("Why: none\nAnswer: 7")
+    def ask(goal: String) = s"{\"do\":\"book\",\"goal\":\"$goal\"}"
+    val whole = "the kinetic energy of a body of 2 kg at 3 m/s"
+    val c = Scripted(ask("the kinetic energy of a body at 3 m/s"), ask(whole), "{\"do\":\"answer\",\"value\":\"9\"}")
+    val r = Solver.solve(c, nobody, nobody, nobody, "A body of 2 kg moves at 3 m/s. Its energy?", book = Some(f.system))
+    assertEquals((r.answer, r.steps.map(_.instrument), f.asked), ("9", Vector("book"), Vector(whole)))
+    assert(c.told(1)._2.contains("with the number 2."), c.told(1)._2)
+    // a price is of no quantity of the book: said the same again, it is asked
+    val d = Scripted(ask(whole), ask(whole), "{\"do\":\"answer\",\"value\":\"9\"}")
+    Solver.solve(d, nobody, nobody, nobody, "A body of 2 kg at 3 m/s, 5 euro a joule?", book = Some(f.system))
+    assertEquals(f.asked.size, 2)
+  }
+
   test("the controller asks the book, sees what it rests on, and may answer; not told, it goes another way") {
     val f = Fake()
     val nobody = Scripted("Why: none\nAnswer: 7")

@@ -19,7 +19,7 @@ final class BookSystem(val book: String, ask: String => String, about: Vector[(S
   val language: Language = Language(name,
     (if about.isEmpty then s"the laws of the book \"$book\", joined and computed exactly by a machine: use it for " +
         s"one quantity of a situation that $book speaks of"
-      else s"the laws of a shelf of books (${about.map((n, a) => s"$n: ${a.take(160)}").mkString("; ")}), joined and " +
+      else s"the laws of a shelf of books (${about.map((n, a) => s"$n: ${a.take(600)}").mkString("; ")}), joined and " +
         "computed exactly by a machine; the right book is found by the question: use it for one quantity of a " +
         "situation that one of them speaks of") +
       ", rather than recalling a formula; the goal is the WHOLE question in words: " +
